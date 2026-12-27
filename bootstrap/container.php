@@ -35,6 +35,7 @@ use App\Core\Mail\Mailer;
 use App\Core\Mail\MailTransport;
 use App\Core\Scheduling\BackgroundRun;
 use App\Core\Scheduling\Budget;
+use App\Core\Scheduling\CronScript;
 use App\Core\Scheduling\HeldTime;
 use App\Core\Scheduling\Intervals;
 use App\Core\Scheduling\Outcomes;
@@ -502,6 +503,8 @@ return [
     LongPolls::class => autowire()->constructorParameter('transport', get('telegram.polling'))->constructorParameter('curl', get('telegram.polling.curl')),
     'poller.lock' => factory(fn(Application $app) => $app->storagePath('cache/bot-poll.lock')),
     BotPollCommand::class => autowire()->constructorParameter('lock', get('poller.lock')),
+    // The cron job of a host that takes PHP scripts alone: this PHP's command line and the app's bin/cron.php.
+    CronScript::class => factory(fn(Application $app) => new CronScript($app->basePath())),
     // The poller's scheduler runs, each in a process of its own (`schedule:run`); none where PHP starts no process.
     'schedule.background' => factory(fn(Application $app) => BackgroundRun::available() ? new BackgroundRun([PHP_BINARY, $app->basePath('bin/console'), 'schedule:run']) : null),
     Poller::class => autowire()->constructorParameter('background', get('schedule.background'))->constructorParameter('files', get('updates.app')),

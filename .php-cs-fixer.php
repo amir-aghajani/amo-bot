@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 $finder = PhpCsFixer\Finder::create()
     ->in([__DIR__ . '/app', __DIR__ . '/bootstrap', __DIR__ . '/config', __DIR__ . '/database', __DIR__ . '/phpstan', __DIR__ . '/routes', __DIR__ . '/scripts', __DIR__ . '/tests'])
-    ->append([__FILE__, __DIR__ . '/bin/console', __DIR__ . '/public/index.php']);
+    ->append([__FILE__, __DIR__ . '/bin/console', __DIR__ . '/bin/cron.php', __DIR__ . '/public/index.php']);
 
 return (new PhpCsFixer\Config())
     ->setRiskyAllowed(true)

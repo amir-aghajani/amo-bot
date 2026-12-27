@@ -16,7 +16,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
 /**
  * «پیشرفته» of config.php: the log, the panels' session, the timeout of outgoing requests, and the cron run from the
  * web — its token, and the whole address and the cPanel line, shown on a tap (the screen shows the address masked, as the
- * panel does until its copy button). The session's two are the owner's themselves alone: an admin sees them, 🔒.
+ * panel does until its copy button) —, and the line that runs it as a PHP script, which holds no token and is shown as
+ * it is. The session's two are the owner's themselves alone: an admin sees them, 🔒.
  *
  * Actions besides the form's: `cron` (the whole address and line shown, until the next tap).
  */
@@ -76,10 +77,24 @@ final class AdvancedScreen extends ConfigScreen
 
     protected function extra(View $view, Admin $admin, DraftForm $form, string $driver, array $values): void
     {
-        $masked = self::meta($this->config($admin))['cron_url'] ?? null;
-        if (!is_string($masked)) {
-            return;
+        $meta = self::meta($this->config($admin));
+        $masked = $meta['cron_url'] ?? null;
+        if (is_string($masked)) {
+            $this->address($view, $admin, $masked);
         }
+        // The scheduler as a PHP script: no token in it, so it is there without one, and shown whole.
+        $script = $meta['cron_command'] ?? null;
+        if (is_string($script) && $script !== '') {
+            $view->section("⏱ خط \u{2068}PHP\u{2069} برای \u{2068}Cron\u{2069}")
+                ->card(["خط \u{2068}PHP\u{2069}" => Fmt::code($script)])
+                ->note("این خط برای هاستی است که در «\u{2068}Cron Jobs\u{2069}» فقط اسکریپت \u{2068}PHP\u{2069} قبول می‌کند (خطای \u{2068}Only PHP scripts are allowed in cron jobs\u{2069}): آن را با زمان‌بندی هر دقیقه در فیلد \u{2068}Command\u{2069} بگذارید. توکن \u{2068}Cron\u{2069} نمی‌خواهد. اگر هاست مسیر دیگری برای \u{2068}PHP\u{2069} داده است، آن را جای بخش اول خط بگذارید.")
+                ->row(Button::copy(Words::copy('خط PHP'), $script));
+        }
+    }
+
+    /** The cron address: masked until its button is tapped, then whole with the cPanel line, each to copy. */
+    private function address(View $view, Admin $admin, string $masked): void
+    {
         $whole = $this->shownFor === $admin ? $this->shown : null;
         $view->section("⏱ آدرس \u{2068}Cron\u{2069}");
         if ($whole === null) {

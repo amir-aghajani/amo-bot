@@ -41,7 +41,10 @@ function CopyLine({ text, label, busy, onCopy }: { text: string; label: string; 
   )
 }
 
-/** The log, the admin's session, the timeout of outgoing requests, and the cron that runs from the web. */
+/**
+ * The log, the admin's session, the timeout of outgoing requests, and the cron: the address that runs it from the web,
+ * its line for cPanel, and the line that runs it as a PHP script where a host's cron takes nothing else.
+ */
 export function AdvancedSection({ settings, meta, disabled }: { settings: ConfigAdvancedSettings; meta: ConfigSettingsResponse['meta']; disabled: boolean }) {
   const group = useConfigGroup<Draft, ConfigAdvancedRequest>(
     {
@@ -140,7 +143,23 @@ export function AdvancedSection({ settings, meta, disabled }: { settings: Config
             </div>
           </>
         )}
+        {/* The scheduler as a PHP script: no token in it, so it is there without one and is copied as it is shown; none
+            where a cron job's files would not be the web's. */}
+        {meta.cron_command && <PhpLine command={meta.cron_command} />}
       </div>
     </SectionCard>
+  )
+}
+
+/** The cron job of a host that takes PHP scripts alone, to copy, and when it is the one to use. */
+function PhpLine({ command }: { command: string }) {
+  return (
+    <div className="grid gap-1.5">
+      <CopyLine text={command} label="کپی خط PHP" busy={false} onCopy={() => void copyText(command, 'خط PHP کپی شد')} />
+      <p className="text-footnote text-muted-foreground">
+        این خط برای هاستی است که در «Cron Jobs» فقط اسکریپت PHP قبول می‌کند (خطای <span dir="ltr">Only PHP scripts are allowed in cron jobs</span>): آن را با زمان‌بندی هر دقیقه در فیلد Command
+        بگذارید. توکن Cron نمی‌خواهد. اگر هاست مسیر دیگری برای PHP داده است، آن را جای بخش اول خط بگذارید.
+      </p>
+    </div>
   )
 }

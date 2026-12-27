@@ -11,6 +11,26 @@ While a version is being made its changes collect under **Unreleased**; releasin
 
 ## Unreleased
 
+## Version 0.13.2
+
+### Added
+
+- **A cron line for a host that takes PHP scripts alone**: «کپی خط PHP» in «تنظیمات پنل › پیشرفته», under the cron
+  address and the cron line, and on the same screen in the bot; the installer's last step names it. Some hosts refuse
+  the cron line in cPanel's *Cron Jobs* with *Only PHP scripts are allowed in cron jobs*. This one is the PHP that
+  answers your shop, then the shop's own script, `bin/cron.php`, each by its whole path, and nothing else: paste it into
+  the *Command* field with *Once Per Minute*. It needs no cron token, so it is there before one is made, and it says
+  nothing while all is well, so it needs no `> /dev/null`. It is left out where the web's PHP runs as another user than
+  the shop's files (Apache's `mod_php`), where a cron job's files would be closed to the web
+  ([Installation](Installation.md#the-scheduler-as-a-php-command)).
+
+### Upgrading
+
+- **Update from «تنظیمات پنل › به‌روزرسانی»**: nothing else to do, and the database does not change. A cron job that
+  runs today stays as it is: the new line is for a host that refused the other.
+- Tools of your own on the panels' API: `GET /settings/config` has a new `meta.cron_command`, that line, or null where
+  it is left out.
+
 ## Version 0.13.1
 
 ### Added

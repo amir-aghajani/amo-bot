@@ -815,7 +815,8 @@ A start or an end is typed as a Jalali day, an hour after it if you like, in the
     driver's form, «🧪 تست اتصال»), «🏷 برنامه» (name, address, a time zone found by typing part of its name, debug),
     «📧 ایمیل» (a driver or none, the sender, «📧 ارسال ایمیل تست»), «📨 پیامک» (a driver or none, the agents' switch,
     «💰 اعتبار حساب», «📱 ارسال پیامک آزمایشی» showing its code) and «🔧 پیشرفته» (log level, session length, timeout,
-    secure cookie, the cron token — the cron address and cPanel's line at a tap). To an admin, «🤖 ربات تلگرام» shows the
+    secure cookie, the cron token — the cron address and cPanel's line at a tap, and under them the PHP line for a
+    host whose cron takes PHP scripts alone, with its copy button). To an admin, «🤖 ربات تلگرام» shows the
     token, the username, the API's address and the webhook secret, «🏷 برنامه» the address and «🔧 پیشرفته» the session
     length and the secure cookie, with no button to change them and a line saying so — «🔒 «…»، «…» را فقط خود مالک عوض
     می‌کند.» —; their «🧪 بررسی توکن» fills no username in, and «🗄 دیتابیس», «📧 ایمیل» and «📨 پیامک» are not among

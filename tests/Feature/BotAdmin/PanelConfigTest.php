@@ -8,7 +8,11 @@ use App\Core\Config\ConfigFile;
 use App\Core\Database\Drivers\ProbeFailedException;
 use App\Core\Database\Drivers\ProbeResult;
 use App\Core\Exceptions\SettingsChangedException;
+use App\Core\Scheduling\CronScript;
+use App\Modules\Admin\Api\ConfigSettingsController;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
+use App\Modules\Settings\Services\ConfigSettings;
+use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\BotState;
@@ -213,6 +217,32 @@ final class PanelConfigTest extends BotTestCase
 
         $this->tapAs(Nav::to('ppn', 'credit'));
         self::assertStringContainsString('اعتبار حساب', implode("\n", $this->said()), 'the account\'s credit asked of its provider — or why not');
+    }
+
+    /** The cron job of a host that takes PHP scripts alone holds no token: shown whole, with its copy button, token or none. */
+    public function testTheCronJobOfAPhpScriptIsShownWholeAndCopied(): void
+    {
+        $command = $this->service(CronScript::class)->command();
+        $copies = fn(): array => array_column(array_merge(...$this->inlineKeyboard(0)), 'copy_text');
+
+        $this->tapAs(Nav::to('ppv'));
+        self::assertNotNull($command);
+        self::assertStringContainsString('<code>' . Fmt::e($command) . '</code>', $this->said()[0], 'no token set: the line is there all the same');
+        self::assertStringContainsString('Only PHP scripts are allowed in cron jobs', $this->said()[0], 'the host\'s own words for when it is the one to use');
+        self::assertSame([['text' => $command]], $copies());
+        self::assertNotContains(Nav::to('ppv', 'cron'), $this->callbacks(0), 'and no address to show');
+
+        $this->file->setMany(['CRON_TOKEN' => 'cron-token-0123456789abcdef']);
+        $this->tapAs(Nav::to('ppv', 'cron'));
+        self::assertStringContainsString('<code>' . Fmt::e($command) . '</code>', $this->said()[0]);
+        self::assertContains(['text' => $command], $copies(), 'beside the address and its line');
+        self::assertCount(3, $copies());
+
+        // Under a web server whose PHP is another user than the app's files' (mod_php), the panel has no such line.
+        $this->swap(CronScript::class, new CronScript($this->app()->basePath(), owned: false), ConfigSettings::class, ConfigSettingsController::class);
+        $this->tapAs(Nav::to('ppv'));
+        self::assertStringNotContainsString('Only PHP scripts', $this->said()[0]);
+        self::assertSame([], $copies());
     }
 
     public function testTheWholeCronAddressIsShownOnATapAndGoneWithTheNext(): void

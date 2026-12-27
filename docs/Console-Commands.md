@@ -21,6 +21,11 @@ files it writes would be another user's ([file ownership](Running-In-Production.
 | `import:run` | Work an import from another bot from a shell: `import:run <id>` (its number, the `id` of `GET /api/admin/imports`) reads it through to its review, or — started in the owner's panel — writes it through to its end, 15 seconds a step as the panel does, printing how far it got after each step and, at the end, its report. While another step holds the import (the panel's, or another `import:run`), a backup is restored or an update installs, it waits for that, 5 minutes at most. The review is the panel's. Exits 0 at the review or done, 1 when it failed, was cancelled or what it waited for did not end, 2 for no such import. The panel does the same a step a request; a shop never needs it ([Importing from another bot](Importing.md)) |
 | `db:rebuild` | A developer's: follow an edited `database/schema.php` — every table made again, its rows carried over by column name. Asks first; `--force` does not. Nothing may write meanwhile: stop the bots' updates and the scheduler first. An installed shop never runs it: a release's upgrades bring its database along ([Upgrading](Upgrading.md#the-databases-upgrades)) |
 
+`php bin/cron.php` is `schedule:run --quiet` as a script that takes nothing after its name — the cron job of a host
+whose *Cron Jobs* form takes PHP scripts alone, which the panel makes ready to copy
+([the scheduler as a PHP command](Installation.md#the-scheduler-as-a-php-command)). While an update swaps the shop's
+files it ends at once, loading none of them.
+
 `bot:webhook:set`, `bot:webhook:delete` and `bot:info` go through every bot the shop serves — the main one, and every
 agent's whose agency stands and who handed their bot over —, each in its own shop. One bot failing keeps none of the
 others from its turn, and each one's outcome is printed. A webhook's address is printed without its secret (`***`), and

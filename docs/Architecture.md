@@ -211,11 +211,12 @@ running through it (an hourly one keeps its hour) and a daily 02:30 runs once, a
 the clock (a clock put back) counts as now. Intervals and starts are the owner's, set in «زمان‌بندی کارها»
 (`Core\Scheduling\Intervals`, which the Settings module's `ScheduleSettings` implements, so Core names no module), the
 list's minutes and `at` the defaults — and the defaults while the database cannot be read. Its clock is the app's
-(`Carbon::now()`), which a test may hold. It is ticked every
-minute by `bin/console schedule:run` from a cron, by the `/cron/{token}` address for a host whose cron can only call a
-URL, or by `bot:poll` (in a process of its own, so the polls go on). One run at a time (a file lock); a task's time is
-written before it runs, so one that kills the process does not run again every minute. A shop's task runs once in
-every shop; the servers' tasks run once across all of them — `MeterUsageTask` last of a run, with at least 10 seconds of its
+(`Carbon::now()`), which a test may hold. It is ticked every minute by `bin/console schedule:run` from a cron
+(`bin/cron.php` is that run as a script by itself, for a host whose cron takes PHP scripts alone;
+`Core\Scheduling\CronScript` makes its line), by the `/cron/{token}` address for a host whose cron can only call a URL,
+or by `bot:poll` (in a process of its own, so the polls go on). One run at a time (a file lock); a task's time is
+written before it runs, so one that kills the process does not run again every minute. A shop's task runs once in every
+shop; the servers' tasks run once across all of them — `MeterUsageTask` last of a run, with at least 10 seconds of its
 own ([the meter](Internals-Commerce.md#pay-as-you-go)). A run's 45 seconds are shared over its turns
 (`Core\Scheduling\Budget`), and a task working through a queue stops at its share, so a run does not grow with the
 number of agents. [Running in production](Running-In-Production.md#the-task-schedule) lists the tasks.

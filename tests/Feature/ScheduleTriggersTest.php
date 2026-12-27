@@ -10,6 +10,8 @@ use App\Core\Scheduling\Budget;
 use App\Core\Scheduling\Scheduler;
 use Illuminate\Support\Carbon;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Tester\CommandTester;
 use Tests\Fakes\CountingTask;
@@ -17,8 +19,8 @@ use Tests\Fakes\ListedShops;
 use Tests\HttpTestCase;
 
 /**
- * The two ways a host ticks the scheduler: `schedule:run` from a real cron, and GET /cron/{token} from an external
- * pinger. The clock is held half a minute into a minute: two ticks in a test are one minute's, whenever it runs.
+ * The ways a host ticks the scheduler: `schedule:run` from a real cron — by itself, or as bin/cron.php asks for it, the
+ * script of a host whose cron takes PHP scripts alone — and GET /cron/{token} from an external pinger. The clock is held half a minute into a minute: two ticks in a test are one minute's, whenever it runs.
  */
 final class ScheduleTriggersTest extends HttpTestCase
 {
@@ -49,6 +51,26 @@ final class ScheduleTriggersTest extends HttpTestCase
 
         self::assertSame(0, $tester->execute(['--force' => true]));
         self::assertSame(2, $this->task->runs);
+    }
+
+    /** What bin/cron.php asks the console (CronEntryTest holds the script to it): what is due runs, and nothing is said. */
+    public function testTheScriptsTickRunsWhatIsDueAndSaysNothing(): void
+    {
+        $console = $this->app()->console();
+        $console->setAutoExit(false);
+        $tick = static function () use ($console): array {
+            $input = new ArrayInput(['command' => 'schedule:run', '--quiet' => true]);
+            $input->setInteractive(false);
+            $output = new BufferedOutput();
+
+            return [$console->run($input, $output), $output->fetch()];
+        };
+
+        self::assertSame([0, ''], $tick());
+        self::assertSame(1, $this->task->runs);
+
+        self::assertSame([0, ''], $tick(), 'the same minute: its moment ran already');
+        self::assertSame(1, $this->task->runs);
     }
 
     public function testTheWebTriggerNeedsTheConfiguredToken(): void

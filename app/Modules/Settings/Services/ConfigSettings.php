@@ -25,6 +25,7 @@ use App\Core\Http\Urls;
 use App\Core\Mail\MailBody;
 use App\Core\Mail\Mailer;
 use App\Core\Mail\MailFailedException;
+use App\Core\Scheduling\CronScript;
 use App\Core\Sms\Sms;
 use App\Core\Sms\SmsCredit;
 use App\Core\Sms\SmsFailedException;
@@ -76,6 +77,7 @@ final class ConfigSettings
         private readonly AdminAccount $owner,
         private readonly Urls $urls,
         private readonly LoggerInterface $logger,
+        private readonly CronScript $cronScript,
     ) {}
 
     /**
@@ -115,6 +117,9 @@ final class ConfigSettings
                 'log_levels' => self::LOG_LEVELS,
                 // The trigger address with its token masked, like the token itself — cronUrl() is the whole of it, asked for on purpose.
                 'cron_url' => $groups['advanced']['cron_token']['set'] ? $this->urls->masked(Urls::CRON) : null,
+                // The cron job of a host that takes PHP scripts alone: no token in it, so it is there without one — and
+                // null where a cron job's files would not be the web's (CronScript).
+                'cron_command' => $this->cronScript->command(),
                 'webhook_url' => $this->urls->masked(Urls::TELEGRAM_WEBHOOK),
             ],
         ];

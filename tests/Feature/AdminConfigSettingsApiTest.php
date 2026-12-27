@@ -8,6 +8,8 @@ use App\Core\Config\ConfigFile;
 use App\Core\Config\Repository as Config;
 use App\Core\Database\Drivers\ProbeFailedException;
 use App\Core\Database\Drivers\ProbeResult;
+use App\Core\Scheduling\CronScript;
+use App\Modules\Admin\Api\ConfigSettingsController;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Auth\Services\AdminAccount;
 use App\Modules\Auth\Services\SignInThrottle;
@@ -475,6 +477,24 @@ final class AdminConfigSettingsApiTest extends HttpTestCase
         self::assertSame('https://shop.example.com/store/cron/…', $screen['meta']['cron_url']);
         self::assertStringNotContainsString('abcdefghijklmnop', (string) json_encode($screen), 'the whole token is never on the screen');
         self::assertSame(['url' => 'https://shop.example.com/store/cron/abcdefghijklmnop'], $this->decode($this->get('/api/admin/settings/config/cron-url')), 'on the address the shop is reached at — its sub-folder once, never doubled by the request prefix');
+    }
+
+    /** The cron job of a host that takes PHP scripts alone holds no token: it is on the screen whole, token or none. */
+    public function testTheCronJobOfAPhpScriptIsOnTheScreenWithoutAToken(): void
+    {
+        $command = $this->service(CronScript::class)->command();
+        self::assertStringEndsWith($this->app()->basePath() . DIRECTORY_SEPARATOR . strtr(CronScript::FILE, '/', DIRECTORY_SEPARATOR), (string) $command, 'this app\'s own script, by its whole path');
+
+        $screen = $this->decode($this->get('/api/admin/settings/config'));
+        self::assertNull($screen['meta']['cron_url'], 'no token: no address');
+        self::assertSame($command, $screen['meta']['cron_command']);
+
+        $this->file->set('CRON_TOKEN', 'abcdefghijklmnop');
+        self::assertSame($command, $this->decode($this->get('/api/admin/settings/config'))['meta']['cron_command'], 'the same with one');
+
+        // Under a web server whose PHP is another user than the app's files' (mod_php), a cron job's files would be closed to it.
+        $this->swap(CronScript::class, new CronScript($this->app()->basePath(), owned: false), ConfigSettings::class, ConfigSettingsController::class);
+        self::assertNull($this->decode($this->get('/api/admin/settings/config'))['meta']['cron_command'], 'no such line there');
     }
 
     public function testUnwritableFileIsReportedNotSwallowed(): void

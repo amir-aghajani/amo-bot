@@ -242,6 +242,13 @@ Every task, its default and its bounds: [the task schedule](Running-In-Productio
   Jobs*, its *Command* field, with *Once Per Minute* — or give the address to an outside cron service that calls it
   every minute ([Installation](Installation.md#shared-hosting), step 6). The screen shows the address with its token
   hidden; a copy holds it whole. A new token stops the old address: copy the line again.
+- **«کپی خط PHP»** — the line under them, there with a token or without: the cron job for a host whose *Cron Jobs* form
+  takes PHP scripts alone and refuses the cron line with *Only PHP scripts are allowed in cron jobs*. It is the command
+  line of the PHP that answers the shop, then the shop's `bin/cron.php`, each by its whole path, and nothing after it.
+  Paste it into the *Command* field with *Once Per Minute*. No token is in it, so it is shown whole, and a new token
+  does not change it. It is left out where the web's PHP runs as another user than the shop's files (Apache's
+  `mod_php`): a cron job is your account's, and what it wrote the web could not read — such a host keeps to the cron
+  address ([the scheduler as a PHP command](Installation.md#the-scheduler-as-a-php-command)).
 
 What the screen does not show — `APP_KEY`, `TRUSTED_PROXIES`, the log file, the session's cookie and folder — is
 `config.php`'s alone ([Configuration](Configuration.md)).
@@ -251,7 +258,8 @@ What the screen does not show — `APP_KEY`, `TRUSTED_PROXIES`, the log file, th
 - **After changing `APP_URL`, the bot's token for another bot or the webhook's secret, press «ثبت دوباره Webhook»**: the
   address Telegram calls does not follow by itself.
 - **After changing `APP_URL` or «توکن Cron», copy the cron line again** into cPanel's *Cron Jobs*: the line is built on
-  both, and an old token no longer runs the scheduler.
+  both, and an old token no longer runs the scheduler. The PHP line holds neither: copy that one again after moving the
+  shop's folder or changing the site's PHP version.
 - **Email off** leaves customers without Telegram unreachable, and every website without email sign-up.
 - **SMS off** leaves every website without sign-in by phone number; **every SMS is paid from your account**, the agents'
   websites' too once their switch is on.

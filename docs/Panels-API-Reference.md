@@ -10426,6 +10426,7 @@ The installation's configuration, read from config.php.
 | `meta.timezones[].label` | string | yes |  |
 | `meta.log_levels` | list of string | yes |  |
 | `meta.cron_url` | string or null | yes | The cron trigger address with its token masked; null without a token. The full address is at `GET /api/admin/settings/config/cron-url`. |
+| `meta.cron_command` | string or null | yes | The cron job that runs the scheduler as a PHP script alone, for a host whose cron takes nothing else: the command line of the PHP that answers the shop, then the app's `bin/cron.php`, each by its whole path. No secret in it, and it is there without a cron token. Null where the web's PHP is not the owner of the app's folder (Apache's mod_php): a cron job's files would be another user's there. |
 | `meta.webhook_url` | string | yes | The main bot's webhook address, with its secret masked. |
 
 ### ConfigSmsSettings

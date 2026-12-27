@@ -34,8 +34,9 @@ The shop's timed work runs in the scheduler, which the host's cron starts every 
 - **the cron address**, `https://your-domain/cron/<CRON_TOKEN>`: the line the panel makes ready in «تنظیمات پنل ›
   پیشرفته» («کپی خط Cron»), which cPanel's *Cron Jobs* runs, or an outside cron or uptime service that calls the address
   ([Installation](Installation.md#shared-hosting), step 6);
-- **PHP's command line**, `bin/console schedule:run`, where the host's cron runs PHP as your account
-  ([the scheduler as a PHP command](Installation.md#the-scheduler-as-a-php-command)).
+- **PHP's command line**, where the host's cron runs PHP as your account: the line the panel makes ready beside the
+  other («کپی خط PHP»: this PHP, then the shop's `bin/cron.php`) for a host whose cron takes PHP scripts alone, or
+  `bin/console schedule:run` ([the scheduler as a PHP command](Installation.md#the-scheduler-as-a-php-command)).
 
 One run goes at a time (a lock), and its time — 45 seconds — is shared out over its tasks, so a run does not grow with
 the number of agents' bots. A task that belongs to a shop runs in every shop in turn, each with its own rules. No run

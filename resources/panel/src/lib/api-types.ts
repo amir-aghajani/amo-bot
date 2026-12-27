@@ -4779,6 +4779,8 @@ export interface ConfigSettingsResponse {
     log_levels: string[]
     /** The cron trigger address with its token masked; null without a token. The full address is at `GET /api/admin/settings/config/cron-url`. */
     cron_url: string | null
+    /** The cron job that runs the scheduler as a PHP script alone, for a host whose cron takes nothing else: the command line of the PHP that answers the shop, then the app's `bin/cron.php`, each by its whole path. No secret in it, and it is there without a cron token. Null where the web's PHP is not the owner of the app's folder (Apache's mod_php): a cron job's files would be another user's there. */
+    cron_command: string | null
     /** The main bot's webhook address, with its secret masked. */
     webhook_url: string
   }

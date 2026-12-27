@@ -492,7 +492,7 @@ export const KEYWORDS: Partial<Record<string, string[]>> = {
   'setting:/settings/telegram#telegram_webhook_secret': ['webhook secret', 'secret', 'سکرت وبهوک'],
   'setting:/settings/telegram#telegram_api_url': ['bot api', 'local bot api', 'proxy', 'پروکسی'],
   'setting:/settings/telegram#دریافت-پیام-ها': ['webhook', 'set webhook', 'setwebhook', 'وبهوک', 'وب هوک', 'ثبت وبهوک'],
-  'setting:/settings/advanced#adv_cron_token': ['cron token', 'توکن کرون', 'کرون از وب'],
+  'setting:/settings/advanced#adv_cron_token': ['cron token', 'توکن کرون', 'کرون از وب', 'خط php', 'cron php', 'اسکریپت php', 'only php scripts'],
   'setting:/settings/advanced#adv_log_level': ['log level', 'debug log', 'سطح لاگ'],
   'setting:/settings/app#app_timezone': ['timezone', 'time zone', 'تایم زون', 'ساعت', 'tehran', 'تهران'],
   'setting:/settings/app#app_url': ['url', 'domain', 'دامنه', 'آدرس'],

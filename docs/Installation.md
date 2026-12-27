@@ -68,13 +68,18 @@ On cPanel (DirectAdmin and the others have the same parts under other names):
    «دریافت پیام‌ها» card. It registers the main bot and every agent's bot. Telegram needs the site's address on
    `https://`.
 6. **Add the scheduler.** In the panel, open «تنظیمات پنل › پیشرفته». At «توکن Cron», press «تولید توکن تازه» (the
-   button beside the field) and save. Two lines appear under the field: the cron address, and a cron line made for
-   cPanel. Press «کپی خط Cron». Then, in cPanel › *Cron Jobs*, choose *Once Per Minute* from *Common Settings*, paste
-   the line into the *Command* field and press *Add New Cron Job*. The line looks like this:
+   button beside the field) and save. Two lines appear under the field, above the PHP line: the
+   cron address, and a cron line made for cPanel. Press «کپی خط Cron». Then, in cPanel › *Cron Jobs*, choose *Once Per
+   Minute* from *Common Settings*, paste the line into the *Command* field and press *Add New Cron Job*. The line looks
+   like this:
 
    ```
    curl -fsS https://your-domain/cron/<CRON_TOKEN> > /dev/null
    ```
+
+   Some hosts take nothing but a PHP script in a cron job, and refuse that line with *Only PHP scripts are allowed in
+   cron jobs*. Press «کپی خط PHP» instead — the line under those two, which is there without a token — and paste it
+   the same way ([the scheduler as a PHP command](#the-scheduler-as-a-php-command)).
 
    A minute or two later, the dashboard's «وضعیت سیستم» card shows «کارهای زمان‌بندی‌شده» as «فعال», with its last
    run. It reads «تنظیم نشده» until the first run, and «متوقف شده» once the last run is an hour and a half old: then look
@@ -84,19 +89,37 @@ On cPanel (DirectAdmin and the others have the same parts under other names):
 ### The scheduler as a PHP command
 
 Where the web server runs PHP as your account (PHP-FPM, suEXEC, LSAPI — not Apache's `mod_php`), the cron job may run
-the scheduler's command instead, and no cron token is needed: a cron job runs as your account too, so the command and
-the web server write files of the same owner. Use the PHP of the version you picked: on cPanel it is
-`/opt/cpanel/ea-php83/root/usr/bin/php` for 8.3 (`ea-php84` for 8.4, `ea-php85` for 8.5), not always the plain `php`.
-Put your account's home folder in place of `/home/USER` (cPanel shows it as *Home Directory* under *General
-Information*), and paste this into the *Command* field, with *Once Per Minute*:
+the scheduler itself instead of calling its address, and no cron token is needed: a cron job runs as your account too,
+so the command and the web server write files of the same owner. A host whose *Cron Jobs* form takes PHP scripts alone
+leaves this way, or an outside cron service that calls the cron address every minute (step 6).
+
+The panel has the line ready: «کپی خط PHP» in «تنظیمات پنل › پیشرفته», under the cron address and its line, with a token
+saved or none (under `mod_php` the panel has no such line). It is the PHP that answers your shop, then the shop's own
+script, each by its whole path, and nothing else — no argument and no redirection, which such a form may refuse too:
+
+```
+/opt/cpanel/ea-php83/root/usr/bin/php /home/USER/amobot/bin/cron.php
+```
+
+Paste it into the *Command* field, with *Once Per Minute*. The script says nothing while all is well, so the job needs
+no `> /dev/null`; what keeps a run from being made is said, and mailed to you where the host's cron mails what a job
+says. The PHP in the line is the command line of the version your site runs — on cPanel
+`/opt/cpanel/ea-php83/root/usr/bin/php` for 8.3 (`ea-php84` for 8.4, `ea-php85` for 8.5), on CloudLinux
+`/opt/alt/php83/usr/bin/php` —, since a host's plain `php` is often another version. Where the panel could not see it
+the line begins with `php`; and where your host names a PHP of its own for cron jobs, put that in place of the line's
+first part. Copy the line again after you move the shop's folder or change the site's PHP version.
+
+With a cron that takes any command, the console's own command does the same and keeps a log. Put your account's home
+folder in place of `/home/USER` (cPanel shows it as *Home Directory* under *General Information*):
 
 ```
 /opt/cpanel/ea-php83/root/usr/bin/php /home/USER/amobot/bin/console schedule:run --quiet >> /home/USER/amobot/storage/logs/cron.log 2>&1
 ```
 
-The dashboard's card says whether it runs, as above; `storage/logs/cron.log` stays empty while all is well and holds
-whatever went wrong otherwise. Under `mod_php` keep to the panel's line: the command would run as another user than the
-web server's PHP ([file ownership](Running-In-Production.md#file-ownership)).
+`storage/logs/cron.log` stays empty while all is well and holds whatever went wrong otherwise. The dashboard's card says
+whether the scheduler runs, as above. Under `mod_php` keep to the cron address — the panel's cron line, or an outside
+cron service where the host refuses that line —: either command would run as another user than the web server's PHP
+([file ownership](Running-In-Production.md#file-ownership)).
 
 ## The web installer
 
