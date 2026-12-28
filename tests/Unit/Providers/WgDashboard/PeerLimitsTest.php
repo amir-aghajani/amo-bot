@@ -62,18 +62,22 @@ final class PeerLimitsTest extends TestCase
     }
 
     /**
+     * The days of this century are of years whose clock changes PHP's own zone files work out from each zone's rule; the
+     * older ones of years whose changes every zone file lists, as a host's own files list every year's — PHP gives the
+     * two differently (PanelClock::latest()), and the suite is held to both wherever it runs.
+     *
      * @return iterable<string, array{string, string, string}> A zone, the day the clock is measured, and the ends to try from
      */
     public static function zones(): iterable
     {
         foreach (['UTC', 'Europe/Amsterdam', 'Europe/London', 'Asia/Tehran', 'America/New_York', 'Asia/Kathmandu', 'Australia/Sydney', 'Asia/Dubai', 'America/Santiago'] as $zone) {
-            foreach (['2026-12-28T12:00:00Z', '2026-07-15T12:00:00Z', '2026-10-24T23:30:00Z'] as $day) {
+            foreach (['2026-12-28T12:00:00Z', '2026-07-15T12:00:00Z', '2026-10-24T23:30:00Z', '1990-01-15T12:00:00Z', '1994-12-28T12:00:00Z', '2001-07-15T12:00:00Z'] as $day) {
                 yield "{$zone}, on {$day}" => [$zone, $day, $day];
             }
         }
     }
 
-    /** No paid hour is lost: in no zone does the panel's clock pass the time written before the end sold, nor two hours after it. */
+    /** No paid hour is lost: in none of these zones does the panel's clock pass the time written before the end sold, nor two hours after it. */
     #[DataProvider('zones')]
     public function testAJobNeverRunsBeforeTheEndSoldAndAtMostAnHourOrSoAfterIt(string $zone, string $measured, string $from): void
     {
@@ -99,6 +103,29 @@ final class PeerLimitsTest extends TestCase
             }
             self::assertGreaterThan($value, $local($end + 7201), 'after ' . gmdate('c', $end));
         }
+    }
+
+    /**
+     * A clock put back at the end's own second showed an hour more just before it. PHP gives that change or leaves it
+     * out by the zone files it reads (PanelClock::latest()): 1990's is listed in every zone file, 2027's is worked out
+     * from the zone's rule by PHP's own files and listed in a system's.
+     *
+     * @return iterable<string, array{string, string, string}> The day the clock is measured, the end, and the time written
+     */
+    public static function endsAsTheClockGoesBack(): iterable
+    {
+        yield 'a change every zone file lists' => ['1990-01-15T12:00:00Z', '1990-10-28T01:00:00Z', '1990-10-28 02:00:00'];
+        yield 'a change PHP\'s own files work out' => ['2026-12-28T12:00:00Z', '2027-10-31T01:00:00Z', '2027-10-31 02:00:00'];
+    }
+
+    #[DataProvider('endsAsTheClockGoesBack')]
+    public function testAnEndAtTheSecondLondonsClockGoesBackIsWrittenByTheHourBeforeIt(string $measured, string $end, string $written): void
+    {
+        $at = strtotime($measured) ?: 0;
+        $clock = PanelClock::measured(gmdate('Y-m-d H:i:s', $at), $at, $at);
+
+        self::assertSame(0, $clock?->offset);
+        self::assertSame($written, $clock->local(strtotime($end) ?: 0));
     }
 
     public function testAnEndBeforeAnyClockChangeIsExact(): void

@@ -90,7 +90,8 @@ final class PanelClock
 
     /**
      * The latest time a clock shows up to `$instant` in any zone that was `$offset` from UTC at `$at`; null when none
-     * was. A clock put back within the hours before `$instant` showed a later time just before that than at it.
+     * was. A clock put back within the hours before `$instant` — or at it — showed a later time just before that than
+     * at it.
      */
     private static function latest(int $instant, int $offset, int $at): ?int
     {
@@ -102,7 +103,13 @@ final class PanelClock
             }
             $latest = max($latest ?? PHP_INT_MIN, $instant + $zone->getOffset(new \DateTimeImmutable("@{$instant}")));
             $before = null;
-            foreach ($zone->getTransitions($instant - 3 * self::HOUR, $instant) ?: [] as $change) {
+            // Asked a second past `$instant`: PHP leaves a change at the range's last second out when the zone's file
+            // lists it (every change, in the files of a host's own system), and gives it when it works it out from the
+            // zone's rule (PHP's own files, for the years since the rule last changed).
+            foreach ($zone->getTransitions($instant - 3 * self::HOUR, $instant + 1) ?: [] as $change) {
+                if ($change['ts'] > $instant) {
+                    break;
+                }
                 $latest = max($latest, $before !== null ? $change['ts'] + $before : $latest);
                 $before = $change['offset'];
             }
