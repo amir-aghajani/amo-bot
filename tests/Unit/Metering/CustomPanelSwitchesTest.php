@@ -13,17 +13,22 @@ use Tests\Unit\Providers\Custom\RecipeTest;
 
 /**
  * Where a «پرداخت به ازای مصرف» plan may be sold: on a panel that switches a client off and on (Capabilities::$switches)
- * — every connector the shop ships, and a custom panel's server while its recipe can each way: its disable and enable
+ * — every connector the shop ships but one whose count of a client's traffic starts from zero at each switch and each
+ * restart (METERLESS: what was used could not be billed), and a custom panel's server while its recipe can each way: its disable and enable
  * requests, or an update that sends the switch (`{{status}}`, `{{enabled}}`); one whose update sends neither would leave
  * the user on without a word.
  */
 final class CustomPanelSwitchesTest extends TestCase
 {
-    public function testEveryShippedConnectorSwitches(): void
+    /** The connectors that switch a client off and on and still claim no `switches`: wg-easy's counters start again at each switch and restart. */
+    private const METERLESS = ['wg-easy'];
+
+    public function testEveryShippedConnectorSwitchesButOneWhoseUsageCannotBeBilled(): void
     {
         $registry = $this->service(ProviderRegistry::class);
         foreach ($registry->all() as $driver) {
-            self::assertTrue($driver->capabilities()->switches, $driver->describe()->key);
+            $key = $driver->describe()->key;
+            self::assertSame(!in_array($key, self::METERLESS, true), $driver->capabilities()->switches, $key);
         }
     }
 

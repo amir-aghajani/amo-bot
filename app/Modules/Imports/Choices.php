@@ -13,7 +13,7 @@ use App\Support\Validation;
 /**
  * What the owner decided an import brings (imports.choices): for each of the other bot's panels, the shop's server its
  * services are found on (`server`, never one that sells fixed packages), a new server it is added as (`add`, only a
- * panel the shop can add), or nothing (`skip`) — a panel no connector of the shop speaks to can only be skipped —, and a
+ * panel the shop can add), or nothing (`skip`) — a panel the import gives no connector for can only be skipped —, and a
  * switch for each kind of thing (TOGGLES, each with its default; the tests only with the services, the plans switched on
  * only with the plans).
  * Checked against the import's survey and the shop's servers, every refusal at once.
@@ -53,7 +53,7 @@ final class Choices
     public const UNREADABLE = 'انتخاب‌ها خوانده نشد؛ صفحه را دوباره باز کنید.';
     private const UNKNOWN_PANEL = 'این پنل در داده‌های ربات قبلی نیست؛ صفحه را دوباره باز کنید.';
     private const CHOOSE = 'برای سرویس‌های این پنل انتخاب کنید: یکی از سرورهای فروشگاه، «افزودن به‌عنوان سرور تازه» یا «منتقل نشود».';
-    private const NO_CONNECTOR = 'فروشگاه کانکتوری برای این پنل ندارد؛ فقط می‌توانید «منتقل نشود» را انتخاب کنید.';
+    private const NOT_BROUGHT = 'انتقال این نوع پنل ممکن نیست؛ فقط می‌توانید «منتقل نشود» را انتخاب کنید.';
     private const NOT_ADDABLE = 'این پنل را نمی‌شود به‌عنوان سرور تازه اضافه کرد؛ یکی از سرورهای فروشگاه را انتخاب کنید یا «منتقل نشود».';
     private const NO_SERVER = 'سرور انتخاب‌شده دیگر نیست؛ سرور دیگری انتخاب کنید یا «منتقل نشود».';
     private const OTHER_CONNECTOR = 'این سرور با کانکتور دیگری کار می‌کند؛ سروری از نوع همین پنل انتخاب کنید.';
@@ -114,7 +114,7 @@ final class Choices
             $serverId = is_array($choice) ? Input::integerOf($choice['server_id'] ?? null) : null;
             $message = match (true) {
                 $choice === null && ((int) ($panel['services'] ?? 0) === 0 || $panel['driver'] === null), $action === self::SKIP => null,
-                $panel['driver'] === null => is_string($panel['unsupported'] ?? null) ? $panel['unsupported'] : self::NO_CONNECTOR,
+                $panel['driver'] === null => is_string($panel['unsupported'] ?? null) ? $panel['unsupported'] : self::NOT_BROUGHT,
                 $action === self::ADD => ($panel['addable'] ?? false) === true ? null : self::NOT_ADDABLE,
                 $action === self::SERVER => match (true) {
                     $serverId === null || !isset($servers[$serverId]) => self::NO_SERVER,

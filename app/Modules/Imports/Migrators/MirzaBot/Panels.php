@@ -19,7 +19,8 @@ final class Panels
     use LinePanels;
 
     /**
-     * The connector each kind is added through (PanelDriver::key()); null for a kind none speaks to yet — among them
+     * The connector each kind is added through (PanelDriver::key()); null for a kind that does not come: one the shop has
+     * a connector for but the import does not read yet (LinePanels::NOT_BROUGHT), or one none speaks to — among them
      * alireza_single, which MirzaBot dropped and an old database may still have. Nexora is NX-Panel (so named from its
      * 0.1.0; MirzaBot speaks its API v1, as the connector does); s_ui is one MirzaBot dropped too, its API the connector's.
      * Rebecca, Nexora and S-UI are signed in to with the API key or token MirzaBot kept in `password_panel`; Hiddify with

@@ -211,9 +211,11 @@ enum BotText: string
     // a while (an agent's shop out of the agent's traffic)
     case UsageStartedOff = 'usage_started_off';
     case UsageStartedPaused = 'usage_started_paused';
-    // A server delivering configs («تحویل سرویس»): the configs in place of the card, or after it when it delivers both
+    // A server delivering configs («تحویل سرویس»): the configs in place of the card, or after it when it delivers both;
+    // and the stand-in the website and email keep for one that is a file
     case PaySuccessConfigs = 'pay_success_configs';
     case ConfigsFollowUp = 'configs_follow_up';
+    case ConfigFileKeptElsewhere = 'config_file_kept_elsewhere';
     // A server delivering the username and password: them in place of the card, or after it when it delivers the link
     // too; each line of `%credentials%`, the words when none were read, and the stand-in the website and email keep
     case PaySuccessCredentials = 'pay_success_credentials';

@@ -74,17 +74,24 @@ asked of the server (`ProviderRegistry::capabilities($server)`), since a custom 
 | F-UI | Its inbounds, by id, but those with one key for everyone | No | Yes | S-UI's client with a `FuiVariant`; keeps a waiting term in whole days |
 | W-UI | Its tunnels, by id | Yes (its *Users*, a file each) | Yes, but for a customer brought in from a node | Two customers may share a name; a new link may take several writes; a term waits for the first connection once, in whole days; links only while its subscription service is on |
 | VPN-UI | Its inbounds of every protocol but Xray's WireGuard | Yes, but some VPN protocols hold no one to it | Yes | Gives no configs; a super admin's sign-in alone; a new link may take several writes; links only while its subscription server is on |
+| Marzneshin | Its services, by id | No | Yes | Reads its configs by the user's own `/sub` route; gives a non-sudo admin one refusal for a user gone and for another admin's |
+| Eylandoo | Its protocols, WireGuard instances and sing-box inbounds, by id | Yes, each protocol apart | Yes, but on a server delivering configs | Keeps every term in whole days; gives sing-box configs alone |
+| WGDashboard | Its configurations, by name, one a client | No | No | No links: configs are files; no term from the first connection: one starts at the sale; the sync puts back limits the panel lost |
+| wg-easy | None: sold whole | No | No | No links: configs are files; holds no traffic limit (`quota` false) and carries no metered service; no term from the first connection: one starts at the sale |
+| X-Panel | None: sold whole | Yes | Yes: a new password | No links: a username and password, or `ssh://` links; keeps every term in whole days; every name the shop makes begins with `xp_` |
+| IBSng | Its groups, by name, one a client | Yes | Yes: a new password | No links and no configs: a username and password; no term from the first connection: one starts at the sale |
 | «پنل سفارشی» | None, or its packages | By the recipe | By the recipe | [Custom panel](Custom-Panel.md) |
 
 How each connector talks to its panel, and why, is in [Drivers](Drivers.md#a-vpn-panel-connector). What they share is in
 `Providers/Support`: `PanelConnection` and `PanelCredentials` (the form's fields and how a stored server reads them),
 `PanelHttp` (one request shape, one reading of an answer: what was not understood is never "nothing there"),
-`PanelTokens` (a sign-in's token or session, kept), `UserPages`, `MarzbanFamily`, `Raw`, `ConfigLinks`,
-`SubscriptionPath` and `PanelSecrets` (a server's secrets taken out of any words that leave it).
+`PanelTokens` (a sign-in's token or session, kept), `UserPages`, `MarzbanFamily`, `Raw`, `ConfigLinks`, `ConfigFile`
+([a config that is a file](Drivers.md#configs-that-are-files)), `SubscriptionPath` and `PanelSecrets` (a server's
+secrets taken out of any words that leave it).
 
 **One client per server, reused.** `ProviderRegistry::forServer()` keeps a server's client for five minutes while its
 connection is unchanged, so one sign-in serves many calls: PasarGuard, Marzban, Zagros and VPN-UI tell their admins of
-every sign-in. `PanelTokens` keeps Marzban's, Zagros's, Guard's and VPN-UI's sign-ins longer, encrypted in
+every sign-in. `PanelTokens` keeps Marzban's, Zagros's, Marzneshin's, Guard's and VPN-UI's sign-ins longer, encrypted in
 `storage/cache/panel-tokens`, across requests. A server not stored yet — the add-server form's probe — gets a
 client of its own.
 
@@ -195,7 +202,11 @@ Three traps:
 
 - **A term comes back in the panel's words** (`tookTerm()`), so it is never compared for equality: a deadline within
   `TERM_SLACK` (5 minutes) for the panel's clock; from a panel that keeps whole days (`Capabilities::$wholeDays`,
-  `$wholeDayTerms`), rounded up to its days; one started while the call was out, as a deadline.
+  `$wholeDayTerms`), rounded up to its days; one started while the call was out, as a deadline. So does a quota from a
+  panel that keeps it in steps (`Capabilities::$quotaStep`): `tookQuota()` takes one less than a step above the one sent
+  for it — never one below, nor a limit for none —, and the row keeps the panel's number. A device limit above the most
+  its panel holds (`Capabilities::$mostDevices`) comes back as none (`devicesHeld()`), and there the row keeps the number
+  sold (`devicesOf()`), for a refund to take off and a move to carry.
 - **Another link is no proof of a new link**: Marzban, PasarGuard and Zagros sign a new one into every answer. The panel
   is asked whose each link is (`findClientByLink()`); a panel that serves no link, or finds no client by one («پنل
   سفارشی», Zagros), cannot say, and neither can a connector whose rotation takes several writes and may have made some
@@ -295,23 +306,68 @@ The shop never sets a client's traffic or end there: the row takes what the pane
 - **The shop's credit** (`Services\PanelBalances`) is read after each sync into `meta.panel_balance`; a blocked one stops
   sales (`ServerReadiness::BLOCKED`). `ProviderRegistry::fingerprint()` leaves it out, so its writes cost no new sign-in.
 
+### On a panel that holds no traffic limit
+
+`Capabilities::$quota` is false for a connector whose panel cuts no client off at an amount of traffic (wg-easy), and for
+a custom server whose recipe has a request that sets a user's terms without the limit (`CustomDriver::limitsTraffic()`),
+so a server may become one, or stop being one, as its recipe is saved; `ProviderRegistry::holdsQuota($server)` asks it.
+The shop switches no ordinary service off for its traffic itself, so only services of unlimited traffic live there. The
+panels see it as `no_quota: true`, sent only where it is so: among a server's capabilities, in the connector's traits
+and on the plan form's servers.
+
+| What | Where it is refused | Words |
+|---|---|---|
+| A plan meeting a server (every sale, gift and prize of a plan) | `ServerSelector::sold()`, behind `choices()`, `offers()`, `resolve()` and `problem()` | `NO_QUOTA` |
+| The plan's form | `PlanService::validateServers()`, the bot's `PlanServersScreen::unfit()`, the panels' `server-entries.tsx` | `NO_QUOTA` |
+| A renewal by a plan | `ServerSelector::renewalProblem()`; `ProvisioningService::renew()` for an order paid all the same | `NO_QUOTA_RENEWAL` |
+| Support's own numbers, and the delivery of any service built without a plan | `ServerSelector::builtOn($server, $bytes)` | `NO_QUOTA_BUILT` |
+| A service its customer builds, bought or as a renewal | `CustomServices::never()` | `CustomServices::NO_QUOTA` in the owner's form; the customer reads `SERVER_UNAVAILABLE` |
+| A free test | `TestServers::never()` | `TestServers::NO_QUOTA` |
+| A move | `SubscriptionActions::unheld()`: the service's own limit, or an open renewal that brings one (`limitedRenewals()`); `ProvisioningService::moveHeld()` again once the old panel was read; `ServerSelector::moveTarget(limited:)` | `NO_QUOTA_MOVE`, `NO_QUOTA_OPEN_RENEWAL` |
+| A whole server's move | `ServerMigrations::unheld()` before it starts; `SubscriptionActions::unheld()` for each service | `ServerMigrations::NO_QUOTA` |
+| An imported plan | `PlanWriter`, which leaves the server off it and says so in the report | `NO_QUOTA` |
+| Traffic on top | `CustomerExtras::refusal()`, `Grants::takes()`, `Rewards::takes()`, `SubscriptionActions::fits()` | `CustomerExtras::NO_QUOTA`, `NO_QUOTA_TRAFFIC` |
+| A refund that would put a limit back | `RefundedDeliveries::untakable()`, before the order's gifts are taken and for the refund's button; `ProvisioningService::undoHeld()` as the last line | `RefundedDeliveries::NO_QUOTA` |
+
+- **A sale and a renewal are judged by the plan's traffic**, a move by the service's own `traffic_limit_bytes`, whatever
+  its plan says now. A metered service is sent to its panel with no limit, so it asks only for
+  `Capabilities::$switches`.
+- **A new door asks too**: anything that can end in a `ClientSpec::$totalBytes` above zero asks `holdsQuota()` before
+  money moves, and says why in a constant of its own beside the package one. wg-easy's connector refuses a limit before
+  it writes, as the last line. `QuotalessServerGatesTest` holds the doors above and the last lines behind them —
+  `provision()` for a built order, `undoHeld()` for a service moved there while its refund was at work —, but for two:
+  an imported plan (`CatalogStageTest`) and the website's (`QuotalessServerStoreTest`). Its fake panel would accept a
+  limit, so each refusal it sees is the shop's.
+- **Only a new limit is refused.** A server may come to hold none with limited services on it (a custom server's recipe
+  changed): a take-back that leaves such a service on a limit, days, a queued period and a remake on its own server after
+  a move cut short all send the limit it has. `ServerBecameQuotalessTest` holds them.
+- **A paid renewal may still fail with `NO_QUOTA_RENEWAL`**, to be refunded, or retried once the service is on a server
+  that holds a limit: a new order does not take the service's hold, so a renewal by a plan with a limit can be ordered
+  while a move's panels are being called; and an order gives its plan's package as it is at delivery, so one that waited
+  for its receipt fails when the owner gave its plan a limit meanwhile.
+
 ### Client names
 
 `ClientNaming` names a client by the shop's pattern (`ClientNameSettings`; `DTO\ClientNamePattern` holds the variables,
 one list for the setting's check, the naming and the panels' hint). A pattern must tell services apart: `{n}` or
 `{random}`, or `{seq}` beside a customer's own variable. A counter moves only for a pattern that uses it; a name too long
-is rendered again with its username shortened, never the part that tells names apart.
+is rendered again with its username shortened, then loses the rest of the pattern from its end, never the values of
+`{seq}`, `{n}` and `{random}`, which tell names apart. A name so cut may be another customer's too, so once it is taken
+its `{seq}` is drawn from the count that customers without a username share (`next()`).
 
 - **The panel's own rule** (`Capabilities::$names`, a `ClientNameRule`) holds for every name: the shop's own are `fit()`
-  to it, a typed one it would refuse is refused at the checkout, and an order's name it would refuse — the order delivered
-  on another server — gives way to the pattern.
+  to it, a typed one it would refuse is refused at the checkout, and an order's name it would refuse — the order
+  delivered on another server — gives way to the pattern. A panel may want a prefix before every name (X-Panel's `xp_`):
+  the shop's own are cut to the room it leaves (`room()`), and a typed one is put under it as it is read (`asTyped()`).
 - **A buyer's own name** is one rule for every door: `requested()` — the pattern, a random name, or the typed one
   (`[A-Za-z0-9_-]{3,32}`, free on that server). It is part of the order's shape: the same purchase with another name is
   another order. A website's random name is worked out from the customer and the request's key, so two requests with one
   key ask the same name.
 - **The shop knows only the names of the services it keeps**, so a panel may refuse one for a client made there by hand.
   `ProvisioningService::named()` then tries the pattern's next, `NAME_TRIES` (10) in all. A 409 is a taken name without a
-  look: PasarGuard 5 hides another admin's user from an admin limited to its own, so a look would find nothing.
+  look: PasarGuard 5 hides another admin's user from an admin limited to its own, so a look would find nothing. For a
+  name that was cut the next is drawn from the shared count at once (`next()`'s `$takenOnPanel`): many sales at one
+  moment, cut alike, would else ask `_1`, then `_2` in step until the ten names ran out.
 
 ## Operations from the screens
 
@@ -401,9 +457,12 @@ A renewal is of the service's own plan, another of its server, or a package its 
   bought, and a deadline moved on the panel, move it with them (`ServiceTerms::grant()`, `extra()`;
   `ProvisioningService::mirror()`) — never on a renewal's own read, where the move may be that very renewal. One whose
   end has passed has begun, though the task has yet to start it: it is begun before anything is added (`begun()`).
-  Beginning one takes two writes to the panel, and what was used is counted once wherever a try stops: the row's counters
-  go to nothing before the panel's do, and a quota the panel took unrecorded is known by being the one queued
-  (`periodUnseen()`).
+  Beginning one takes two writes to the panel, the counters emptied and then the terms, and what was used is counted once
+  wherever a try stops: the row's counters go to nothing before the panel's do, and a quota the panel took unrecorded is
+  known by being the one queued (`periodUnseen()`). The counters are emptied once, whatever refuses the terms after it: the
+  period is kept before its reset is sent (`KeptGifts::keepPeriod()`), and a later try that finds them emptied — it is
+  kept so, or the panel's count is below what it was (`periodEmptied()`) — sends the terms alone, what was used since
+  being the new period's.
 - **A renewal's devices are its package's, whatever the service had**: extra devices last as long as the period they were
   bought for. A running service goes on with the period in use, so the package's limit is queued behind it; any other
   service takes it at once and stamps `ip_limit_reset_at` — but one waiting for its first connection keeps the devices
@@ -441,6 +500,13 @@ orders).
 - **A try after a dead process** looks on the panel (`holds()`). There: it is recorded as kept, nothing worked out again
   (`recordKept()`). Not there: worked out afresh, from the counters as they were before a half-made try reset them
   (`uncounted()`).
+- **The terms there, the client left off** (`leftOff()`: a renewal's or an extra's terms are on the panel, but its
+  client is off, with nothing used up, and support did not switch the service off): the panel took the terms and not the
+  switch. Worked out afresh they would be given twice, so the try sends the kept terms once more as they are, switched
+  on and with no counter reset (`landKept()`, `sendAgain()`), then records them. A resend that fails leaves the order
+  what it kept, and never marks it `refused`: the next try would add the change on top of itself. A term that a panel
+  starts as it is given, and that went by meanwhile with not a byte used, was never the customer's: it is sent again
+  too (`lapsedUnused()`).
 - **What the client would look like anyway proves nothing.** A change that leaves the terms as they were is kept as `same`:
   the traffic reset of a service that never ends, its quota the same again. Then only counters started afresh say it was
   made, and one that resets none is taken for not there: sent again, it adds nothing.
@@ -453,15 +519,41 @@ orders).
   left to its retry and marked `passed`, so the same amount added by hand is never taken for it; one still being worked is
   `ServiceBusyException`. A rescue, and a delete that leaves the client on its panel, must not ask that panel and skip
   this; a move drops what was kept, of a client no longer the service's.
+- **A change left off is finished first too** (`made()`), a gift's as an order's: the change at hand sends the kept terms
+  again before its own, and when that fails it fails itself, marked `beforeWrite()`, the earlier one still kept. Three
+  send nothing: a switch-off, which records it once the switch is made, the service staying off, and is told as made
+  whatever breaks after it; a delete, which leaves an order failed, its money to be given back whole; and any change of a
+  service support switched off, where the terms are recorded and support's switch stays.
+- **A refund of a failed renewal or extra asks the panel first** (`hasUndelivered()`, through
+  `RefundedOrders::undelivered()`), and is refused with `RefundedDeliveries::HELD` while it holds the terms: delivered by
+  its retry, the order's refund takes them back. A renewal on a service support switched off is refused with `HELD_OFF`:
+  its retry is refused while the service is off, and switching the service on delivers it. A panel that cannot be asked
+  never holds the money back: the log says so.
 - **What is kept is read under the hold** (`keptNow()`), never from the order as it was before the wait for it: the change
   waited for may have marked it `passed`, or a move let go of it. One certainly not made is `refused`, and is never looked
   for either (`maybeSent()`).
 - **Reads leave the queued period alone** while one is pending.
 
-The switch is not compared for an extra or a take-back: support may have moved it since. One case the panel cannot settle:
-days bought for a service waiting for its first connection count as there when the client connected later, after the first
-try, than as many days as were bought. And a traffic reset that was made, then used as much again before the retry, is made
-once more.
+A take-back's switch is not compared, nor that of an extra on a service support switched off: the client may be off on
+purpose. So a take-back that the panel took while leaving the client off is recorded with nothing sent again, and the row
+looks healthy; switching the service off and on in the shop puts it right. Four cases the panel cannot settle:
+
+- Days bought for a service waiting for its first connection count as there when the client connected later, after the
+  first try, than as many days as were bought.
+- A traffic reset that was made, then used as much again before the retry, is made once more.
+- A term started as it was given is given once more when its client was on after all and its customer used nothing in all
+  of it.
+- A running service's renewal or extra days, kept as an end date, have nothing left to send once that date is past: they
+  are recorded, though a client left off had nothing of them. Support refunds the order, or gives the days again.
+
+**After a rescue a person decides.** A move that leaves the old panel out asks it nothing. Where that panel had taken a
+failed order's terms and a sync had already copied them to the row, the new client is made with them, and the order's
+retry would add them again. The row is no proof that the panel took them — a first connection, or a change made by hand
+on the panel, can look the same. So the move marks such an order (`rescued`, `forgetPending()`), and its first retry
+stops with `RESCUED_MAYBE_GIVEN`, asking no panel (`askFirst()`). Support looks at whether the
+service's traffic, end and number of devices already hold what the order gives, and presses «تلاش دوباره برای تحویل»
+again only when they do not: that retry delivers ([Servers](Servers.md#moving-its-services)). A refund of such an order
+is not stopped: it goes through with a warning in the log (`maybeCameAlong()`), so support looks before it too.
 
 ### A refund's take-back
 
@@ -580,13 +672,15 @@ good). What it is of is a `DTO\GiftFor` (its kind and id, and what writes it dow
 - **Whoever takes it counts it and tells its customer** (`KeptGifts::take()`, in the transaction that writes what became
   of it). A process asleep at the panel while the task settled its gift still records the panel's answer on the service,
   but `grant()` answers false: a grant counts nothing more, a prize is said as it was settled, and nobody is told twice.
-- **Settled** later by its giver's task — `GrantsTask` for grants, `GiveGiftsTask` for prizes (`Rewards\Services\HeldPrizes`)
-  —: `fateOf()` looks on the panel and answers given, not given, or null for days a package panel may have sold, which
-  cannot be looked for and are support's. An unsure one is asked about 5 minutes after its panel fell silent
-  (`created_at` is that moment then); one whose process said nothing more, `LONGEST_SILENCE` after it began. A process
-  that had only stalled finds its gift gone and sends nothing. What an agent's pool gave is kept with the gift in the
-  draw's own transaction, and goes back once, by whoever took the row (`take()`), with the spin's cost. **No days or
-  traffic are ever sent anew here.**
+- **Settled** later by its giver's task — `GrantsTask` for grants, `GiveGiftsTask` for prizes
+  (`Rewards\Services\HeldPrizes`) —: `fateOf()` looks on the panel and answers given, not given, or null for days a
+  package panel may have sold, which cannot be looked for and are support's. An unsure one is asked about 5 minutes
+  after its panel fell silent (`created_at` is that moment then); one whose process said nothing more, `LONGEST_SILENCE`
+  after it began. A process that had only stalled finds its gift gone and sends nothing. What an agent's pool gave is
+  kept with the gift in the draw's own transaction, and goes back once, by whoever took the row (`take()`), with the
+  spin's cost. **No days or traffic are ever added anew here**: a gift whose terms the panel took while leaving a
+  running service's client off is sent once more as it was kept, switched on, as an order's is
+  ([above](#kept-before-it-is-sent)).
 - **Another change of the service meanwhile** settles it first, and marks one the panel does not have `passed`, as it does
   for an order's change.
 

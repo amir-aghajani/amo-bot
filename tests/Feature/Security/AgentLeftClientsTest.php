@@ -53,7 +53,7 @@ final class AgentLeftClientsTest extends HttpTestCase
         $response = $this->postJson("/api/agent/subscriptions/{$this->subscription->id}/move", ['server_id' => $this->target->id, 'leave_previous' => true]);
 
         self::assertSame(422, $response->getStatusCode());
-        self::assertSame([sprintf(SubscriptionActions::LEAVE_REFUSED, 'آلمان')], $this->decode($response)['errors']['status']);
+        self::assertSame(['leave_previous' => [sprintf(SubscriptionActions::LEAVE_REFUSED, 'آلمان')]], $this->decode($response)['errors']);
         self::assertSame([], FakeProvider::$created, 'no second client on the target');
         self::assertArrayHasKey('reza_1', FakeProvider::$clients[$this->server->id]);
         self::assertSame($this->server->id, $this->subscription->refresh()->server_id);

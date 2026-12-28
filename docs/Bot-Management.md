@@ -712,21 +712,24 @@ A start or an end is typed as a Jalali day, an hour after it if you like, in the
 
 - **«🖥 سرورها»** (the owner's) — a row a server: its state, its services and its inbounds for sale («🟢 آلمان · ۵
   سرویس · ۲/۲ اینباند»). A server's card — its state, connector, panel address, inbounds, services, what its customers
-  get («تحویل سرویس») —: «🔌 بررسی اتصال»
-  (blue), «🔄 خواندن اینباندها از پنل», «📡 اینباندها» (each a button «🟢» for sale or «⏸» not, a tap the other),
-  «✏️ تنظیمات اتصال» (its connector's own form), «🧪 اکانت تست», «🎁 افزودن زمان و حجم» to its services, «🔀 انتقال
-  سرویس‌ها» to another server, «📋 کپی آدرس پنل», and «🗑 حذف سرور» in red. A server whose panel has no inbounds
-  (Hiddify Manager, «پنل سفارشی») is sold whole: its row says «کل سرور», and its card says so in place of the inbounds' count, without
-  «🔄 خواندن اینباندها از پنل» or «📡 اینباندها». A panel serving no subscription links is told what to do in its
-  connector's words; a server delivering configs, or a username and password, alone needs none, and says so. «تحویل
-  سرویس» is among the form's advanced fields, offering «نام کاربری و رمز» and «لینک اشتراک و نام کاربری و رمز» only
-  where the panel gives them ([what customers get](Servers.md#what-customers-get)); «کانفیگ‌های داخل لینک» follows it while
-  the delivery hands the link ([the configs inside the link](Servers.md#the-configs-inside-the-link)). A server that sells packages
+  get («تحویل سرویس») —: «🔌 بررسی اتصال» (blue), «🔄 خواندن اینباندها از پنل», «📡 اینباندها» (each a button «🟢» for sale
+  or «⏸» not, a tap the other), «✏️ تنظیمات اتصال» (its connector's own form), «🧪 اکانت تست», «🎁 افزودن زمان و حجم» to
+  its services, «🔀 انتقال سرویس‌ها» to another server, «📋 کپی آدرس پنل», and «🗑 حذف سرور» in red. A server whose panel
+  has no inbounds (Hiddify Manager, wg-easy, X-Panel, «پنل سفارشی») is sold whole: its row says «کل سرور», and its card
+  says so in place of the inbounds' count, without «🔄 خواندن اینباندها از پنل» or «📡 اینباندها». A panel serving no
+  subscription links is told what to do in its connector's words; a server delivering configs, or a username and
+  password, alone needs none, and says so. «تحویل سرویس» is among the form's advanced fields, offering «نام کاربری و
+  رمز» and «لینک اشتراک و نام کاربری و رمز» only where the panel gives them ([what customers
+  get](Servers.md#what-customers-get)); «کانفیگ‌های داخل لینک» follows it while the delivery hands the link ([the configs
+  inside the link](Servers.md#the-configs-inside-the-link)). A server that sells packages
   ([Servers](Servers.md#a-server-that-sells-packages)) has «پکیج‌های فروش» on its card in place of the inbounds, the
   shop's credit there («اعتبار پنل»: what is left, a blocked account, when it was read), «🔄 خواندن پکیج‌ها از پنل» and
   «📦 پکیج‌ها» — each package «🟢» for sale or «⏸» not, with its terms and «قیمت در پنل: …», a tap the other; one the
   panel no longer sells said without a button —, no «🧪 اکانت تست» nor «🔀 انتقال سرویس‌ها», and «🎁 افزودن زمان و حجم»
-  only where its panel adds days, asking days alone. **«➕ افزودن سرور»**: the connector, its form
+  only where its panel adds days, asking days alone. One whose panel holds no traffic limit (wg-easy, or a «پنل سفارشی»
+  whose recipe [does not send it](Custom-Panel.md#a-traffic-limit-on-the-panel)) says on its card what it takes, has no
+  «🧪 اکانت تست», and its «🎁 افزودن زمان و حجم» asks days alone
+  ([Servers](Servers.md#a-server-whose-panel-holds-no-traffic-limit)). **«➕ افزودن سرور»**: the connector, its form
   a field at a time — a secret typed is never shown back —, «🧪 تست اتصال», «✔️ افزودن سرور» ([Servers](Servers.md)).
   «پنل سفارشی» says «از پنل وب اضافه می‌شود»: its recipe is written and tested in the web panel alone, so it is added
   there; a custom server's «✏️ تنظیمات اتصال» here edit everything but the recipe, and its card says so

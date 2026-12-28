@@ -97,11 +97,14 @@ use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentSettings;
 use App\Modules\Providers\Drivers\Custom\CustomDriver;
+use App\Modules\Providers\Drivers\Eylandoo\EylandooDriver;
 use App\Modules\Providers\Drivers\Fui\FuiDriver;
 use App\Modules\Providers\Drivers\Guard\GuardDriver;
 use App\Modules\Providers\Drivers\Hiddify\HiddifyDriver;
 use App\Modules\Providers\Drivers\HmPanel\HmPanelDriver;
+use App\Modules\Providers\Drivers\Ibsng\IbsngDriver;
 use App\Modules\Providers\Drivers\Marzban\MarzbanDriver;
+use App\Modules\Providers\Drivers\Marzneshin\MarzneshinDriver;
 use App\Modules\Providers\Drivers\NxPanel\NxPanelDriver;
 use App\Modules\Providers\Drivers\PasarGuard\PasarGuardDriver;
 use App\Modules\Providers\Drivers\Rebecca\RebeccaDriver;
@@ -109,7 +112,10 @@ use App\Modules\Providers\Drivers\Remnawave\RemnawaveDriver;
 use App\Modules\Providers\Drivers\Sui\SuiDriver;
 use App\Modules\Providers\Drivers\ThreeXui\ThreeXuiDriver;
 use App\Modules\Providers\Drivers\VpnUi\VpnUiDriver;
+use App\Modules\Providers\Drivers\WgDashboard\WgDashboardDriver;
+use App\Modules\Providers\Drivers\WgEasy\WgEasyDriver;
 use App\Modules\Providers\Drivers\Wui\WuiDriver;
+use App\Modules\Providers\Drivers\XPanel\XPanelDriver;
 use App\Modules\Providers\Drivers\Zagros\ZagrosDriver;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Support\PanelHttp;
@@ -398,10 +404,10 @@ return [
     // --- Domain registries: register additional drivers here ---------------------------------
     // The panel connectors, by what servers.driver holds (Providers\Drivers) — and, on them, the client of each
     // server's panel, kept a while (ProviderRegistry).
-    'panel.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(ThreeXuiDriver::class), $c->get(PasarGuardDriver::class), $c->get(HmPanelDriver::class), $c->get(MarzbanDriver::class), $c->get(RebeccaDriver::class), $c->get(RemnawaveDriver::class), $c->get(NxPanelDriver::class), $c->get(HiddifyDriver::class), $c->get(SuiDriver::class), $c->get(GuardDriver::class), $c->get(ZagrosDriver::class), $c->get(FuiDriver::class), $c->get(WuiDriver::class), $c->get(VpnUiDriver::class), $c->get(CustomDriver::class)])),
-    // What a panel's sign-in gives, kept encrypted across requests (PanelTokens: Marzban's and Zagros's bearer tokens,
-    // Guard's API keys or tokens, VPN-UI's session cookie, and «پنل سفارشی»'s tokens or session cookies), and what else a
-    // panel tells that outlives a request.
+    'panel.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(ThreeXuiDriver::class), $c->get(PasarGuardDriver::class), $c->get(HmPanelDriver::class), $c->get(MarzbanDriver::class), $c->get(RebeccaDriver::class), $c->get(RemnawaveDriver::class), $c->get(NxPanelDriver::class), $c->get(HiddifyDriver::class), $c->get(SuiDriver::class), $c->get(GuardDriver::class), $c->get(ZagrosDriver::class), $c->get(FuiDriver::class), $c->get(WuiDriver::class), $c->get(VpnUiDriver::class), $c->get(MarzneshinDriver::class), $c->get(EylandooDriver::class), $c->get(WgDashboardDriver::class), $c->get(WgEasyDriver::class), $c->get(XPanelDriver::class), $c->get(IbsngDriver::class), $c->get(CustomDriver::class)])),
+    // What a panel's sign-in gives, kept encrypted across requests (PanelTokens: Marzban's, Zagros's and Marzneshin's
+    // bearer tokens, Guard's API keys or tokens, VPN-UI's session cookie, and «پنل سفارشی»'s tokens or session cookies),
+    // and what else a panel tells that outlives a request.
     'panel.tokens' => factory(fn(Application $app) => $app->storagePath('cache/panel-tokens')),
     PanelTokens::class => autowire()->constructorParameter('directory', get('panel.tokens')),
     // Hiddify keeps the user path its panel tells for the links beside them (Drivers\Hiddify\HiddifyPaths).

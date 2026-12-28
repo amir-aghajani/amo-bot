@@ -238,7 +238,8 @@ final class AutoRenewal
 
             return;
         }
-        // On a package server, a plan whose package there no longer renews it buys nothing: its customer renews by hand.
+        // A plan that cannot renew a service on this server (its package there gone or changed, a traffic limit its panel
+        // does not hold) buys nothing: its customer renews by hand.
         $problem = $this->selector->renewalProblem($plan, $subscription->server);
         if ($problem !== null) {
             $this->logger->info('Auto-renewal of subscription {id} is not made: {reason}', ['id' => $subscription->id, 'reason' => $problem]);

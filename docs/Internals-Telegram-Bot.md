@@ -326,9 +326,13 @@ and `deliver()` sends it.
   drawn, or is refused by Telegram; out of reach or a flood wait goes up to the caller, whose retry sends the card again.
 - **A delivery reads the row alone**: it never waits on a panel, and never carries the configs inside a link. Configs due
   but none kept leave the text whole, with `ConfigsUnavailable` in their place.
+- **A config that is a file** is named in the text and sent after the messages, with the QR code of its text
+  (`sendFiles()`, [Drivers](Drivers.md#configs-that-are-files)): the line that carries it is never shown.
 - **Once the first message went, one after it that Telegram refuses is only logged**: telling it again would send the
   first anew.
-- **Credentials** never go in a caption, a report or a kept notice (which says `CredentialsKeptElsewhere`).
+- **Credentials** never go in a caption, a report or a kept notice (which says `CredentialsKeptElsewhere`), an account's
+  `ssh://` link among the configs neither (`ClientLink::isAccount()`); a config file's stand-in there is
+  `ConfigFileKeptElsewhere`.
 - **A service paid as it is used** has no quota and no end: the same texts say so, with `UsageStartedOff` after one made
   switched off. A renewal, extras or auto-renewal button drawn before is answered by `UsageRenewRefused`,
   `UsageExtrasRefused` or `UsageAutoRenewRefused`.

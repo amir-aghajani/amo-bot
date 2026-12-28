@@ -98,6 +98,9 @@ final class CustomDriverTest extends TestCase
         $some = $driver->capabilitiesOf(self::server($bare));
         self::assertFalse($some->linkRotation);
         self::assertTrue($some->ipLimit, 'read, and sent by create and update');
+        $unread = $bare;
+        unset($unread['user']['ip_limit']);
+        self::assertFalse($driver->capabilitiesOf(self::server($unread))->ipLimit, 'sent by both, but never read back: the shop could not tell what the panel keeps');
         self::assertFalse($some->configs);
         self::assertSame(CustomDriver::NO_LINKS, $some->noLinks);
         self::assertTrue($some->wholeDays, 'a deadline sent in whole days only');
@@ -109,6 +112,34 @@ final class CustomDriverTest extends TestCase
         self::assertInstanceOf(UnreadyProvider::class, $driver->connect(self::server(['broken' => true]), new PanelHttp((new FakePanel())->client(), new NullLogger())));
         self::assertInstanceOf(ProviderException::class, self::thrown(static fn() => (new UnreadyProvider())->findClient('a')));
         self::assertNull((new UnreadyProvider())->findClientByLink(ClientLink::find('https://sub.example/x/abcdefghijklmnop') ?? self::fail()), 'a link finds no client on it either');
+    }
+
+    public function testATrafficLimitIsHeldOnlyWhereEveryRequestThatSetsAUsersTermsSendsIt(): void
+    {
+        $driver = $this->driver();
+        $holds = static fn(array $recipe): bool => $driver->capabilitiesOf(self::server($recipe))->quota;
+        $terms = RecipeTest::marzban();
+        $terms['requests']['update_on_hold'] = $terms['requests']['update'];
+        self::assertTrue($holds($terms));
+
+        foreach (['create', 'update', 'create_on_hold', 'update_on_hold'] as $key) {
+            $silent = $terms;
+            $silent['requests'][$key]['body']['json'] = '{"username": "{{username}}", "expire": "{{expire_unix}}", "status": "{{status}}"}';
+            self::assertNotNull(Recipe::tryParse($silent), 'a recipe the shop takes');
+            self::assertFalse($holds($silent), "{$key} sends none: the panel would keep no limit, or the one it had");
+            // In any unit, and in any part of the request.
+            foreach (['traffic_bytes', 'traffic_kb', 'traffic_mb', 'traffic_gb'] as $unit) {
+                $silent['requests'][$key]['query'] = [['limit', "{{{$unit}}}"]];
+                self::assertTrue($holds($silent), "{$key} sends {$unit}");
+            }
+        }
+
+        unset($terms['requests']['create_on_hold'], $terms['requests']['update_on_hold']);
+        self::assertTrue($holds($terms), 'a request it has not is asked nothing');
+
+        $package = json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/Fixtures/custom-panel-package.json'), true);
+        self::assertIsArray($package);
+        self::assertTrue($holds($package), 'the package sets it on the panel');
     }
 
     public function testAPackagePanelsServerSellsItsPackagesAndCredentialsAreWhereTheRecipeGivesThem(): void

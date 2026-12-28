@@ -10,6 +10,7 @@ import { api } from '@/lib/api'
 import type { GrantReach, ServerGrantRow, ServerGrantsResponse, ServerRow } from '@/lib/api-types'
 import { idLabel } from '@/lib/direction'
 import { queryKeys } from '@/lib/query-keys'
+import { NO_QUOTA_TRAFFIC, noQuota } from '@/lib/quota'
 import { useForm } from '@/lib/use-form'
 import { requestParts, useRequestKey } from '@/lib/use-request-key'
 
@@ -21,11 +22,15 @@ const waiting = (grant: ServerGrantRow) => grant.waiting_reason !== null
 /** A package server's services take no traffic (SubscriptionActions::PACKAGE_TRAFFIC): its field is held so. */
 const PACKAGE_TRAFFIC: GrantAmountHint = { hint: 'این سرور پکیجی است؛ حجم به سرویس‌هایش اضافه نمی‌شود.', off: true }
 
+/** Nor do those of a server whose panel holds no traffic limit (SubscriptionActions::NO_QUOTA_TRAFFIC). */
+const UNLIMITED_TRAFFIC: GrantAmountHint = { hint: NO_QUOTA_TRAFFIC, off: true }
+
 /**
  * «افزودن زمان و حجم» on a server's page: days and traffic for the services running on it (optionally those not started
  * yet), with a reason customers read, and the latest grants — mass gifts' parts here included. The grant under way is
- * worked from this page while it is open; the scheduler carries on otherwise. A package server's services take days
- * alone, where its panel adds them (`add_days`), and nothing at all where it does not: the card says so.
+ * worked from this page while it is open; the scheduler carries on otherwise. A server whose panel holds no traffic limit
+ * (`no_quota`) takes days alone, and so does a package server where its panel adds them (`add_days`) — nothing at all
+ * where it does not: the card says so.
  */
 export function GrantsCard({ server }: { server: ServerRow }) {
   if (server.capabilities.packages === true && server.capabilities.add_days !== true) {
@@ -63,7 +68,9 @@ function Grants({ server }: { server: ServerRow }) {
       description={
         packages
           ? 'روز اضافه برای سرویس‌های فعال این سرور، مثلا برای جبران قطعی؛ این سرور پکیجی است و حجم به سرویس‌هایش اضافه نمی‌شود.'
-          : 'روز و حجم اضافه برای سرویس‌های فعال این سرور، مثلا برای جبران قطعی.'
+          : noQuota(server.capabilities)
+            ? `روز اضافه برای سرویس‌های فعال این سرور، مثلا برای جبران قطعی. ${NO_QUOTA_TRAFFIC}`
+            : 'روز و حجم اضافه برای سرویس‌های فعال این سرور، مثلا برای جبران قطعی.'
       }
       noun="افزودن زمان و حجم"
       addLabel="افزودن به سرویس‌ها"
@@ -132,7 +139,7 @@ function GrantForm({ server, reach, onCancel, onStarted }: GrantFormProps) {
         reach={reach}
         where="روی این سرور"
         reasonPlaceholder="مثلا: جبران قطعی سرور"
-        traffic={server.capabilities.packages === true ? PACKAGE_TRAFFIC : undefined}
+        traffic={server.capabilities.packages === true ? PACKAGE_TRAFFIC : noQuota(server.capabilities) ? UNLIMITED_TRAFFIC : undefined}
       />
       <FormActions error={formError} failure={failure} keyed onCancel={onCancel} submitLabel="افزودن به سرویس‌ها" busy={busy} disabled={reachOf(reach, values) === 0} icon={Gift} dirty={dirty} />
     </form>

@@ -23,11 +23,12 @@ import { serversQuery } from '@/components/servers/queries'
 import { SwitchRow } from '@/components/switch-row'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
-import type { BotSettingsData, CurrencyCode, CurrencyOption } from '@/lib/api-types'
+import type { BotSettingsData, CurrencyCode, CurrencyOption, ServerRow } from '@/lib/api-types'
 import { formatIn, TOMAN, tomanNow } from '@/lib/currencies'
 import { isolate } from '@/lib/direction'
 import { formatDays, formatDevices, formatGb, formatMoney, formatNumber, wholeNumberOf } from '@/lib/format'
 import { CUSTOM_SERVICE_SETTINGS, EXTRA_OPTIONS, PACKAGE, TIER_PRICES } from '@/lib/limits'
+import { NO_QUOTA_BUILT, noQuota } from '@/lib/quota'
 import type { Form } from '@/lib/use-form'
 
 /** How each quantity is worded, and the form's names of its fields (the names the server refuses them by). */
@@ -254,19 +255,22 @@ function buttonsWords({ shown, left, bounds }: Offered, words: QuantityWords): s
   return `${buttons}${out}`
 }
 
+/** Why no service is ever built on the server, beside one ticked before; null where one may be (CustomServices::never()). */
+const never = (server: ServerRow) => (server.capabilities.packages === true ? 'این سرور پکیجی است؛ سرویس دلخواه روی آن ساخته نمی‌شود.' : noQuota(server.capabilities) ? NO_QUOTA_BUILT : null)
+
 /**
  * The servers a service may be built on, ticked among the shop's servers; one that cannot sell now says why beside it.
- * One that sells fixed packages takes no service built (CustomServices::PACKAGE): left out — or, ticked before it
- * turned to selling them, shown so, for the save to go once it is unticked. While the shop's servers are read, or could
- * not be, the list says so.
+ * One that sells fixed packages, or whose panel holds no traffic limit, takes no service built (CustomServices::never()):
+ * left out — or, ticked before it turned into one, shown so, for the save to go once it is unticked. While the shop's
+ * servers are read, or could not be, the list says so.
  */
 function ServerChoice({ value, onChange, error }: { value: number[]; onChange: (ids: number[]) => void; error?: string }) {
   const query = useQuery(serversQuery)
-  const servers = (query.data?.servers ?? []).filter((server) => server.capabilities.packages !== true || value.includes(server.id))
+  const servers = (query.data?.servers ?? []).filter((server) => never(server) === null || value.includes(server.id))
   const options = servers.map((server) => ({
     value: server.id,
     label: server.name,
-    hint: server.capabilities.packages === true ? 'سرور پکیجی؛ سرویس دلخواه روی آن ساخته نمی‌شود' : server.unsellable_reason === null ? undefined : 'الان نمی‌فروشد',
+    hint: never(server) ?? (server.unsellable_reason === null ? undefined : 'الان نمی‌فروشد'),
   }))
   // A server ticked before it was deleted is shown unticked: kept until the list is changed, its id names no server the
   // builder offers.

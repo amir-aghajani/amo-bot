@@ -139,25 +139,28 @@ plans that sold on it are sold there. For each, «سرویس‌های «…» ک
   Offered when the shop's connector speaks to the panel and the other bot kept a way in.
 - **«منتقل نشود»** — its services stay behind; its customers and their balances still come.
 
-A panel no connector of the shop speaks to says so in amber, and its services stay behind. Faoxima's kinds become:
+A panel of a kind that does not come says why in amber, and its services stay behind: no connector of the shop speaks to
+it, or the import does not bring that kind yet though the shop has a connector for it — Marzneshin, WGDashboard and
+IBSng: to sell on such a panel, add it yourself in «سرورها» ([Servers](Servers.md)). Faoxima's kinds become:
 `marzban` Marzban (or PasarGuard, for a Marzban panel Faoxima marks as speaking PasarGuard's API), `pasarguard`
 PasarGuard, `x-ui_single` 3X-UI — v3 and later: a panel Faoxima reached by its old login may be older, and the review
 warns of it —, `rebecca` Rebecca, from the `rk_…` API key Faoxima kept for it, `remnawave` Remnawave, from the API
-token Faoxima kept for it; `guard` is the older GuardCore, whose API the shop's Guard connector does not speak — it
-speaks to the new Guard alone —, and `WGDashboard` and `jovadpanel` have no connector yet ([Servers](Servers.md#the-connectors)). Its «فروش دستی» panels hold configs sold by
+token Faoxima kept for it. `WGDashboard` is not brought yet; `jovadpanel` has no connector
+([Servers](Servers.md#the-connectors)), nor has `guard`, the older GuardCore, whose API the shop's Guard connector does
+not speak — it speaks to the new Guard alone ([Guard](Servers.md#guard)). Its «فروش دستی» panels hold configs sold by
 hand, no clients: they are not listed.
 
 MirzaBot's become: `marzban` Marzban (or PasarGuard, for a panel MirzaBot added as PasarGuard — its «نسخه پنل» 1),
 `x-ui_single` 3X-UI — from the API token MirzaBot keeps: every panel of a MirzaBot later than 0.1.9 (its tables tell),
-and any added without a username. An older MirzaBot reached a 3X-UI panel by the admin's
-login, the way of a panel before v3, whose services do not come: the review names such a panel —, `rebecca` Rebecca,
-from the `rk_…` API key MirzaBot kept for it, `hiddify` Hiddify Manager, `nexora` NX-Panel (Nexora is its name before
-0.1.0) and an old MirzaBot's `s_ui` S-UI ([below](#hiddify-nx-panel-and-s-ui-of-mirzabots)); `marzneshin`,
-`WGDashboard`, `ibsng`, `mikrotik`, `mirza_agent` and `wg_mate` (and the `alireza_single` an old MirzaBot may still
-have) have no connector yet. Its «فروش دستی» panels (`Manualsale`) are not listed either.
+and any added without a username. An older MirzaBot reached a 3X-UI panel by the admin's login, the way of a panel
+before v3, whose services do not come: the review names such a panel —, `rebecca` Rebecca, from the `rk_…` API key
+MirzaBot kept for it, `hiddify` Hiddify Manager, `nexora` NX-Panel (Nexora is its name before 0.1.0) and an old
+MirzaBot's `s_ui` S-UI ([below](#hiddify-nx-panel-and-s-ui-of-mirzabots)). `marzneshin`, `WGDashboard` and `ibsng` are
+not brought yet; `mikrotik`, `mirza_agent` and `wg_mate` (and the `alireza_single` an old MirzaBot may still have) have
+no connector yet. Its «فروش دستی» panels (`Manualsale`) are not listed either.
 
 A Rebecca panel is added as a new server with the key the old bot kept — an admin's key, whose admin should see every
-user (full access or sudo) and its usage ([Servers](Servers.md#the-connectors)); one Faoxima reached another way, an
+user (full access or sudo) and its usage ([Servers](Servers.md#rebecca)); one Faoxima reached another way, an
 older Rebecca's login say, has no key to add it with: add it in «سرورها» with a key of yours, and choose it. MirzaBot
 keeps a Rebecca panel's key where it keeps a password: one the panel refuses is not added, the report saying why. Its
 services are found by name, each read on its own for the device limit Rebecca's list leaves out.
@@ -197,9 +200,9 @@ give them their traffic in the shop if they are meant to work.
 
 A Remnawave panel of Faoxima's is added as a new server with the API token Faoxima kept — Remnawave takes no admin's
 password, so one without a token is not offered as a new server, and a warning names it
-([Servers](Servers.md#the-connectors)). A panel
-behind an auth portal wants its gate key too, which Faoxima does not keep: add it in «سرورها» with its token and gate
-key, and choose it. Its services are found by name, as written, with their squads as they are.
+([Servers](Servers.md#remnawave)). A panel behind an auth portal wants its gate key too, which Faoxima does not keep:
+add it in «سرورها» with its token and gate key, and choose it. Its services are found by name, as written, with their
+squads as they are.
 
 ### What to bring
 
@@ -430,15 +433,16 @@ A plan is sold on the servers its panels map to, on every inbound marked «فر�
 - **Its prices of extra traffic and time** («خرید اضافه»): no price list of its own — it sells the extras at the shop's
   prices as they stand, devices included ([Plans](Plans.md#extra-traffic-time-and-devices)), as a plan you make does.
   The other bot kept them a panel: its one price a GB or a day becomes the shop's when every panel that sold that kind
-  agreed — a panel with no connector here too —, every other panel with a connector here sold it as well, and you never
-  set it ([settings](#settings)); the prices of panels that disagreed, and the agents' own prices of a panel, are
-  counted under what stays behind.
+  agreed — one of a kind that does not come too —, every other panel that comes sold it as well, and you never set it
+  ([settings](#settings)); the prices of panels that disagreed, and the agents' own prices of a panel, are counted under
+  what stays behind.
 
 Faoxima and MirzaBot price their agents in products of their own: one only agents saw, of the same traffic, days and
 panels as a customers' product, becomes that plan's agent price — «نماینده عادی»'s over «نماینده پیشرفته»'s —, and the
 services bought under it that plan's. An agents' product with no such twin comes as a plan of its own, always switched
 off, and named in the report. A plan none of whose panels came over comes without a server, named in the report: give
-it one before switching it on.
+it one before switching it on. One with a traffic limit is left off a server whose panel holds none
+([Servers](Servers.md#a-server-whose-panel-holds-no-traffic-limit)), which the report names too.
 
 A MirzaBot product is sold on one panel, or on every one but those it was hidden from, and its plan on the servers
 those map to. One MirzaBot marked «ناموجود» (sold out) comes switched off, even with «پلن‌ها روشن بیایند» on — and
@@ -483,7 +487,7 @@ found», wrongly too, for a client's name they asked for unencoded) is looked fo
 of a client's name, and none while a live service carries that name; the review counts them with the services, and
 with their panel's: found, it comes as any other; not found, it is gone — counted as «تمام شده بود», with no row to
 look into, and remembered so: a later import does not read the panel for it again, unless a newer backup has it live.
-On a panel that does not answer, or one with no connector here, it is counted as ended too, with no row, and a later
+On a panel that does not answer, or one that does not come, it is counted as ended too, with no row, and a later
 import looks for it again.
 
 ### Free tests spent
@@ -655,9 +659,9 @@ over 100,000,000.
   shop's one switch for them, on when any panel sold either (with no panel, as the other bot's switches said) —, and what
   customers paid for one GB («قیمت هر گیگابایت (تومان)») and one day («قیمت هر روز (تومان)»). The shop keeps one price
   of each for every plan, so a kind's price comes only when every panel that sold it charged the same and every other
-  panel with a connector here sold it too: one price here would sell it on that panel's plans and services as well. A
+  panel that comes sold it too: one price here would sell it on that panel's plans and services as well. A
   panel sold it when its switch was on (Faoxima's own switch for that panel first, else the shop's), the panel was not
-  closed to renewals and extras, and its price was above 0; a panel with no connector here that did not sell it is left
+  closed to renewals and extras, and its price was above 0; a panel that does not come and did not sell it is left
   out. Panels that disagreed bring no price of that kind: the review names them with their prices — «نمی‌فروخت» for one
   that did not sell it — and points to «تنظیمات ربات › خرید اضافه». A price over 100,000,000, the shop's most, does not
   come either, listed with the settings outside the shop's bounds. In MirzaBot, an extra-days switch it never saved
@@ -752,7 +756,7 @@ comes, and the card-to-card method for a card not brought before, the shop havin
 - Payments still on their way, requests to delete a service or have money back, and Faoxima's queued renewals: settle
   them there before the last backup ([warnings](#what-stays-behind-and-warnings)).
 - The panels' prices of the extras that do not become the shop's — every panel that sold a kind, when the panels
-  disagreed (one with a connector here not selling it among them), and the agents' own prices of a panel —, and the
+  disagreed (one that comes not selling it among them), and the agents' own prices of a panel —, and the
   products' options no plan keeps: a device limit its panels held apart (or Faoxima's HWID limit on 3X-UI or PasarGuard),
   one purchase each, only for customers who never bought (MirzaBot's), traffic reset on a schedule.
 - Gateways the shop has no driver for (Plisio and the unverified «ریالی بدون تایید» among them), MirzaBot's NOWPayments, a
@@ -938,7 +942,7 @@ An owner whose host has a shell may also work an import's steps from it: `php bi
 - **Stop the other bot first.** What customers do there after the backup you import — a top-up, a code redeemed, a new
   service — comes only with an import of a newer backup, and a balance that came never changes again.
 - **A Marzban panel wants a sudo admin**: another admin sees only the users it made, and the import reports the rest
-  ([Servers](Servers.md#the-connectors)).
+  ([Servers](Servers.md#marzban)).
 - **A panel with a self-signed certificate** is not added by the import, which checks the certificate: add it in
   «سرورها» with «بررسی گواهی TLS» off, and choose it in the review.
 - **Keep a copy of the other bot's database**: its history stays behind.

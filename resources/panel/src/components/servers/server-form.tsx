@@ -11,7 +11,7 @@ import { ProbeResult } from '@/components/servers/probe-result'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
 import type { CustomPanelTrialRequest, CustomPanelTryRequest, DriverDescription, Probe, ServerCustomRequest, ServerRequest, ServerRow } from '@/lib/api-types'
-import { DELIVERY_LABELS, deliveryChoices, type Delivery } from '@/lib/config-links'
+import { deliveryChoices, deliveryOf } from '@/lib/config-links'
 import { WAY_THERE } from '@/lib/custom-panel/detect'
 import { readsCredentials } from '@/lib/custom-panel/recipe'
 import { trialSubject } from '@/lib/custom-panel/trial'
@@ -27,11 +27,6 @@ import { useRowForm } from '@/lib/use-row-form'
  * TIME_LIMIT) — past the panel's usual wait for an answer.
  */
 const TRIAL_MS = 150_000
-
-/** The draft's «تحویل سرویس» (a field under «تنظیمات پیشرفته»): the subscription link while it says nothing else. */
-function deliveryOf(draft: DriverDraft): Delivery {
-  return (Object.keys(DELIVERY_LABELS) as Delivery[]).find((delivery) => delivery === draft.delivery) ?? 'subscription'
-}
 
 /** How a payload reaches the panel (WAY_THERE), in a line to compare: a secret typed or cleared is a change. */
 function wayThere(payload: Record<string, unknown>): string {
@@ -153,7 +148,7 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
     if (formError === refusal) form.setFormError(null)
   }
   const recipeHost: RecipeHost | undefined = recipeField && {
-    delivery: deliveryOf(values),
+    delivery: deliveryOf(values.delivery),
     address: String(values.base_url ?? ''),
     subscriptionUrl: String(values.subscription_url ?? ''),
     serverName: String(values.name ?? ''),
@@ -256,7 +251,7 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
       <DriverFields driver={offered} stored={stored} draft={values} set={set} error={error} idPrefix="server" recipeHost={recipeHost} />
 
       {/* Read with the draft's «تحویل سرویس»; whether the draft's panel gives configs, or a username and password, is the probe's own word. */}
-      {probe.result && <ProbeResult probe={probe.result.probe} driver={driver} delivery={deliveryOf(values)} />}
+      {probe.result && <ProbeResult probe={probe.result.probe} driver={driver} delivery={deliveryOf(values.delivery)} />}
 
       <FormActions
         error={formError}

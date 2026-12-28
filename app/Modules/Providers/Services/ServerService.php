@@ -71,8 +71,11 @@ final class ServerService
     /** A saved server's form for another connector than its own. */
     private const DRIVER_FIXED = 'کانکتور سرور عوض نمی‌شود؛ برای پنلی از نوع دیگر، سرور تازه‌ای اضافه کنید.';
 
-    /** A second inbound for sale on a panel whose client lives in one only (Rebecca's services). */
-    public const ONE_INBOUND = 'پنل این سرور هر کاربر را فقط در یک سرویس می‌سازد؛ برای فروش این سرویس، اول علامت «فروش» سرویس دیگر این سرور را بردارید.';
+    /**
+     * A second inbound for sale on a panel whose client lives in one only (Capabilities::$oneInbound: Rebecca's
+     * services, WGDashboard's tunnels, IBSng's groups — all «اینباند» on the server's page).
+     */
+    public const ONE_INBOUND = 'پنل این سرور هر سرویس را فقط روی یک اینباند می‌سازد؛ برای فروش این اینباند، اول علامت «فروش» اینباند دیگر این سرور را بردارید.';
 
     /** Why a server is not deleted while a service's move to it has not landed (%s: the service's client name). */
     public const MOVING_HERE = 'انتقال سرویس %s به این سرور هنوز تمام نشده است و شاید کلاینت مشتری فقط روی همین سرور باشد. چند دقیقه دیگر دوباره امتحان کنید؛ اگر این سرور دیگر جواب نمی‌دهد، اول سرویس را با «انتقال بدون حذف از سرور قبلی» به سرور دیگری ببرید.';
@@ -121,7 +124,7 @@ final class ServerService
         return array_map(static function (PanelDriver $driver): array {
             $about = $driver->describe();
 
-            return (new Descriptor($about->key, $about->label, $about->description, self::form($about->form), $about->notes, $about->traits))->toArray();
+            return (new Descriptor($about->key, $about->label, $about->description, self::form($about->form, $driver->capabilities()->delivery), $about->notes, $about->traits))->toArray();
         }, $this->providers->all());
     }
 
@@ -154,7 +157,7 @@ final class ServerService
             'driver_label' => $about->label ?? $server->driver,
             'base_url' => $server->base_url,
             // The form as the server keeps it; none while this installation lacks its connector.
-            'form' => $about === null ? null : self::form($about->form)->present(self::kept($server)),
+            'form' => $driver === null || $about === null ? null : self::form($about->form, $driver->capabilities()->delivery)->present(self::kept($server)),
             'is_active' => $server->is_active,
             'capacity' => $server->capacity,
             'sort' => $server->sort,
@@ -206,7 +209,7 @@ final class ServerService
     public function create(array $input, ?string $by = null): Server
     {
         $driver = $this->driverOf($input, null);
-        $form = self::form($driver->describe()->form);
+        $form = self::form($driver->describe()->form, $driver->capabilities()->delivery);
         $columns = $this->beside($driver, $input, $this->delivered($driver, self::columns($form, $form->check($input, static fn(): mixed => null))), null, $by);
 
         return Server::query()->create($columns + ['driver' => $driver->key(), 'sort' => Sorting::next(Server::class)]);
@@ -225,7 +228,7 @@ final class ServerService
     {
         OpenedRow::ask($server, $input);
         $driver = $this->driverOf($input, $server);
-        $form = self::form($driver->describe()->form);
+        $form = self::form($driver->describe()->form, $driver->capabilities()->delivery);
         $columns = $this->beside($driver, $input, $this->delivered($driver, self::columns($form, $form->check($input, self::kept($server)))), $server, $by);
         // What the form did not read stays: the panel's balance, and «کانفیگ‌های داخل لینک» while another delivery hides it
         // (switched off, it is still off when the server hands the link again) — as the row has them now, under its lock:
@@ -316,7 +319,7 @@ final class ServerService
      * together (a package panel's catalogue pages among them): a server added waits on it, after what its save asked of the
      * panel — a connection test its time cut short says so (PROBE_TIME_UP), not the panel's own timeout to raise.
      *
-     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true}}
+     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true, no_quota?: true}}
      */
     public function probe(Server $server, int $seconds = self::PROBE_SECONDS): array
     {
@@ -361,7 +364,7 @@ final class ServerService
      * ones stand for (while the address stays on its host).
      *
      * @param array<string, mixed> $input
-     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true}}
+     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true, no_quota?: true}}
      * @throws ValidationException
      */
     public function probeInput(array $input): array
@@ -385,7 +388,7 @@ final class ServerService
         $existing = $id !== null ? Server::query()->find($id) : null;
         $driver = $this->driverOf($input, $existing);
         $connection = $driver->describe()->form;
-        $form = $whole ? self::form($connection) : $connection;
+        $form = $whole ? self::form($connection, $driver->capabilities()->delivery) : $connection;
         if ($skip !== []) {
             $form = new Form($form->key, array_values(array_filter($form->fields, static fn(Field $field): bool => !in_array($field->name, $skip, true))));
         }
@@ -400,7 +403,7 @@ final class ServerService
      * when they were listed, so a failed listing changes nothing. `$seconds`: what is left of the time a server added is
      * given (a «پنل سفارشی»'s probe is cut to it: probe()).
      *
-     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true}}
+     * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true, no_quota?: true}}
      * @throws ValidationException on `driver`: this installation lacks its connector
      */
     public function check(Server $server, int $seconds = self::PROBE_SECONDS): array
@@ -475,9 +478,10 @@ final class ServerService
      * A server's whole form on a connector: its name and the premium emoji the bot draws for the name's leading emoji, the
      * connector's connection form, then under «تنظیمات پیشرفته» what its customers get for a service («تحویل سرویس»), its
      * capacity, the owner's notes, its switch, and its button among a plan's locations in the bot (colour, and how many
-     * share its row).
+     * share its row). `$delivery`: what a new server of the connector hands over until the owner chooses
+     * (Capabilities::$delivery) — the link, or what a panel without links has.
      */
-    private static function form(Form $connection): Form
+    private static function form(Form $connection, Delivery $delivery = Delivery::Subscription): Form
     {
         return new Form($connection->key, [
             // A premium emoji is chosen beside the name, never typed into it: the shop's other doors show the name plain.
@@ -487,7 +491,7 @@ final class ServerService
                 hint: 'اختیاری: ربات ایموجی اول نام را به شکل پرمیوم نشان می‌دهد؛ روی دکمه لوکیشن به شکل آیکون. جاهای دیگر همان ایموجی معمولی دیده می‌شود.',
             )),
             ...$connection->fields,
-            new Choice('delivery', self::META . 'delivery', Delivery::Subscription->value, array_keys(Delivery::options()), 'یکی از گزینه‌های «تحویل سرویس» را انتخاب کنید.', required: false, spec: new FieldSpec(
+            new Choice('delivery', self::META . 'delivery', $delivery->value, array_keys(Delivery::options()), 'یکی از گزینه‌های «تحویل سرویس» را انتخاب کنید.', required: false, spec: new FieldSpec(
                 'تحویل سرویس',
                 hint: 'مشتری بعد از خرید چه می‌گیرد: لینک اشتراک (همه کانفیگ‌ها در یک لینک که با تغییرات پنل به‌روز می‌شود)، کانفیگ‌ها (هر کانفیگ جدا، همان‌طور که پنل می‌دهد)، هر دو، یا نام کاربری و رمز ورود (برای پنلی که آن‌ها را می‌دهد؛ تنها یا کنار لینک اشتراک).',
                 advanced: true,
@@ -599,10 +603,10 @@ final class ServerService
     {
         $delivery = Delivery::of(self::metaOf($columns)['delivery'] ?? null);
         if ($delivery->credentials() && !$this->providers->capabilities(new Server($columns + ['driver' => $driver->key()]))->credentials) {
-            throw ValidationException::on('delivery', self::NO_CREDENTIALS);
+            throw ValidationException::on('delivery', ServerReadiness::noCredentials($driver->capabilities()));
         }
         if ($delivery->configs() && !$driver instanceof ShapedPerServer && !$driver->capabilities()->configs) {
-            throw ValidationException::on('delivery', ServerReadiness::NO_CONFIGS);
+            throw ValidationException::on('delivery', ServerReadiness::noConfigs($driver->capabilities()));
         }
 
         return $columns;
@@ -650,7 +654,7 @@ final class ServerService
      * keeps it: a Hiddify panel that told where its links start gives configs, though the form's draft never knew. The
      * server itself is left as it is (check() saves it).
      *
-     * @return array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true}
+     * @return array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true, no_quota?: true}
      */
     private function capabilitiesOf(Server $server, ?bool $servesSubscriptions): array
     {

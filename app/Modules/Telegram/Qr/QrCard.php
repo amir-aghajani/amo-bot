@@ -29,6 +29,25 @@ final class QrCard
     /** The fewest pixels a module is drawn with: smaller, and the code blurs away in the JPEG Telegram makes of the picture. */
     private const MIN_MODULE = 4;
 
+    /**
+     * The pixels a module of a config file's code is drawn with at least: a phone's app reads the text of a whole file
+     * off another screen, through the JPEG Telegram makes of the picture.
+     */
+    private const FILE_MODULE = 8;
+
+    /**
+     * The longest side of a photo Telegram shows as it is (pixels): a larger one is scaled down to it, and the modules
+     * with it, so a config file's card is a square no larger.
+     */
+    private const SHOWN = 1280;
+
+    /**
+     * The longest text of a config file (bytes) drawn as a code. PLATE of SHOWN holds 91 modules of FILE_MODULE pixels,
+     * 83 without the quiet zone — a code of 81 modules (the next size has 85), which holds 450 bytes at this correction
+     * level. A longer text goes as its file alone.
+     */
+    public const FILE_TEXT_MOST = 450;
+
     /** Corner radius of the plate as a share of its side. */
     private const CORNER = 0.075;
 
@@ -48,6 +67,22 @@ final class QrCard
     /** JPEG bytes of the code on the background, or null when it cannot be drawn. */
     public function render(string $data): ?string
     {
+        return $this->draw($data, self::MIN_MODULE, square: false);
+    }
+
+    /**
+     * The same for the text of a config that is a file, its modules large enough to scan as Telegram shows them
+     * (FILE_MODULE), which takes the background's middle square alone (squared()); null too for a text longer than
+     * FILE_TEXT_MOST.
+     */
+    public function renderFile(string $text): ?string
+    {
+        return strlen($text) > self::FILE_TEXT_MOST ? null : $this->draw($text, self::FILE_MODULE, square: true);
+    }
+
+    /** The card, each module at least `$least` pixels, on the whole background or on its middle `$square`. */
+    private function draw(string $data, int $least, bool $square): ?string
+    {
         if (!self::drawable()) {
             $this->logger->warning('QR code skipped: the GD extension is not available.');
 
@@ -66,7 +101,7 @@ final class QrCard
         // The plate's side, in modules: the code and its quiet zone.
         $side = $matrix->getSize() + 2 * self::QUIET;
 
-        $image = $this->canvas($side);
+        $image = $this->canvas($side, $least, $square);
         if ($image === null) {
             return null;
         }
@@ -105,10 +140,10 @@ final class QrCard
     }
 
     /**
-     * The background as a truecolor GD image the plate's `$side` modules fit on at MIN_MODULE pixels each (a smaller
-     * picture drawn larger), or null when GD cannot read it — or must not.
+     * The background, or its middle `$square`, as a truecolor GD image the plate's `$side` modules fit on at `$least`
+     * pixels each (a smaller picture drawn larger), or null when GD cannot read it — or must not.
      */
-    private function canvas(int $side): ?\GdImage
+    private function canvas(int $side, int $least, bool $square): ?\GdImage
     {
         $background = $this->background->image();
         // Judged by its header before anything is decoded: a picture over the limit (one put on disk by hand — an upload
@@ -130,20 +165,35 @@ final class QrCard
         // A palette PNG with all 256 colours in use has no room for the plate's white and the code's
         // black (imagecolorallocate gives false); truecolor always has.
         imagepalettetotruecolor($image);
+        if ($square) {
+            $image = self::squared($image);
+        }
 
-        return $this->roomFor($image, $side);
+        return $image === null ? null : $this->roomFor($image, $side, $least);
+    }
+
+    /** The picture's middle square, drawn smaller when it is past SHOWN; null when GD failed. */
+    private static function squared(\GdImage $image): ?\GdImage
+    {
+        [$width, $height] = [imagesx($image), imagesy($image)];
+        $side = min($width, $height);
+        if ($width !== $height) {
+            $image = imagecrop($image, ['x' => intdiv($width - $side, 2), 'y' => intdiv($height - $side, 2), 'width' => $side, 'height' => $side]);
+        }
+
+        return $image === false ? null : Picture::fitted($image, self::SHOWN);
     }
 
     /**
-     * The picture as it is when its shorter side holds the plate's `$side` modules at MIN_MODULE pixels, else drawn larger
+     * The picture as it is when its shorter side holds the plate's `$side` modules at `$least` pixels, else drawn larger
      * until it does; null when what it would be is no photo Telegram takes (Limits::isPhoto(): a sliver of a picture, a
      * banner) or past QrBackground::MAX_PIXELS.
      */
-    private function roomFor(\GdImage $image, int $side): ?\GdImage
+    private function roomFor(\GdImage $image, int $side, int $least): ?\GdImage
     {
         $width = imagesx($image);
         $height = imagesy($image);
-        $scale = max(1, ceil($side * self::MIN_MODULE / self::PLATE) / min($width, $height));
+        $scale = max(1, ceil($side * $least / self::PLATE) / min($width, $height));
         [$cardWidth, $cardHeight] = [(int) ceil($width * $scale), (int) ceil($height * $scale)];
         if (!Limits::isPhoto($cardWidth, $cardHeight) || $cardWidth * $cardHeight > QrBackground::MAX_PIXELS) {
             $this->logger->warning('QR code skipped: the background ({width}x{height}) cannot make a card Telegram takes as a photo.', ['width' => $width, 'height' => $height]);

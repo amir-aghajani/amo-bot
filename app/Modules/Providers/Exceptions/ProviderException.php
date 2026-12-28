@@ -134,6 +134,25 @@ class ProviderException extends \RuntimeException
         }
     }
 
+    /**
+     * What `$rest` answers — the part of a change that follows a write the panel took: the read of what the write left,
+     * a second write —, a failure of it marked afterWrite(): the first write stands, so a caller asks the panel how it
+     * stands and never takes the change for one not made.
+     *
+     * @template T
+     * @param \Closure(): T $rest
+     * @return T
+     * @throws self
+     */
+    public static function afterwards(\Closure $rest): mixed
+    {
+        try {
+            return $rest();
+        } catch (ProviderException $e) {
+            throw $e->afterWrite();
+        }
+    }
+
     /** Whether beforeWrite() marked this failure last: no write of the call it was for is on the panel. */
     protected function sentNoWrite(): bool
     {

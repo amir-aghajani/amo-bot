@@ -4,6 +4,7 @@ import { Copy, Layers, LoaderCircle, QrCode } from 'lucide-react'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import { pictureUrl, problemOf, store } from '@/apps/app/lib/store'
 import { credentialsUnavailable, CredentialValues } from '@/apps/app/screens/services/parts/credentials'
+import { KeepFile } from '@/apps/app/screens/services/parts/keep-file'
 import { QrPicture } from '@/apps/app/screens/services/parts/qr-picture'
 import { tap } from '@/apps/app/telegram/haptics'
 import { inPreview } from '@/apps/app/telegram/webapp'
@@ -14,7 +15,7 @@ import { Skeleton } from '@/apps/app/ui/states'
 import { copyText } from '@/apps/app/ui/toaster'
 import { ApiError } from '@/lib/api'
 import type { StoreServiceConfigsResponse, StoreSubscription } from '@/lib/api-types'
-import { configProtocol, configsText, configTitle } from '@/lib/config-links'
+import { configFile, configProtocol, configsText, configTitle, isConfigFile, linksAmong, type ConfigFile } from '@/lib/config-links'
 import { cn } from '@/lib/utils'
 
 /*
@@ -23,7 +24,8 @@ import { cn } from '@/lib/utils'
  * with the link's): those its server hands its customers («تحویل سرویس»: کانفیگ, or the link and configs), with the
  * service — or the ones inside the link it hands («کانفیگ‌های داخل لینک»), read from its panel only when the customer
  * asks (`GET …/configs`), closed again when they may have changed. Right after a delivery, the link and the configs
- * handed over to copy. Configs not read yet — or not now — are said to be unavailable, never shown as none.
+ * handed over to copy. A config that is a file is offered as the file (parts/keep-file), its text to copy and the QR card
+ * of that text. Configs not read yet — or not now — are said to be unavailable, never shown as none.
  */
 
 /** Said when configs are due but the shop holds none read: the bot's ConfigsUnavailable, in the app's place. */
@@ -179,9 +181,12 @@ function LinkConfigs({ id, link, rotations, held, onRest }: { id: number; link: 
   )
 }
 
-/** «کپی همه» beside the section's title, for more than one config: every one at once, for an app that imports several. */
+/**
+ * «کپی همه» beside the section's title, for more than one link: every one at once, for an app that imports several — a
+ * file has no place among them.
+ */
 function copyAll(configs: readonly string[] | undefined): ReactNode {
-  if (configs === undefined || configs.length < 2) return undefined
+  if (configs === undefined || linksAmong(configs).length < 2) return undefined
 
   return (
     <Button variant="plain" size="sm" icon={<Copy />} className="-me-2" onClick={() => void copyText(configsText(configs), 'همه کانفیگ‌ها کپی شد')}>
@@ -209,11 +214,12 @@ function ConfigList({ id, configs, onMissing }: { id: number; configs: readonly 
 type Card = { url: string } | { problem: string }
 
 /**
- * One config: its name and protocol over it, a tap copies it; beside it, its QR card shown and hidden. The card is asked
- * for as it is first shown and kept while the row is on screen, so hiding and showing it again asks nothing more of the
- * customer's 30 a minute; one the shop could not draw is asked for again the next time it is shown. One the shop has no
- * config for at its place now (a 503 under `config`: the list read again elsewhere, a new link) goes to `onMissing` when
- * given — never a config that may no longer work offered to copy.
+ * One config: its name and protocol over it, a tap copies it — of one that is a file its text, the file itself under it —;
+ * beside it, its QR card shown and hidden. The card is asked for as it is first shown and kept while the row is on
+ * screen, so hiding and showing it again asks nothing more of the customer's 30 a minute; one the shop could not draw is
+ * asked for again the next time it is shown. One the shop has no config for at its place now (a 503 under `config`: the
+ * list read again elsewhere, a new link) goes to `onMissing` when given — never a config that may no longer work offered
+ * to copy.
  */
 function ConfigItem({ id, config, index, onMissing }: { id: number; config: string; index: number; onMissing?: () => void }) {
   const [qr, setQr] = useState(false)
@@ -222,6 +228,7 @@ function ConfigItem({ id, config, index, onMissing }: { id: number; config: stri
   const [card, setCard] = useState<Card | null>(null)
   const title = configTitle(config, index)
   const protocol = configProtocol(config)
+  const file = configFile(config)
 
   useEffect(() => {
     if (asks === 0) return
@@ -262,7 +269,7 @@ function ConfigItem({ id, config, index, onMissing }: { id: number; config: stri
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
-          <CopyValue label={<ConfigLabel title={title} protocol={protocol} />} value={config} done="کانفیگ کپی شد" />
+          {isConfigFile(config) ? <FileText file={file} title={title} /> : <CopyValue label={<ConfigLabel title={title} protocol={protocol} />} value={config} done="کانفیگ کپی شد" />}
         </div>
         <button
           type="button"
@@ -274,9 +281,17 @@ function ConfigItem({ id, config, index, onMissing }: { id: number; config: stri
           <QrCode className="size-5" />
         </button>
       </div>
+      {file !== null && <KeepFile file={file} />}
       {qr && <ConfigQr card={card} index={index} title={title} />}
     </div>
   )
+}
+
+/** A file's text to copy, under the file's name; a line that holds no whole file (`file` null) is said so, never shown. */
+function FileText({ file, title }: { file: ConfigFile | null; title: string }) {
+  if (file === null) return <p className="text-hint text-footnote">فایل این کانفیگ خوانده نشد؛ در صفحه سرویس «به‌روزرسانی از سرور» را بزنید.</p>
+
+  return <CopyValue label="فایل کانفیگ؛ برای کپی متن آن بزنید" value={file.text} shown={title} done="متن فایل کپی شد" />
 }
 
 /** A config's name — its own, in its own direction — and its protocol beside it. */
@@ -299,8 +314,8 @@ function ConfigQr({ card, index, title }: { card: Card | null; index: number; ti
 
 /**
  * What a service just delivered hands the customer, each to copy: its link, its username and password, and its configs
- * under their names — or that its configs, or its username and password, are not available now, for its page to read
- * again. Nothing when it hands none of them.
+ * under their names, one that is a file as its page offers it — or that its configs, or its username and password, are
+ * not available now, for its page to read again. Nothing when it hands none of them.
  */
 export function HandedOver({ service }: { service: StoreSubscription }) {
   const configs = service.configs
@@ -314,9 +329,13 @@ export function HandedOver({ service }: { service: StoreSubscription }) {
     <div className="card flex flex-col gap-3 p-4">
       {service.link !== null && <CopyValue label="لینک اشتراک" value={service.link} done="لینک اشتراک کپی شد" />}
       {credentials !== null && <CredentialValues credentials={credentials} />}
-      {configs?.map((config, index) => (
-        <CopyValue key={`${index}:${config}`} label={<ConfigLabel title={configTitle(config, index)} protocol={configProtocol(config)} />} value={config} done="کانفیگ کپی شد" />
-      ))}
+      {configs?.map((config, index) =>
+        isConfigFile(config) ? (
+          <ConfigItem key={`${index}:${config}`} id={service.id} config={config} index={index} />
+        ) : (
+          <CopyValue key={`${index}:${config}`} label={<ConfigLabel title={configTitle(config, index)} protocol={configProtocol(config)} />} value={config} done="کانفیگ کپی شد" />
+        ),
+      )}
       {unavailable && <p className="text-hint text-footnote">کانفیگ‌های این سرویس الان در دسترس نیست؛ کمی بعد دوباره از صفحه سرویس بگیرید.</p>}
       {noCredentials && <p className="text-hint text-footnote">نام کاربری و رمز این سرویس الان در دسترس نیست؛ کمی بعد دوباره از صفحه سرویس بگیرید.</p>}
     </div>

@@ -130,6 +130,34 @@ final class ExtraDevicesTest extends DatabaseTestCase
         self::assertSame([true, false], [$panels->capabilities('3x-ui')->ipLimit, $panels->capabilities('pasarguard')->ipLimit], '3x-ui holds a client to its IP limit; PasarGuard has none');
     }
 
+    public function testNoDeviceIsSoldPastTheMostItsPanelHoldsWhereALargerLimitIsNone(): void
+    {
+        $this->extraDevicesOnSale();
+        $this->holdsDevicesUpTo(99);
+        $service = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_1', ['ip_limit' => 98]));
+
+        $this->paidExtra($service, ExtraKind::Devices, 1, '30000');
+        self::assertSame([99, null], [$service->ip_limit, $this->extras->refusal($service, ExtraKind::Devices)], 'the panel holds 99; one more lifts the limit');
+        // Two bought at 99; the receipt of one is approved once the other has lifted the limit.
+        $second = $this->service(OrderService::class)->openExtra($this->ali, $service, ExtraKind::Devices, 1, '30000');
+        $payment = $this->receipt($this->cardPayment($second, $this->cardMethod()));
+        $this->paidExtra($service, ExtraKind::Devices, 1, '30000');
+        self::assertSame(100, $service->ip_limit, 'the number sold stays known, though the panel keeps none');
+
+        self::assertSame(CustomerExtras::UNLIMITED_DEVICES, $this->extras->refusal($service, ExtraKind::Devices));
+        self::assertNull($this->extras->offer($service, ExtraKind::Devices), 'offered by no door');
+        self::assertSame(['status' => [CustomerExtras::UNLIMITED_DEVICES]], $this->refusedWith(fn() => $this->extras->quote($service, ExtraKind::Devices, 1)));
+        $this->service(PaymentService::class)->approve($payment, 'admin');
+        self::assertSame([OrderStatus::Failed, CustomerExtras::UNLIMITED_DEVICES, 100], [$second->refresh()->status, $second->notes, $service->refresh()->ip_limit], 'support refunds it');
+
+        // A panel that holds any number sells on.
+        $this->holdsDevicesUpTo(0);
+        self::assertNull($this->extras->refusal($service, ExtraKind::Devices));
+        $this->mirrored($service);
+        $this->paidExtra($service, ExtraKind::Devices, 1, '30000');
+        self::assertSame(101, $service->ip_limit);
+    }
+
     public function testAnAmountNotOnOfferIsRefusedUnderItsField(): void
     {
         $this->extraDevicesOnSale();
@@ -443,6 +471,19 @@ final class ExtraDevicesTest extends DatabaseTestCase
         self::assertNotNull($devices->taken_back_at, 'once');
         $told = $this->telegram()->sentTo(self::TELEGRAM_ID)[0];
         self::assertStringNotContainsString(self::text(BotText::PaymentRefundedDevicesTakenBack, ['client' => 'ali_1']), $told, 'the money back, and no word of devices taken');
+    }
+
+    /** The panel holds a client to so many devices at most (0: any number), and answers a larger limit as none. */
+    private function holdsDevicesUpTo(int $most): void
+    {
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, ipLimit: true, configs: true, mostDevices: $most);
+        FakeProvider::$onCall = $most === 0 ? null : static function (int $server) use ($most): void {
+            foreach (FakeProvider::$clients[$server] ?? [] as $name => $client) {
+                if ($client->ipLimit > $most) {
+                    FakeProvider::$clients[$server][$name] = new ClientInfo(...['ipLimit' => 0] + get_object_vars($client));
+                }
+            }
+        };
     }
 
     private function nextPeriods(): void

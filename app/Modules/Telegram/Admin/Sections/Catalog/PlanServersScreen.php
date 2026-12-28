@@ -31,7 +31,8 @@ use App\Support\Traffic;
  *
  * A usage plan's («پرداخت به ازای مصرف») servers are those that switch a client off and on and sell no packages: the
  * others are not offered to add (how many, said), an older button for one refused in the API's words, and one on the
- * draft already marked with why (unfit()) — the save refuses it too.
+ * draft already marked with why (unfit()) — the save refuses it too. A plan with a traffic limit is told so of a server
+ * whose panel holds no client to one (`no_quota`).
  *
  * Every list of choices — the plan's servers, the servers to add, a server's inbounds — goes by pages (View::paged).
  *
@@ -69,7 +70,9 @@ final class PlanServersScreen extends BaseScreen
         $remaining = array_filter($servers, static fn(array $server): bool => !in_array((int) $server['id'], $taken, true) && self::unfit($server, $draft) === null);
         $unfit = count(array_filter($servers, static fn(array $server): bool => !in_array((int) $server['id'], $taken, true) && self::unfit($server, $draft) !== null));
         if ($unfit > 0) {
-            $view->note(Fmt::number($unfit) . ' سرور که پکیج می‌فروشد یا سرویس را خاموش و روشن نمی‌کند برای پلن «پرداخت به ازای مصرف» نیست.');
+            $view->note(Fmt::number($unfit) . (PlanDraft::usage($draft)
+                ? ' سرور که پکیج می‌فروشد یا سرویس را خاموش و روشن نمی‌کند برای پلن «پرداخت به ازای مصرف» نیست.'
+                : ' سرور برای این پلن نیست، چون پنلش حجم را محدود نمی‌کند.'));
         }
         if ($servers === []) {
             $view->line()->line($admin->seat->isOwner()
@@ -108,7 +111,7 @@ final class PlanServersScreen extends BaseScreen
         $servers = PlanEditScreen::options($admin)['servers'];
         $server = CatalogFmt::find($servers, $id);
         $entries = self::entries($draft);
-        // An older button for a server a usage plan is not sold on: refused in the API's words.
+        // An older button for a server the plan is not sold on: refused in the API's words.
         $unfit = $server === null || !in_array($action, ['pick', 'all', 'in'], true) ? null : self::unfit($server, $draft);
         if ($unfit !== null) {
             $admin->alert($unfit);
@@ -235,7 +238,7 @@ final class PlanServersScreen extends BaseScreen
             $unfit = self::unfit($server, $draft);
             if ($unfit !== null) {
                 $lines[] = '• ' . Fmt::e(Fmt::name((string) $server['name']));
-                $lines[] = '⚠️ ' . Fmt::e($unfit . ' آن را از پلن بردارید.');
+                $lines[] = '⚠️ ' . Fmt::e($unfit . (PlanDraft::usage($draft) ? ' آن را از پلن بردارید.' : ''));
                 continue;
             }
             if (self::sellsPackages($server)) {
@@ -264,8 +267,8 @@ final class PlanServersScreen extends BaseScreen
     }
 
     /**
-     * The servers not on the plan yet, to add one: page `$page` of them, each with what it sells now — of a usage plan,
-     * only those it may be sold on (unfit()).
+     * The servers not on the plan yet, to add one: page `$page` of them, each with what it sells now — only
+     * those the plan may be sold on (unfit()).
      *
      * @param array<string, mixed> $draft
      * @param list<array{server_id: int, all_inbounds: bool, inbound_ids: list<int>}> $entries
@@ -510,9 +513,10 @@ final class PlanServersScreen extends BaseScreen
     }
 
     /**
-     * Why a usage plan («پرداخت به ازای مصرف», `$draft`'s kind) is not sold on the server, in the API's words: one that
-     * sells packages, or whose panel does not switch a client off and on (`switches`, where the form's choices say it);
-     * null for one it may be — and for any server of a plan by the term.
+     * Why the plan as `$draft` has it is not sold on the server, in the API's words: a usage plan («پرداخت به ازای مصرف»)
+     * on one that sells packages, or whose panel does not switch a client off and on (`switches`, where the form's choices
+     * say it); a plan by the term with a traffic limit on one whose panel holds no client to it (`no_quota`); null for one
+     * it may be.
      *
      * @param array<string, mixed> $server
      * @param array<string, mixed> $draft
@@ -520,7 +524,7 @@ final class PlanServersScreen extends BaseScreen
     private static function unfit(array $server, array $draft): ?string
     {
         return match (true) {
-            !PlanDraft::usage($draft) => null,
+            !PlanDraft::usage($draft) => Json::on($server, 'no_quota') && is_numeric($draft['traffic_gb'] ?? null) && round((float) $draft['traffic_gb'], 2) > 0 ? ServerSelector::NO_QUOTA : null,
             self::sellsPackages($server) => PlanService::USAGE_NO_PACKAGES,
             ($server['switches'] ?? true) === false => ServerSelector::USAGE_NO_SWITCH,
             default => null,

@@ -256,7 +256,7 @@ final class FaoximaMigrator implements Migrator
                 new LeftBehind('ربات‌های نمایندگی', $staged->count('botsaz')),
                 new LeftBehind('کیف پول مشتری‌های ربات‌های نمایندگی (در فایل‌های ربات قبلی است، نه دیتابیسش)', $census->resellers),
                 new LeftBehind('کانفیگ‌های انبار و فروش دستی', $invoices['stock']),
-                new LeftBehind('سرویس‌های پنل‌هایی که این فروشگاه کانکتورشان را ندارد', $invoices['stranded']),
+                new LeftBehind(Panels::STRANDED, $invoices['stranded']),
                 new LeftBehind('سرویس‌های پنل‌هایی که در ربات قبلی حذف شده بودند', $invoices['gone']),
                 new LeftBehind(Notes::EXTRAS_LEFT, $catalog->extrasLeft),
                 new LeftBehind('تنظیمات محصول‌ها (محدودیت دستگاهی که پنل‌هایش جدا داشتند یا اینجا فرستاده نمی‌شود، خرید یک‌باره، ریست دوره‌ای حجم)', $catalog->withOptions),

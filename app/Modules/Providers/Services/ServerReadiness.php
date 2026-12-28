@@ -6,6 +6,7 @@ namespace App\Modules\Providers\Services;
 
 use App\Modules\Providers\Contracts\ShapedPerServer;
 use App\Modules\Providers\DTO\Capabilities;
+use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Providers\Enums\Unsellable;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\ProviderRegistry;
@@ -58,9 +59,9 @@ final class ServerReadiness
             !$server->is_active => [Unsellable::SwitchedOff, 'سرور غیرفعال است.'],
             $delivery->link() && $server->serves_subscriptions === null => [Unsellable::Unchecked, 'سرور هنوز بررسی نشده است؛ تا معلوم نشود لینک اشتراک می‌دهد، به مشتری نشان داده نمی‌شود.'],
             $delivery->link() && !$server->servesSubscriptions() => [Unsellable::NoLinks, 'سرور لینک اشتراک نمی‌دهد؛ ' . self::noLinks($panel)],
-            $delivery->configs() && !$panel->configs => [Unsellable::NoConfigs, self::NO_CONFIGS],
+            $delivery->configs() && !$panel->configs => [Unsellable::NoConfigs, self::noConfigs($panel)],
             // The server form's own refusal (Capabilities::$credentials), for a server saved before its connector lost them.
-            $delivery->credentials() && !$panel->credentials => [Unsellable::NoCredentials, ServerService::NO_CREDENTIALS],
+            $delivery->credentials() && !$panel->credentials => [Unsellable::NoCredentials, self::noCredentials($panel)],
             PanelBalances::blocked($server) => [Unsellable::Blocked, self::BLOCKED],
             !$server->hasCapacity() => [Unsellable::Full, 'ظرفیت سرور پر است.'],
             default => null,
@@ -70,13 +71,60 @@ final class ServerReadiness
     /**
      * What to do about a panel that serves no subscription links, in its connector's words (Capabilities::$noLinks) — a
      * connector whose panels always serve them says nothing but to check the server again —, and that a server may
-     * deliver configs, or the username and password, instead when its connector gives them.
+     * deliver something else (instead()).
      */
     public static function noLinks(Capabilities $panel): string
     {
         $what = $panel->noLinks ?? 'سرور را دوباره بررسی کنید.';
-        $instead = array_keys(array_filter(['«کانفیگ»' => $panel->configs, '«نام کاربری و رمز»' => $panel->credentials]));
+        $instead = self::instead($panel->delivery, $panel->configs, $panel->credentials);
 
-        return $instead === [] ? $what : $what . ' به جای آن می‌توانید «تحویل سرویس» سرور را ' . Persian::either($instead) . ' کنید.';
+        return $instead === null ? $what : "{$what} به جای آن می‌توانید «تحویل سرویس» سرور را {$instead} کنید.";
+    }
+
+    /**
+     * What a server whose panel serves no subscription links may hand over instead, in the form's words, of what it gives
+     * (`$configs`, `$credentials`); null for nothing. Nothing either on a connector whose panels have no links at all
+     * (linkless(), by `$own`: what its new servers deliver): its own sentence (Capabilities::$noLinks) says what to choose.
+     */
+    public static function instead(Delivery $own, bool $configs, bool $credentials): ?string
+    {
+        $others = self::linkless($own) ? [] : self::others($configs, $credentials);
+
+        return $others === [] ? null : Persian::either($others);
+    }
+
+    /**
+     * Why a server set to hand over configs cannot sell on a connector that gives none, and what to choose: the link —
+     * or, on a panel without links, what it does give.
+     */
+    public static function noConfigs(Capabilities $panel): string
+    {
+        $instead = self::others($panel->configs, $panel->credentials);
+
+        return !self::linkless($panel->delivery) || $instead === [] ? self::NO_CONFIGS : 'این اتصال کانفیگ نمی‌دهد؛ «تحویل سرویس» سرور را ' . Persian::either($instead) . ' کنید.';
+    }
+
+    /** The same for the username and password (ServerService::NO_CREDENTIALS), on a panel without links. */
+    public static function noCredentials(Capabilities $panel): string
+    {
+        $instead = self::others($panel->configs, $panel->credentials);
+
+        return !self::linkless($panel->delivery) || $instead === [] ? ServerService::NO_CREDENTIALS : 'این اتصال نام کاربری و رمز مشتری را نمی‌دهد؛ «تحویل سرویس» را ' . Persian::either($instead) . ' انتخاب کنید.';
+    }
+
+    /** Whether a connector's panels have no subscription links at all: its new servers start on another delivery (`$own`). */
+    private static function linkless(Delivery $own): bool
+    {
+        return !$own->link();
+    }
+
+    /**
+     * What a panel hands over besides the link, in the form's words.
+     *
+     * @return list<string>
+     */
+    private static function others(bool $configs, bool $credentials): array
+    {
+        return array_keys(array_filter(['«کانفیگ»' => $configs, '«نام کاربری و رمز»' => $credentials]));
     }
 }

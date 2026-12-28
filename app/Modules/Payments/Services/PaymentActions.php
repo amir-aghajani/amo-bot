@@ -226,7 +226,9 @@ final class PaymentActions
      * Gives a paid payment back and tells the customer: what a delivered order gave a service goes first — a purchase's
      * service off its panel and the shop, a renewal's or an extra's term and traffic, the free services the order came
      * with (RefundedOrders) —, then the money, its other gifts with it (PaymentService::refund()), only while the order is
-     * in the state it was judged by: one delivered meanwhile is refused, never refunded with what it gave.
+     * in the state it was judged by: one delivered meanwhile is refused, never refunded with what it gave. One whose
+     * delivery failed gave nothing, unless its service's panel, asked now, has it all the same: that refund is refused
+     * until the order is delivered (RefundedOrders::undelivered()); a panel that cannot be asked holds back no money.
      * A top-up's refund takes back the commission it earned the customer's referrer, and the referrer is told
      * (ReferralService::refundTakesBack(); one they spent refuses the refund, nothing taken); any other refund's money
      * stays in the shop, and its commission stands. What either's «پرداخت به ازای مصرف» services used is charged before
@@ -241,8 +243,8 @@ final class PaymentActions
      * @throws PaymentChangedException 409 on `status`: the refund is no longer the one `$seen` names
      * @throws ActorRefusedException 403 their own payment
      * @throws ValidationException 422 on `status`
-     * @throws RefundRefusedException what the order put in the shop is no longer there, its service cannot go, or the
-     *                                referrer spent a top-up's commission
+     * @throws RefundRefusedException what the order put in the shop is no longer there, its service cannot go, its panel has
+     *                                what its failed delivery was to give, or the referrer spent a top-up's commission
      * @throws DomainRuleException the service's change refused (busy, too many panel operations): nothing refunded
      */
     public function refund(Payment $payment, Actor $actor, ?string $note, ?string $seen = null): Payment
@@ -254,6 +256,10 @@ final class PaymentActions
         }
         if ($seen !== null && !hash_equals(RefundTerms::now($payment), $seen)) {
             throw PaymentChangedException::refundTerms();
+        }
+        $held = $order->status === OrderStatus::Failed ? $this->refunded->undelivered($order) : null;
+        if ($held !== null) {
+            throw new RefundRefusedException($held);
         }
         // Read before the refund deletes it, for the notice: a top-up has no service to take back first, so the refund's
         // own transaction is where a commission spent refuses it.

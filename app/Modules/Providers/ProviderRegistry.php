@@ -32,9 +32,19 @@ final class ProviderRegistry
     /** @var array<int, array{connection: string, until: int, provider: ProviderInterface}> By server id */
     private array $connected = [];
 
+    /**
+     * What a server read from the database can do, by that very model and the attributes it was worked out from: a list
+     * asks it of one server many times, and a «پنل سفارشی»'s is its whole recipe parsed. A model changed is asked again,
+     * and one read anew — after its settings were saved, or by the next request — is another model.
+     *
+     * @var \WeakMap<Server, array{attributes: array<string, mixed>, capabilities: Capabilities}>
+     */
+    private \WeakMap $shaped;
+
     public function __construct(private readonly PanelHttp $http)
     {
         $this->drivers = new Registry([]);
+        $this->shaped = new \WeakMap();
     }
 
     /**
@@ -45,6 +55,7 @@ final class ProviderRegistry
     public function register(PanelDriver $driver): void
     {
         $this->drivers = new Registry([...$this->drivers->all(), $driver]);
+        $this->shaped = new \WeakMap();
     }
 
     /** Forget a connector and the clients made — a test's fake panel, removed before the next test. */
@@ -54,10 +65,11 @@ final class ProviderRegistry
         $this->flush();
     }
 
-    /** Forget every client kept, so the next call for a server builds one afresh (between tests). */
+    /** Forget every client kept, so the next call for a server builds one afresh (between tests), and what each can do. */
     public function flush(): void
     {
         $this->connected = [];
+        $this->shaped = new \WeakMap();
     }
 
     public function has(string $driver): bool
@@ -95,7 +107,16 @@ final class ProviderRegistry
             return new Capabilities();
         }
 
-        return $of instanceof Server && $driver instanceof ShapedPerServer ? $driver->capabilitiesOf($of) : $driver->capabilities();
+        if (!$of instanceof Server || !$driver instanceof ShapedPerServer) {
+            return $driver->capabilities();
+        }
+        $attributes = $of->getAttributes();
+        $kept = $this->shaped[$of] ?? null;
+        if ($kept === null || $kept['attributes'] !== $attributes) {
+            $kept = $this->shaped[$of] = ['attributes' => $attributes, 'capabilities' => $driver->capabilitiesOf($of)];
+        }
+
+        return $kept['capabilities'];
     }
 
     /**
@@ -105,6 +126,15 @@ final class ProviderRegistry
     public function sellsPackages(Server $server): bool
     {
         return $this->capabilities($server)->packages;
+    }
+
+    /**
+     * Whether the server's panel holds a client to a traffic limit (Capabilities::$quota): where it does not, nothing that
+     * would give a service a limit is sold, renewed, moved or added.
+     */
+    public function holdsQuota(Server $server): bool
+    {
+        return $this->capabilities($server)->quota;
     }
 
     /**

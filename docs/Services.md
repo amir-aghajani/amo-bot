@@ -49,17 +49,17 @@ by another tab, server, «نوع», customer or search.
 The link, with «کپی» (a link that no longer works — the client gone from its panel — is shown for what it was, said
 dead; one its server does not hand over, delivering configs alone, is said to be the panel's alone; none kept on a
 server that hands it — its panel gave none yet — is said so, «به‌روزرسانی از پنل» reading it); on a server that delivers
-configs, «کانفیگ‌ها» as last read, each under its name and protocol with its «کپی», and «کپی همه» (none read yet:
-«به‌روزرسانی از پنل» reads them; a deleted service's say they were never read) — never the configs inside a link,
-which are the customer's to open; «نام کاربری و رمز» as last read, each
-with its «کپی», on a server that hands them over or for a service that keeps them (one its server does not hand them
-to says so; none read yet: «به‌روزرسانی از پنل» reads them; a deleted service's are shown greyed, no longer working);
-the customer, the plan, the server, the
-traffic, the end and the term, the devices (and the limit a renewal queued, from when it holds), when it was first used
-and bought, whether «تمدید خودکار» is on, the next period when a renewal is queued («دوره بعدی»), and when the panel was
-last asked. While the shop is to remove it by itself — an ended service while [the automatic
-removal](#what-runs-by-itself) is on, a free test by its rules —, «حذف خودکار» says when, with the time left; «در نوبت
-حذف» once that moment passed, until the next run takes it. Then what may be done with it now:
+configs, «کانفیگ‌ها» as last read, each under its name and protocol with its «کپی» — a config that is a file with
+«دانلود فایل» and «کپی متن» —, and «کپی همه», which copies the links (none read yet: «به‌روزرسانی از پنل» reads them; a
+deleted service's say they were never read) — never the configs inside a link, which are the customer's to open; «نام
+کاربری و رمز» as last read, each with its «کپی», on a server that hands them over or for a service that keeps them (one
+its server does not hand them to says so; none read yet: «به‌روزرسانی از پنل» reads them; a deleted service's are shown
+greyed, no longer working); the customer, the plan, the server, the traffic, the end and the term, the devices (and the
+limit a renewal queued, from when it holds), when it was first used and bought, whether «تمدید خودکار» is on, the next
+period when a renewal is queued («دوره بعدی»), and when the panel was last asked. While the shop is to remove it by
+itself — an ended service while [the automatic removal](#what-runs-by-itself) is on, a free test by its rules —, «حذف
+خودکار» says when, with the time left; «در نوبت حذف» once that moment passed, until the next run takes it. Then what may
+be done with it now:
 
 | Operation | Offered | What it does | The customer |
 |---|---|---|---|
@@ -114,31 +114,34 @@ the [mass gift](Broadcasts.md#the-mass-gift).
 «انتقال به سرور دیگر» — from a service's dialog, or the bar under the list for the services ticked — moves active
 services to another server. Pick «سرور مقصد»: a server that cannot take a service is shown with why (switched off, full,
 not checked, no subscription links, no configs or username and password from its connector, its connector missing, one
-that sells packages: «این سرور پکیجی است؛ سرویسی به آن منتقل نمی‌شود.»), and a server whose inbounds offer nothing to
-sell for a service's plan refuses it («اینباند قابل فروشی ندارد؛ …»). A service on a server that sells packages is not
-moved: «این سرور پکیجی است؛ سرویسی از آن منتقل نمی‌شود.» «انتقال n سرویس» then moves
-them one at a time, a line of progress each; services not active, or on that server
-already, are left as they are.
+that sells packages: «این سرور پکیجی است؛ سرویسی به آن منتقل نمی‌شود.»); one whose panel holds no traffic limit
+(wg-easy, or a «پنل سفارشی» whose recipe [does not send it](Custom-Panel.md#a-traffic-limit-on-the-panel)) takes only
+services of unlimited traffic («پنل این سرور حجم را محدود نمی‌کند؛ سرویس حجم‌دار به آن منتقل نمی‌شود.»,
+[Servers](Servers.md#a-server-whose-panel-holds-no-traffic-limit)); and a server whose inbounds offer nothing to sell
+for a service's plan refuses it («اینباند قابل فروشی ندارد؛ …»). A service on a server that sells packages is not moved:
+«این سرور پکیجی است؛ سرویسی از آن منتقل نمی‌شود.» «انتقال n سرویس» then moves them one at a time, a line of progress
+each; services not active, or on that server already, are left as they are.
 
 For each: the old panel is read, one client is made on the target — the same name unless the target has it, the traffic
 left as its quota, the same end (or the same term still waiting for its first connection) —, then the old client is
 deleted, and the customer gets what the target delivers — the new link (a QR card, or text), its configs, its username
 and password, or the link with the configs or them. If the target gives no link where it hands one over, no configs
-where it hands those over, or no username and password where it hands them over, or the old panel refuses
-the delete and still has the old client as it was, the new client is taken back and the service stays where it was.
-A service moved switched off has its configs read once it runs again. An
-old client the panel switched off yet would not delete leaves the service moved: taking the new one back would leave
-the customer no working service, so the old one is left behind like the ones below. A panel that stops answering half-way is
-asked again before anything is undone; a client it may still have — the old one, or one the target may have made — is
-listed on that server's page and removed by itself once the panel answers ([Servers](Servers.md#the-clients-a-rescue-left)),
-so the customer never keeps two working services.
+where it hands those over, or no username and password where it hands them over, or the old panel refuses the delete and
+still has the old client as it was, the new client is taken back and the service stays where it was. A service moved
+switched off has its configs read once it runs again. An old client the panel switched off yet would not delete leaves
+the service moved: taking the new one back would leave the customer no working service, so the old one is left behind
+like the ones below. A panel that stops answering half-way is asked again before anything is undone; a client it may
+still have — the old one, or one the target may have made — is listed on that server's page and removed by itself once
+the panel answers ([Servers](Servers.md#the-clients-a-rescue-left)), so the customer never keeps two working services.
 
 - **The old server does not answer**: the batch pauses on a question — «انتقال بدون حذف از سرور قبلی» moves this service
   (and the rest from that server, without asking again) and leaves the old client on its panel until it answers again,
   then it is removed by itself; «لغو انتقال» stops there — what moved stays moved.
-- **The target refuses or fails**, or too much was sent to the panels in a minute (an agent's shop): the batch stops,
-  since the next ones would fail the same way; what was not moved stays ticked.
-- **One service's own trouble** (it ended meanwhile, it is busy): the batch goes on; failed ones stay ticked.
+- **The target takes no service now, or fails**, too much was sent to the panels in a minute, or the old server you
+  chose to leave out answers again (these two in an agent's shop): the batch stops, since the next ones would fail the
+  same way; what was not moved stays ticked.
+- **One service's own trouble** (it ended meanwhile, it is busy, or the target cannot take that one: its traffic limit,
+  its «پرداخت به ازای مصرف», its plan's inbounds): the batch goes on; failed ones stay ticked.
 
 While it runs, the dialog's one button is «توقف بعد از این سرویس», and closing the tab asks first. To move every service
 on a server — every shop's, with no tab to keep open, or rescued from a panel that is gone —, use «انتقال سرویس‌ها» on
@@ -378,8 +381,8 @@ service onto another plan of its server, at that plan's renewal price, rather th
 
 - **Only a plan sold on the same inbounds**: the service keeps its client and inbounds on the panel, so the other plan's
   entry on its server must take the same inbounds as its own plan's — both «کل سرور», or the same inbounds picked. On a
-  server without inbounds (Hiddify Manager, a «پنل سفارشی») and on one that sells packages, any plan of the server. A
-  plan on other inbounds is another product, and is not offered.
+  server without inbounds (Hiddify Manager, wg-easy, X-Panel, a «پنل سفارشی») and on one that sells packages, any plan
+  of the server. A plan on other inbounds is another product, and is not offered.
 - **Only a plan switched on and offered in renewals** («فعال» and «در تمدید», [Plans](Plans.md#where-it-is-sold)) — one
   only renewed among them —, and in an agent's shop one their traffic covers.
 - **The service is on the new plan from then**: its next renewal, «تمدید خودکار» and its extras' prices follow it. Its

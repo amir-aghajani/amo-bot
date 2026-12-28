@@ -503,6 +503,7 @@ What ordering, paying, a receipt and an online payment's check refuse is on the 
 | 422 | `چیزی برای تغییر فرستاده نشد؛ تمدید خودکار یا نام دلخواه سرویس را بفرستید.` | `PATCH /subscriptions/{id}` with neither `auto_renew` nor `label` |
 | 503 | `تصویر QR این سرویس الان ساخته نشد؛ لینک اشتراک را کپی کنید.` | `GET /subscriptions/{id}/qr`: the server cannot draw the card — show the link to copy |
 | 503 | `تصویر QR این کانفیگ ساخته نشد؛ خود کانفیگ را کپی کنید.` | `GET /subscriptions/{id}/qr?config=N`: a config too long for a code (no field) — show the config to copy |
+| 503 | `تصویر QR این فایل کانفیگ ساخته نشد؛ به جای آن از خود فایل یا متن آن استفاده کنید.` | `GET /subscriptions/{id}/qr?config=N`: a config that is a file, its text over 450 bytes (no field) — offer the file to download and its text, never its `conf://` line ([configs that are files](Store-API-After-Buying.md#configs-that-are-files)) |
 | 503 | `این کانفیگ در کانفیگ‌های فعلی سرویس نیست؛ کانفیگ‌ها را دوباره بگیرید.` | `GET /subscriptions/{id}/qr?config=N` (`errors.config`): no config at `N` among those last read for the service — read them again (`GET …/configs`), never offer that one ([the QR card](Store-API-After-Buying.md#the-qr-card)) |
 | 429 | `تصویر QR سرویس را زیاد خواسته‌اید؛ …` | `GET /subscriptions/{id}/qr`: 30 cards a minute |
 | 422 | `الان نمی‌شود کانفیگ‌های این سرویس را جدا گرفت.` | `GET /subscriptions/{id}/configs` (`errors.status`): the service offers no configs to open (`configs_offered` false) — read it again |

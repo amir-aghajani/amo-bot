@@ -435,7 +435,7 @@ final class FaoximaMigratorTest extends TestCase
 
         // Its services come; those of a panel without a connector stay behind, counted.
         self::assertSame([1, 1], [$panels['توکن']->services, $panels['گارد']->services]);
-        self::assertContainsEquals(new LeftBehind('سرویس‌های پنل‌هایی که این فروشگاه کانکتورشان را ندارد', 1), $survey->left, 'the Guard panel\'s alone');
+        self::assertContainsEquals(new LeftBehind('سرویس‌های پنل‌هایی که انتقال هنوز آن‌ها را نمی‌آورد', 1), $survey->left, 'the Guard panel\'s alone');
 
         $form = $this->service(ProviderRegistry::class)->find('remnawave')?->describe()->form;
         self::assertNotNull($form);

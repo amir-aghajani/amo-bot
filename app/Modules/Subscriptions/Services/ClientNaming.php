@@ -27,12 +27,13 @@ use App\Support\Persian;
  * "test_{username}_{seq}"), or for a purchase the name its buyer asked for (requested(): drawn at random, or typed).
  *
  * A variable is worked out only when the pattern holds it, so a counter moves only for a pattern that uses it: {seq}
- * is the customer's own counter, one shared by every customer without a username; {n} the shop's. Counters only go
- * up, so a deleted service's number is never reused. A panel's names are unique across every bot's services on it, so
- * a name already taken there is skipped for the next — and one only a client made on the panel by hand has, once the
- * panel refuses it (ProvisioningService::named()). Every name is one the server's panel takes (its connector's
- * Capabilities::$names): the shop's own are made to fit its rule, a typed one it would refuse is refused at the
- * checkout, and one a service carries elsewhere goes there only as it is allowed.
+ * is the customer's own counter, one shared by every customer without a username (and by those whose names a short
+ * panel cuts alike: next()); {n} the shop's. Counters only go up, so a deleted service's number is never reused. A
+ * panel's names are unique across every bot's services on it, so a name already taken there is skipped for the next —
+ * and one only a client made on the panel by hand has, once the panel refuses it (ProvisioningService::named()). Every
+ * name is one the server's panel takes (its connector's Capabilities::$names): the shop's own are made to fit its rule
+ * without losing the part that tells them apart, a typed one it would refuse is refused at the checkout, and one a
+ * service carries elsewhere goes there only as it is allowed.
  *
  * The client's comment ties it back to the account: "<telegram id> | <username or USER>", "web#<user id> | USER" for a
  * customer without Telegram, plus "| @<agent bot>" for a service an agent's bot sold.
@@ -63,7 +64,7 @@ final class ClientNaming
     /** Stands in for {tg_id} for a customer without Telegram, before their user id. */
     private const WEB_ID = 'w';
 
-    /** The `sequences` counter behind {seq} for every customer without a username. */
+    /** The `sequences` counter behind {seq} for customers without a username, or whose cut name another has (next()). */
     private const ANONYMOUS_SEQUENCE = 'clients.anonymous';
 
     /** The `sequences` counter behind a customer's own {seq}, followed by their user id. */
@@ -75,8 +76,20 @@ final class ClientNaming
     /** The characters of {random}, and of a random name. */
     private const RANDOM_LENGTH = 6;
 
+    /** Set around a value that tells names apart while a name is made (render()): no username or pattern holds it. */
+    private const KEPT = "\0";
+
+    /** The separators a pattern may hold. */
+    private const SEPARATORS = '_-.@';
+
     /** Names tried before giving up — each try draws its counter or random part anew. */
     private const TRIES = 100;
+
+    /**
+     * The same for a name cut to fit its panel: another customer's, cut alike, may hold a long run of the numbers the
+     * shared count has yet to pass. It passes them once: the next such sale goes on after them.
+     */
+    private const CUT_TRIES = 1000;
 
     public function __construct(
         private readonly Sequence $sequences,
@@ -90,14 +103,35 @@ final class ClientNaming
      * whichever shop the code works in (a server's bulk move is every shop's). A name a service there already carries (a
      * username can move between Telegram accounts) is skipped for the next.
      *
+     * @param bool $takenOnPanel Whether the last name given was one the panel refused as taken, though no service here
+     *                           carries it (ProvisioningService::named())
      * @throws NoServerAvailableException when no name the pattern makes is free there
      */
-    public function next(User $user, Server $server, bool $test = false): string
+    public function next(User $user, Server $server, bool $test = false, bool $takenOnPanel = false): string
     {
         $pattern = CurrentBot::run($user->shop(), fn(): ClientNamePattern => $test ? $this->settings->testPattern() : $this->settings->pattern());
-        $max = min(ClientNamePattern::NAME_MAX, $this->rule($server)->max ?? ClientNamePattern::NAME_MAX);
+        // Less the prefix its panel puts before every name (fit()): cut after it, a long name would lose its number.
+        $max = min(ClientNamePattern::NAME_MAX, $this->rule($server)->room() ?? ClientNamePattern::NAME_MAX);
+        // Whether {seq} is drawn from the count shared by the customers whom nothing else in a name tells apart: those
+        // without a username, and — once the first name is taken — one whose name was cut, as others' may be cut alike.
+        $shared = self::username($user) === null;
+        $cut = false;
+        $draw = function () use ($pattern, $user, $max, $takenOnPanel, &$shared, &$cut): string {
+            [$name, $cut] = $this->render($pattern, $user, $max, $shared);
+            if ($takenOnPanel && $cut && !$shared && $pattern->holds('seq')) {
+                // Sales of customers cut alike at this same moment: each on its own count, all would ask _1, then _2,
+                // and one win each time. The shared count gives every one another number at once.
+                [$name, $cut] = $this->render($pattern, $user, $max, true);
+            }
+            $shared = $shared || $cut;
 
-        return $this->free($server, fn(): string => $this->render($pattern, $user, $max), "نام آزادی برای کلاینت روی «{$server->name}» پیدا نشد؛ الگوی نام کاربری سرویس را در تنظیمات ربات بررسی کنید.");
+            return $name;
+        };
+        $most = static function () use (&$cut): int {
+            return $cut ? self::CUT_TRIES : self::TRIES;
+        };
+
+        return $this->free($server, $draw, "نام آزادی برای کلاینت روی «{$server->name}» پیدا نشد؛ الگوی نام کاربری سرویس را در تنظیمات ربات بررسی کنید.", $most);
     }
 
     /**
@@ -143,21 +177,24 @@ final class ClientNaming
 
     /**
      * A typed name — a buyer's (requested()), or support's for a service it makes for a customer (Orders\Services\
-     * ManualOrders), whichever ways the shop offers its buyers — as the shop keeps it (asTyped()), while it is one, the
-     * server's panel takes it as it is, and no service on the server carries it.
+     * ManualOrders), whichever ways the shop offers its buyers — as the shop keeps it (asTyped()), while what was typed
+     * is one (judged without the prefix its panel puts before it: the prefix alone is no name), the server's panel takes
+     * it as it is, and no service on the server carries it.
      *
      * @throws ValidationException 422 on `client_name`
      */
     public function chosen(string $typed, Server $server): string
     {
         $name = $this->asTyped($typed, $server);
-        if (preg_match(self::OWN, $name) !== 1) {
+        $rule = $this->rule($server);
+        if (preg_match(self::OWN, $rule->bare($name)) !== 1) {
             throw ValidationException::on('client_name', self::NOT_A_NAME);
         }
-        $rule = $this->rule($server);
+        // The lengths said are of what the buyer types: the panel's, less its prefix.
+        $lead = mb_strlen($rule->prefix ?? '');
         $refused = match ($rule->problem($name)) {
             null => null,
-            NameProblem::Length => sprintf(self::PANEL_LENGTH, Persian::number(max(self::OWN_MIN, $rule->min)), Persian::number(min(self::OWN_MAX, $rule->max ?? self::OWN_MAX))),
+            NameProblem::Length => sprintf(self::PANEL_LENGTH, Persian::number(max(self::OWN_MIN, $rule->min - $lead)), Persian::number(min(self::OWN_MAX, $rule->room() ?? self::OWN_MAX))),
             NameProblem::Runs => self::PANEL_RUNS,
             NameProblem::Characters => self::PANEL_REFUSES,
         };
@@ -173,15 +210,18 @@ final class ClientNaming
 
     /**
      * A name a buyer typed for `$server` as the shop keeps it, judged no more: trimmed, its Persian or Arabic digits Latin
-     * (a Persian keyboard types those), and lowered where the server's panel takes lower case alone (Guard's: "Amir" is
-     * "amir" there, ClientNameRule::$lowercase, lowered as its fit() lowers) — so a request made again with its key asks
-     * what its order keeps.
+     * (a Persian keyboard types those), lowered where the server's panel takes lower case alone (Guard's: "Amir" is
+     * "amir" there, ClientNameRule::$lowercase, lowered as its fit() lowers), and under the prefix every name on that panel
+     * carries (ClientNameRule::$prefix: "ali" is "xp_ali" there) — so a request made again with its key asks what its
+     * order keeps.
      */
     public function asTyped(string $typed, Server $server): string
     {
         $name = Persian::latinDigits(trim($typed));
 
-        return $this->rule($server)->lowercase ? mb_strtolower($name) : $name;
+        $rule = $this->rule($server);
+
+        return $rule->led($rule->lowercase ? mb_strtolower($name) : $name);
     }
 
     /**
@@ -218,30 +258,64 @@ final class ClientNaming
     }
 
     /**
-     * The pattern's name for this customer, `$max` characters at most: a long username gives way first, never the part
-     * that tells the names apart.
+     * The pattern's name for this customer, `$max` characters at most, and whether it had to be cut for that: a long
+     * username gives way first, then whatever else the pattern holds, from its end — never {seq}, {n} or {random}, which
+     * tell the names apart.
+     *
+     * @param bool $shared Whether {seq} is the count customers share, not the customer's own
+     * @return array{string, bool}
      */
-    private function render(ClientNamePattern $pattern, User $user, int $max): string
+    private function render(ClientNamePattern $pattern, User $user, int $max, bool $shared): array
     {
         $username = self::username($user);
+        $kept = static fn(string $value): string => self::KEPT . $value . self::KEPT;
         $values = array_map(self::once(...), [
             'username' => static fn(): string => $username ?? self::ANONYMOUS,
-            'seq' => fn(): string => (string) $this->sequences->next($username !== null ? self::CUSTOMER_SEQUENCE . $user->id : self::ANONYMOUS_SEQUENCE),
+            'seq' => fn(): string => $kept((string) $this->sequences->next($shared ? self::ANONYMOUS_SEQUENCE : self::CUSTOMER_SEQUENCE . $user->id)),
             'tg_id' => static fn(): string => $user->telegram_id !== null ? (string) $user->telegram_id : self::WEB_ID . $user->id,
             'user_id' => static fn(): string => (string) $user->id,
-            'n' => fn(): string => (string) $this->sequences->next(self::SHOP_SEQUENCE . $user->shop()->id),
-            'random' => static fn(): string => self::random(),
+            'n' => fn(): string => $kept((string) $this->sequences->next(self::SHOP_SEQUENCE . $user->shop()->id)),
+            'random' => static fn(): string => $kept(self::random()),
             'date' => static fn(): string => ClientNamePattern::date(now()),
         ]);
-        $name = $pattern->render($values);
+        $marked = $pattern->render($values);
 
-        $over = strlen($name) - $max;
-        if ($over > 0 && $username !== null && $pattern->holds('username')) {
+        $over = strlen(str_replace(self::KEPT, '', $marked)) - $max;
+        if ($over <= 0) {
+            return [str_replace(self::KEPT, '', $marked), false];
+        }
+        if ($username !== null && $pattern->holds('username')) {
             $short = substr($username, 0, max(1, strlen($username) - (int) ceil($over / substr_count($pattern->pattern, '{username}'))));
-            $name = $pattern->render(['username' => static fn(): string => $short] + $values);
+            $marked = $pattern->render(['username' => static fn(): string => $short] + $values);
         }
 
-        return substr($name, 0, $max);
+        return [self::cut($marked, $max), true];
+    }
+
+    /**
+     * A name render() marked, cut to `$max` characters: the text between its KEPT values gives way, the last first. Those
+     * values alone longer than that (a pattern of three {random}), the name is their end.
+     */
+    private static function cut(string $marked, int $max): string
+    {
+        $parts = explode(self::KEPT, $marked); // every second one a kept value
+        for ($i = count($parts) - 1; $i >= 0; $i -= 2) {
+            $over = strlen(implode('', $parts)) - $max;
+            if ($over > 0) {
+                $parts[$i] = self::shortened($parts[$i], strlen($parts[$i]) - $over);
+            }
+        }
+
+        return substr(implode('', $parts), -$max);
+    }
+
+    /** `$text` in `$length` characters at most, the separator it ends with kept: "vip_123456_" in 9 is "vip_1234_". */
+    private static function shortened(string $text, int $length): string
+    {
+        $end = strpbrk(substr($text, -1), self::SEPARATORS) ?: '';
+        $start = rtrim(substr($text, 0, max(0, $length - strlen($end))), self::SEPARATORS);
+
+        return $start === '' ? '' : $start . $end;
     }
 
     /**
@@ -256,16 +330,17 @@ final class ClientNaming
     }
 
     /**
-     * The first name `$draw` makes for a try — TRIES at most, each made to fit the server's panel — that no service on
-     * the server carries.
+     * The first name `$draw` makes for a try — TRIES at most, or what `$most` says once a name is drawn, each made to fit
+     * the server's panel — that no service on the server carries.
      *
      * @param \Closure(int): string $draw
+     * @param (\Closure(): int)|null $most
      * @throws NoServerAvailableException `$none` once every try was taken
      */
-    private function free(Server $server, \Closure $draw, string $none): string
+    private function free(Server $server, \Closure $draw, string $none, ?\Closure $most = null): string
     {
         $rule = $this->rule($server);
-        for ($try = 0; $try < self::TRIES; $try++) {
+        for ($try = 0; $try < ($most === null ? self::TRIES : $most()); $try++) {
             $name = $rule->fit($draw($try));
             if (!self::taken($server, $name)) {
                 return $name;

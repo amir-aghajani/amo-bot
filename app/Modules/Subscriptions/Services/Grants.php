@@ -824,7 +824,8 @@ final class Grants
 
     /**
      * What a grant may give the services on the server: anything, but on one that sells fixed packages
-     * (Capabilities::$packages) no traffic, and days only where its panel adds them (Capabilities::$addDays).
+     * (Capabilities::$packages) no traffic, and days only where its panel adds them (Capabilities::$addDays); on one whose
+     * panel holds no traffic limit (Capabilities::$quota) no traffic.
      *
      * @return array{days: bool, traffic: bool}
      */
@@ -832,7 +833,7 @@ final class Grants
     {
         $panel = $this->providers->capabilities($server);
 
-        return ['days' => !$panel->packages || $panel->addDays, 'traffic' => !$panel->packages];
+        return ['days' => !$panel->packages || $panel->addDays, 'traffic' => !$panel->packages && $panel->quota];
     }
 
     /**
@@ -861,7 +862,7 @@ final class Grants
             $errors['days'][] = SubscriptionActions::PACKAGE_DAYS;
         }
         if ($values['traffic_bytes'] > 0 && !$takes['traffic']) {
-            $errors['traffic_gb'][] = SubscriptionActions::PACKAGE_TRAFFIC;
+            $errors['traffic_gb'][] = $this->providers->sellsPackages($server) ? SubscriptionActions::PACKAGE_TRAFFIC : SubscriptionActions::NO_QUOTA_TRAFFIC;
         }
         ValidationException::ifAny($errors);
     }

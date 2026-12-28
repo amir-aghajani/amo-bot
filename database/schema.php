@@ -825,8 +825,10 @@ return [
          * began, then when it turned unsure: its time to be settled is counted from it. `bot_id` is the shop of the
          * service. No foreign key on `subscription_id`: a gift outlives its service, for its spin's cost to go back and its
          * grant to count it. A prize of Toman or of a plan's free service, which goes to none, is owed here too, with
-         * `subscription_id` 0 (Rewards\Services\Rewards::owe()). Beside the gifts, a free test's client about to be made (KeptClients): `kind` test,
-         * `subscription_id` 0 — there is no service yet —, `subject_id` its `test_accounts` row, `details` the client.
+         * `subscription_id` 0 (Rewards\Services\Rewards::owe()). Beside the gifts, a free test's client about to be made
+         * (KeptClients): `kind` test, `subscription_id` 0 — there is no service yet —, `subject_id` its `test_accounts` row,
+         * `details` the client; and a queued period being begun (KeptGifts::keepPeriod()): `kind` period, `subject_id` the
+         * service again, `details` which period, and whether its counters were emptied.
          */
         'kept_gifts' => static function (Blueprint $table): void {
             $table->bigIncrements('id');

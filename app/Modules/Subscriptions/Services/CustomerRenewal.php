@@ -418,11 +418,12 @@ final class CustomerRenewal
 
     /**
      * Whether the service may be renewed now with a package its customer builds («سرویس دلخواه»): one without a plan
-     * (picksPlan()) while the builder is offered (CustomServices::offered()), on a server that sells no fixed packages.
+     * (picksPlan()) while the builder is offered (CustomServices::offered()), on a server where one may be built
+     * (CustomServices::never()).
      */
     public function buildable(Subscription $subscription): bool
     {
-        return self::picksPlan($subscription) && $this->custom->offered() && !$this->providers->sellsPackages($subscription->server);
+        return self::picksPlan($subscription) && $this->custom->offered() && CustomServices::never($subscription->server, $this->providers) === null;
     }
 
     /**
@@ -491,12 +492,12 @@ final class CustomerRenewal
     }
 
     /**
-     * planFor() for a page of services, by id, reading an agent's traffic once — and their servers once: on a package
-     * server, only a plan whose package there still renews it (ServerSelector::renewalProblem()) —; never a plan taken
-     * out of renewals («در تمدید» off: its customers pick another, renewsWith()), nor for a free test. `$replaces` is
-     * what a renewal of each replaces (replacesFor()), when the caller read it already: an agent's traffic short of the
-     * plan counts what they give back — `$freed` (by service id) where a call for the same page worked it out already
-     * (planChanges()), what it works out kept there for the next.
+     * planFor() for a page of services, by id, reading an agent's traffic once — and their servers once: only a plan that
+     * renews there at all (ServerSelector::renewalProblem(): a package server's, one whose panel holds no traffic limit)
+     * —; never a plan taken out of renewals («در تمدید» off: its customers pick another, renewsWith()), nor for a free
+     * test. `$replaces` is what a renewal of each replaces (replacesFor()), when the caller read it already: an agent's
+     * traffic short of the plan counts what they give back — `$freed` (by service id) where a call for the same page
+     * worked it out already (planChanges()), what it works out kept there for the next.
      *
      * @param iterable<Subscription> $subscriptions
      * @param array<int, RenewalReplaces> $replaces By service id
@@ -591,9 +592,9 @@ final class CustomerRenewal
             }
         }
         $servers = self::serversOf(array_values(array_unique($picking)));
-        // Nothing is built on a server that sells fixed packages: its services pick a plan whatever the builder.
+        // Where nothing is ever built (fixed packages, no traffic limit) its services pick a plan whatever the builder.
         $builds = $picking !== [] && $this->custom->offered()
-            ? array_filter($servers, fn(Server $server): bool => !$this->providers->sellsPackages($server))
+            ? array_filter($servers, fn(Server $server): bool => CustomServices::never($server, $this->providers) === null)
             : [];
         $onSale = $this->onSale(array_diff_key($servers, $builds));
         foreach ($picking as $id => $serverId) {
@@ -665,8 +666,8 @@ final class CustomerRenewal
      * of the servers given that they are sold on, with their entry there — read once for them all —, and whether an
      * agent's traffic covers each as it stands, by plan id (ServerSelector::coverage()). A plan only renewed («در خرید»
      * off) is among them. Whether a server could take a new sale now (its room, its switch, its inbounds) is no matter: a
-     * renewal makes no new client — but on a package server only a plan whose package there still renews it
-     * (ServerSelector::renewalProblem()).
+     * renewal makes no new client — but on a package server only a plan whose package there still renews it, and on one
+     * whose panel holds no traffic limit only a plan without one (ServerSelector::renewalProblem()).
      *
      * @param array<int, Server> $servers By id
      * @return array{array<int, Collection<int, Plan>>, array<int, bool>}

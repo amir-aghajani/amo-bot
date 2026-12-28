@@ -385,7 +385,9 @@ A new service — bought, a free test, a gift code's, one support made for them 
   the text whole, «کانفیگ‌های این سرویس الان در دسترس نیست؛ …» in their place (the text «کانفیگ‌ها در دسترس نیست»); a
   tap under an old message once the configs are no longer offered — the server switched to «لینک اشتراک» with
   «کانفیگ‌های داخل لینک» off, or a service no longer running whose configs were the ones inside its link — says they are
-  not handed over apart.
+  not handed over apart. **A config that is a file** (a WireGuard panel's) is named in the text, «📎» and its name, and
+  comes under it as a file, with the QR code of its text right after it — while the QR card is on and the text is short
+  enough to scan ([Servers](Servers.md#configs-that-are-files)).
 - **Both**: the link's card, then «📄 کانفیگ‌های سرویس …» with the configs.
 - **The username and password**: the text's own version in the card's place — «✅ سرویس شما آماده است» and the
   service's details, then «🔐 اطلاعات ورود:» with «👤 نام کاربری» and «🔑 رمز عبور», each on its line, a tap copies it.
@@ -478,6 +480,8 @@ the ones inside its link («کانفیگ‌های داخل لینک»), read fro
   card under it, when only the caption was too long. A config too long even for one message is shown alone, its link
   under its name. Under it «بعدی» and «قبلی» to the configs beside it, each only where there is one, «📄 همه کانفیگ‌ها»
   back to the list, and «بازگشت» to the screen. None of these asks the panel again: they show the list as it was read.
+  Of a config that is a file, the screen has the file's text to copy in place of the link, and the file is sent under
+  it; a service whose one config is a file opens straight on it.
 - **A button under an old list**: a config no longer at its place says the configs changed («کانفیگ‌های این سرویس تغییر
   کرده است؛ لیست تازه را ببینید.») and shows the list as kept now — or, none kept (a new link since), that they are not
   available now. Configs no longer offered — the server's «تحویل سرویس» changed, or a service whose configs were inside
@@ -623,7 +627,8 @@ connection, as a renewal's do (its screen says so). What is not offered:
 - neither, for a service switched off by support, nor for one that ended on both counts — that is a renewal's;
 - traffic, for an unlimited service; time, for one that never ends;
 - devices, for a service of unlimited devices, one whose time or traffic ran out, or one on a server whose panel has no
-  device limit (PasarGuard, Marzban, Hiddify Manager, S-UI, F-UI, Guard, a «پنل سفارشی» whose recipe keeps none);
+  device limit (PasarGuard, Marzban, Hiddify Manager, S-UI, F-UI, Guard, Marzneshin, WGDashboard, wg-easy, a «پنل
+  سفارشی» whose recipe keeps none);
 - on a server that sells packages, traffic and devices, and time where its panel adds no days («این سرور پکیجی است؛ …»):
   days it does add come from the panel itself.
 

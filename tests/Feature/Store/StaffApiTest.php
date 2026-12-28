@@ -540,7 +540,7 @@ final class StaffApiTest extends HttpTestCase
         $service = $this->mirrored($this->subscription($this->ali, $plan, $server, 'ali_1'));
 
         $moved = $this->postJson($this->staffApi("/subscriptions/{$service->id}/move"), ['server_id' => $target->id, 'leave_previous' => true]);
-        self::assertSame([sprintf(SubscriptionActions::LEAVE_REFUSED, 'آلمان')], $this->decode($moved)['errors']['status'] ?? null, "the main bot's shop, but no owner asks");
+        self::assertSame([sprintf(SubscriptionActions::LEAVE_REFUSED, 'آلمان')], $this->decode($moved)['errors']['leave_previous'] ?? null, "the main bot's shop, but no owner asks");
         $deleted = $this->postJson($this->staffApi("/subscriptions/{$service->id}/delete"), ['leave_panel' => true]);
         self::assertSame([sprintf(SubscriptionActions::LEAVE_REFUSED, 'آلمان')], $this->decode($deleted)['errors']['status'] ?? null);
         self::assertSame([], FakeProvider::$created);

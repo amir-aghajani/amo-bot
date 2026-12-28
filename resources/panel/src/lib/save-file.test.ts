@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
-import { saveFile } from '@/lib/save-file'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { canShareFile, saveFile, shareFile, textFile } from '@/lib/save-file'
 
 /*
  * A file the panel fetched, handed to the browser to save (lib/save-file): a link to its bytes pressed once, by the name
- * given — the bytes kept a minute after, while the browser's download may still be reading them.
+ * given — the bytes kept a minute after, while the browser's download may still be reading them. And one handed to the
+ * device's share sheet, where a page can save no download.
  */
 
 describe('saving a file', () => {
@@ -27,5 +28,40 @@ describe('saving a file', () => {
     expect(revoke).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
     expect(revoke).toHaveBeenCalledWith('blob:backup')
+  })
+})
+
+describe('sharing a file', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const file = textFile('[Interface]\n', 'amir_1.conf')
+
+  it('is offered only where the device has a sheet that takes it', async () => {
+    expect([file.name, await file.text()]).toEqual(['amir_1.conf', '[Interface]\n'])
+    vi.stubGlobal('navigator', {})
+    expect(canShareFile(file)).toBe(false)
+    vi.stubGlobal('navigator', { share: vi.fn(), canShare: () => false })
+    expect(canShareFile(file)).toBe(false)
+    vi.stubGlobal('navigator', { share: vi.fn(), canShare: ({ files }: ShareData) => files?.[0] === file })
+    expect(canShareFile(file)).toBe(true)
+  })
+
+  it('says a refusal, and takes a sheet closed, or one still open from the tap before, for none', async () => {
+    const share = vi.fn<(data: ShareData) => Promise<void>>()
+    vi.stubGlobal('navigator', { share })
+    share.mockResolvedValueOnce()
+    expect(await shareFile(file)).toBe(true)
+    expect(share).toHaveBeenCalledWith({ files: [file] })
+    for (const [name, taken] of [
+      ['AbortError', true],
+      ['InvalidStateError', true],
+      ['NotAllowedError', false],
+      ['DataError', false],
+    ] as const) {
+      share.mockRejectedValueOnce(new DOMException('', name))
+      expect(await shareFile(file), name).toBe(taken)
+    }
+    share.mockRejectedValueOnce(new TypeError('no such file'))
+    expect(await shareFile(file), 'TypeError').toBe(false)
   })
 })

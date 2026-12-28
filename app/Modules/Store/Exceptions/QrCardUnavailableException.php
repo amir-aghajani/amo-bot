@@ -17,6 +17,7 @@ final class QrCardUnavailableException extends DomainRuleException
 {
     public const MESSAGE = 'تصویر QR این سرویس الان ساخته نشد؛ لینک اشتراک را کپی کنید.';
     public const CONFIG = 'تصویر QR این کانفیگ ساخته نشد؛ خود کانفیگ را کپی کنید.';
+    public const FILE = 'تصویر QR این فایل کانفیگ ساخته نشد؛ به جای آن از خود فایل یا متن آن استفاده کنید.';
     public const CONFIG_GONE = 'این کانفیگ در کانفیگ‌های فعلی سرویس نیست؛ کانفیگ‌ها را دوباره بگیرید.';
 
     public function __construct(string $message = self::MESSAGE, private readonly ?string $on = null)
@@ -28,6 +29,15 @@ final class QrCardUnavailableException extends DomainRuleException
     public static function config(): self
     {
         return new self(self::CONFIG);
+    }
+
+    /**
+     * A file config's card not drawn: its text too long for a code a phone reads, or no whole file. Its line is never
+     * one to copy; its text is, wherever the customer reads this, also where their phone cannot save the file.
+     */
+    public static function file(): self
+    {
+        return new self(self::FILE);
     }
 
     /** No config at the place asked among the service's configs now (or no place: the index is no whole number). */

@@ -48,7 +48,7 @@ final class AdminServersApiTest extends HttpTestCase
     {
         $data = $this->decode($this->get('/api/admin/servers/drivers'));
 
-        self::assertSame(['3x-ui', 'pasarguard', 'hmpanel', 'marzban', 'rebecca', 'remnawave', 'nxpanel', 'hiddify', 's-ui', 'guard', 'zagros', 'f-ui', 'w-ui', 'vpn-ui', 'custom'], array_column($data['drivers'], 'key'), 'in the order they are registered');
+        self::assertSame(['3x-ui', 'pasarguard', 'hmpanel', 'marzban', 'rebecca', 'remnawave', 'nxpanel', 'hiddify', 's-ui', 'guard', 'zagros', 'f-ui', 'w-ui', 'vpn-ui', 'marzneshin', 'eylandoo', 'wgdashboard', 'wg-easy', 'x-panel', 'ibsng', 'custom'], array_column($data['drivers'], 'key'), 'in the order they are registered');
         $driver = $data['drivers'][0];
         self::assertSame(['key' => '3x-ui', 'label' => '3X-UI'], ['key' => $driver['key'], 'label' => $driver['label']]);
         self::assertSame(['mark' => '3X', 'vendor' => 'MHSanaei', 'docs_url' => 'https://github.com/MHSanaei/3x-ui', 'inbounds' => true, 'link_rotation' => true, 'configs' => true, 'no_links' => (new ThreeXuiDriver())->capabilities()->noLinks], $driver['traits'], 'what the picker draws it by, what its panels can do, and what to do when one serves no links');

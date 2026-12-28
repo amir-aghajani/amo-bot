@@ -7,7 +7,8 @@ Telegram bot; the owner runs the shop from a web panel (`/admin/`), and each age
 their own — from theirs (`/agent/`); the shop's mini app brings the customer's side into Telegram itself, and a shop's
 own website can sell through the Store API. AmoBot makes each service on the VPN panels it connects to (3X-UI,
 PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel, Hiddify Manager, S-UI, Guard, Zagros, F-UI, W-UI,
-VPN-UI, or another with an HTTP API as a «پنل سفارشی»), and takes the payment methods the owner sets up.
+VPN-UI, Marzneshin, Eylandoo, WGDashboard, wg-easy, X-Panel, IBSng, or another with an HTTP API as a «پنل سفارشی»), and
+takes the payment methods the owner sets up.
 
 It runs on shared hosting — cPanel, DirectAdmin and the like —, the one supported way: PHP answers a JSON API, the
 panels are static files, a web installer sets it all up from the browser, the host's cron runs its scheduler and

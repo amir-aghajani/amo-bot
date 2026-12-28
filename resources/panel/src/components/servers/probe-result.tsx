@@ -3,7 +3,7 @@ import { Callout } from '@/components/callout'
 import { inboundName, Protocol } from '@/components/servers/inbounds-card'
 import { StatusDot } from '@/components/status-badge'
 import type { DriverDescription, Probe } from '@/lib/api-types'
-import { DELIVERY_LABELS, HANDED_WORDS, handsConfigs, handsCredentials, handsLink, type Delivery } from '@/lib/config-links'
+import { DELIVERY_LABELS, HANDED_WORDS, handsConfigs, handsCredentials, handsLink, insteadOfLinks, type Delivery } from '@/lib/config-links'
 import { formatBytes, formatNumber, formatPercent, formatSpan } from '@/lib/format'
 import { packageTerms } from '@/lib/packages'
 import { CORE_STATE } from '@/lib/statuses'
@@ -69,8 +69,7 @@ export function ProbeResult({ probe, driver, delivery = 'subscription' }: { prob
   // out, never false), else its connector's; unknown (undefined) while neither is read.
   const givesConfigs = probe.capabilities?.configs ?? (driver === undefined ? undefined : driver.traits.configs === true)
   const givesCredentials = probe.capabilities ? probe.capabilities.credentials === true : driver === undefined ? undefined : driver.traits.credentials === true
-  // What else the owner may hand over where links are not made: what the panel gives besides.
-  const instead = [givesConfigs === true && `«${DELIVERY_LABELS.configs}»`, givesCredentials === true && `«${DELIVERY_LABELS.credentials}»`].filter((choice) => typeof choice === 'string')
+  const instead = insteadOfLinks(driver, givesConfigs === true, givesCredentials === true)
 
   return (
     // Said as it appears, as a failure is (an alert): the test's verdict is the answer to the button just pressed.
@@ -143,7 +142,7 @@ export function ProbeResult({ probe, driver, delivery = 'subscription' }: { prob
           <p className="text-footnote text-warning">
             لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.{advice && ` ${advice}`}
             {/* Another way to sell, with what the server gives besides: the server form's «تحویل سرویس». */}
-            {instead.length > 0 && ` به جای آن می‌توانید «تحویل سرویس» را ${instead.join(' یا ')} کنید.`}
+            {instead !== null && ` به جای آن می‌توانید «تحویل سرویس» را ${instead} کنید.`}
           </p>
         ) : (
           <p className="text-footnote text-warning">وضعیت سرور اشتراک (Subscription) مشخص نشد؛ سرور را دوباره بررسی کنید.</p>

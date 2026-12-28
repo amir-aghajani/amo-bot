@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { api, ApiError, stateChanged, unanswered } from '@/lib/api'
+import { api, unanswered } from '@/lib/api'
 import type { SubscriptionRow } from '@/lib/api-types'
-import { messageOf } from '@/lib/failure'
+import { moveRefusal, type MoveRefusal } from '@/lib/move-refusal'
 import { queryKeys } from '@/lib/query-keys'
 import { useUnloadGuard } from '@/lib/use-unsaved-guard'
 
@@ -18,12 +18,14 @@ export interface Question {
   others: number
 }
 
-/**
- * How one service's move went: moved, or the step that failed and why. `leave` is the server refusing to leave the
- * client on the old panel (an agent's shop may only while that panel is out of reach), `limit` its limit on panel work
- * (a 429). `unknown`: no answer came, and it may have moved all the same.
- */
-type Result = { step: 'moved' | 'unknown' } | { step: 'previous' | 'target' | 'leave' | 'limit' | 'service'; message: string }
+/** How one service's move went: moved, or refused and why. `unknown`: no answer came, and it may have moved all the same. */
+type Result = { step: 'moved' | 'unknown' } | MoveRefusal
+
+/** The service whose refusal stopped the batch, and whose that refusal was. */
+interface Stop {
+  subscription: SubscriptionRow
+  by: 'target' | 'limit' | 'leave'
+}
 
 /** Reads refreshed once a batch is over: the list (a client found gone is marked deleted), the servers' counts, the dashboard. */
 const BATCH_CHANGES = [queryKeys.subscriptions, queryKeys.serverChoices, queryKeys.dashboards]
@@ -33,8 +35,9 @@ const BATCH_CHANGES = [queryKeys.subscriptions, queryKeys.serverChoices, queryKe
  *
  * - An old server that does not answer pauses the batch on `question` (answered with `reply`): carry on without
  *   deleting from it (the rest on that server follow suit) or cancel.
- * - A target that refuses a service stops the batch (`stopped`), as the limit on panel work does: the next would fail the
- *   same way.
+ * - A target that takes no service, or failed, stops the batch (`stopped`), as the limit on panel work does: the next
+ *   would fail the same way. So does a previous server that answers and may not be left out: the rest of its services
+ *   would be refused alike. A refusal that is the service's own is its outcome's alone: the batch goes on.
  * - No answer stops it too: that service is not known to have moved (`unknown`), and those after it are left as they are.
  * - Leaving the page stops after the service under way (a pending question counts as «لغو»); closing the tab asks first.
  * - The batch is one mutation, so BATCH_CHANGES are read again once it is over. A new `subscriptions` starts afresh.
@@ -43,7 +46,7 @@ export function useMoveBatch(subscriptions: SubscriptionRow[] | null, onMoved: (
   const [opened, setOpened] = useState(subscriptions)
   const [target, setTarget] = useState('')
   const [outcomes, setOutcomes] = useState<Record<number, Outcome>>({})
-  const [stopped, setStopped] = useState<SubscriptionRow | null>(null)
+  const [stopped, setStopped] = useState<Stop | null>(null)
   const [question, setQuestion] = useState<Question | null>(null)
   // Read by the running loop between two services: a stop asked meanwhile, the admin's answer to the question.
   const stop = useRef(false)
@@ -93,17 +96,9 @@ export function useMoveBatch(subscriptions: SubscriptionRow[] | null, onMoved: (
         record(subscription.id, { state: 'unknown' })
         return { step: 'unknown' }
       }
-      const field = (name: string) => (error instanceof ApiError ? error.field(name) : undefined)
-      const previous = field('previous')
-      if (previous !== undefined && !leavePrevious) return { step: 'previous', message: previous }
-      // The target refusing it (or not answering) refuses the next one too, as the limit on panel work does (429), and a
-      // refusal to leave the client on the previous server refuses the rest of that server's; anything else is this
-      // service's own.
-      const refused = field('server_id') ?? field('target')
-      const message = refused ?? previous ?? messageOf(error, 'status')
-      record(subscription.id, { state: 'failed', message })
-      const limited = error instanceof ApiError && error.status === 429
-      return { step: refused !== undefined ? 'target' : limited ? 'limit' : leavePrevious && stateChanged(error) ? 'leave' : 'service', message }
+      const refusal = moveRefusal(error, leavePrevious)
+      if (refusal.step !== 'previous') record(subscription.id, { state: 'failed', message: refusal.message })
+      return refusal
     }
   }
 
@@ -134,7 +129,7 @@ export function useMoveBatch(subscriptions: SubscriptionRow[] | null, onMoved: (
         }
         if (result.step === 'unknown') break
         if (result.step === 'target' || result.step === 'limit' || result.step === 'leave') {
-          setStopped(subscription)
+          setStopped({ subscription, by: result.step })
           break
         }
       }
@@ -161,7 +156,7 @@ export function useMoveBatch(subscriptions: SubscriptionRow[] | null, onMoved: (
     moved: tally('moved'),
     failed: tally('failed'),
     cancelled: tally('cancelled') > 0,
-    /** The service whose refusal stopped the batch (the target's, the limit on panel work, or the previous server's to be left out): its outcome says why. */
+    /** The service whose refusal stopped the batch: its outcome says why. */
     stopped,
     /** The service the batch stopped at because no answer came: nobody knows whether it moved. */
     unknown: queue.find((s) => outcomes[s.id]?.state === 'unknown') ?? null,

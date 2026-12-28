@@ -9,6 +9,7 @@ use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Exceptions\ServiceNotReadException;
 use App\Modules\Subscriptions\Models\Subscription;
@@ -24,7 +25,9 @@ use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\RequestInterface;
 use Tests\DatabaseTestCase;
+use Tests\Support\CoversEveryConnector;
 use Tests\Support\PanelFailures;
+use Tests\Unit\Providers\Ibsng\IbsngPanel;
 
 /**
  * A panel whose every answer says nothing of what was asked — another site's JSON, a page, a proxy's error, silence —,
@@ -34,9 +37,11 @@ use Tests\Support\PanelFailures;
  */
 final class PanelNotUnderstoodTest extends DatabaseTestCase
 {
+    use CoversEveryConnector;
+
     private User $ali;
 
-    /** @var list<string> What the panel was asked, «METHOD path», a sign-in left out */
+    /** @var list<string> What the panel was asked (call()), a sign-in left out */
     private array $asked = [];
 
     protected function setUp(): void
@@ -66,6 +71,17 @@ final class PanelNotUnderstoodTest extends DatabaseTestCase
         yield 'Guard' => ['guard', ['api_token' => 'gk_3f9a1c7e2b8d6a3f5e0c9b7a1d2e4f6a'], '3'];
         yield 'Zagros' => ['zagros', ['username' => 'admin', 'password' => 'pw'], 'xray:VLESS TCP'];
         yield 'VPN-UI' => ['vpn-ui', ['username' => 'admin', 'password' => 'pw'], '1'];
+        yield 'Marzneshin' => ['marzneshin', ['username' => 'admin', 'password' => 'pw'], '1'];
+        yield 'Eylandoo' => ['eylandoo', ['api_token' => 'y0ur_s3cur3_ap1_k3y_h3r3'], 'openvpn'];
+        yield 'WGDashboard' => ['wgdashboard', ['api_token' => 'kZ8vQ2mT5xR1nB7yL4cW9dF3gH6jP0sA_uE-iOaVtXk'], 'wg0'];
+        yield 'wg-easy' => ['wg-easy', ['username' => 'admin', 'password' => 'pw'], '1'];
+        yield 'X-Panel' => ['x-panel', ['api_token' => '1767000000ABCDEFGH1234567'], '1'];
+        yield 'IBSng' => ['ibsng', ['username' => 'shop', 'password' => 'S3cret-pass'], '30d'];
+    }
+
+    public function testEveryConnectorIsAmongThem(): void
+    {
+        $this->assertCoversEveryConnector(array_column(iterator_to_array(self::panels()), 0), ['custom' => 'its recipe says what an answer means (CustomProviderTest)']);
     }
 
     /** @param array<string, string> $wayIn */
@@ -74,7 +90,7 @@ final class PanelNotUnderstoodTest extends DatabaseTestCase
     {
         foreach (self::answers() as $case => $answer) {
             $server = $this->server($driver, $wayIn, $inbound);
-            $service = $this->subscription($this->ali, $this->plan([], $server), $server, 'ali_' . $server->id);
+            $service = $this->subscription($this->ali, $this->plan([], $server), $server, $this->nameOn($server));
             $before = $service->refresh()->getAttributes();
             $this->answering($answer);
 
@@ -99,7 +115,7 @@ final class PanelNotUnderstoodTest extends DatabaseTestCase
     {
         foreach (self::answers() as $case => $answer) {
             $server = $this->server($driver, $wayIn, $inbound);
-            $service = $this->subscription($this->ali, $this->plan([], $server), $server, 'ali_' . $server->id);
+            $service = $this->subscription($this->ali, $this->plan([], $server), $server, $this->nameOn($server));
             $this->answering($answer);
 
             try {
@@ -120,15 +136,37 @@ final class PanelNotUnderstoodTest extends DatabaseTestCase
         $this->botSettings('expired_services', ['expired_cleanup' => true, 'expired_cleanup_hours' => 0]);
         foreach (self::answers() as $case => $answer) {
             $server = $this->server($driver, $wayIn, $inbound);
-            $service = $this->subscription($this->ali, $this->plan([], $server), $server, 'ali_' . $server->id, ['status' => SubscriptionStatus::Expired, 'starts_at' => now()->subDays(31), 'expires_at' => now()->subDay(), 'ended_at' => now()->subDay()]);
+            $service = $this->subscription($this->ali, $this->plan([], $server), $server, $this->nameOn($server), ['status' => SubscriptionStatus::Expired, 'starts_at' => now()->subDays(31), 'expires_at' => now()->subDay(), 'ended_at' => now()->subDay()]);
             $this->answering($answer);
 
             $this->service(CleanupServicesTask::class)->run();
 
             self::assertNotSame([], $this->asked, $case);
             self::assertSame(SubscriptionStatus::Expired, Subscription::query()->find($service->id)?->status, "{$case}: the service stays");
-            self::assertSame([], array_values(array_filter($this->asked, static fn(string $call): bool => preg_match('/\ADELETE |del/i', $call) === 1)), "{$case}: nor is a delete sent on it");
+            self::assertSame([], $this->deletes(), "{$case}: nor is a delete sent on it");
             $service->delete();
+        }
+    }
+
+    /** Where every write goes by one route, its body says which it is: a delete that is sent there is seen as one (deletes()). */
+    public function testADeleteOnAPanelOfOneRouteIsSeenAsOne(): void
+    {
+        $ibsng = new IbsngPanel();
+        $ibsng->has('ali_1');
+        $clients = (string) json_encode(['success' => true, 'msg' => '', 'obj' => ['clients' => [['id' => 7, 'name' => 'ali_1', 'enable' => true, 'config' => [], 'inbounds' => [1], 'links' => []]]]]);
+        $sui = static fn(): Response => new Response(200, ['Content-Type' => 'application/json'], $clients);
+        $panels = iterator_to_array(self::panels());
+        foreach (['S-UI' => $sui, 'F-UI' => $sui, 'IBSng' => static fn(RequestInterface $request): Response => $ibsng($request, [])->wait()] as $panel => $answer) {
+            $server = $this->server(...$panels[$panel]);
+            $this->served($answer);
+
+            try {
+                $this->service(ProviderRegistry::class)->forServer($server)->deleteClient('ali_1');
+            } catch (ProviderException) {
+                // The client the panel here keeps showing: the delete was sent all the same.
+            }
+
+            self::assertCount(1, $this->deletes(), "{$panel}: " . implode(', ', $this->asked));
         }
     }
 
@@ -138,7 +176,8 @@ final class PanelNotUnderstoodTest extends DatabaseTestCase
     {
         foreach (self::answers() as $case => $answer) {
             $server = $this->server($driver, $wayIn, $inbound);
-            $plan = $this->plan([], $server);
+            // wg-easy holds no client to a quota: a plan of unlimited traffic is what it sells, and any other asks it nothing.
+            $plan = $this->plan($driver === 'wg-easy' ? ['traffic_gb' => 0] : [], $server);
             $this->wallet($this->ali, $plan->price);
             $order = $this->service(OrderService::class)->openPurchase($this->ali, $plan, $server);
             $this->answering($answer);
@@ -146,6 +185,7 @@ final class PanelNotUnderstoodTest extends DatabaseTestCase
             $this->service(PaymentService::class)->createForOrder($order, $this->walletMethod());
 
             self::assertSame([OrderStatus::Failed, null, '0.00'], [$order->refresh()->status, $order->subscription_id, $this->ali->balance()], "{$case}: paid, and support's to deliver or give back");
+            self::assertNotSame([], $this->asked, "{$case}: the panel was asked");
             $creates = array_filter($this->asked, static fn(string $call): bool => str_starts_with($call, 'POST '));
             self::assertLessThanOrEqual(1, count($creates), "{$case}: " . implode(', ', $this->asked));
         }
@@ -201,13 +241,43 @@ final class PanelNotUnderstoodTest extends DatabaseTestCase
         ];
     }
 
-    /** @param array<string, string> $wayIn */
+    /**
+     * A server on the connector, handing over what a new one does (Capabilities::$delivery): a panel without links sells so.
+     *
+     * @param array<string, string> $wayIn
+     */
     private function server(string $driver, array $wayIn, string $inbound): Server
     {
-        $server = $this->panelServer("{$driver} " . Server::query()->count(), $wayIn + ['driver' => $driver, 'api_token' => null, 'serves_subscriptions' => true, 'is_active' => true, 'meta' => ['subscription_url' => 'https://sub.example.com/sub']]);
+        $delivery = $this->service(ProviderRegistry::class)->find($driver)?->capabilities()->delivery ?? self::fail("no connector {$driver}");
+        $server = $this->panelServer("{$driver} " . Server::query()->count(), $wayIn + ['driver' => $driver, 'api_token' => null, 'serves_subscriptions' => $delivery->link(), 'is_active' => true, 'meta' => ['subscription_url' => 'https://sub.example.com/sub', 'delivery' => $delivery->value]]);
         $this->inbound($server, $inbound);
 
         return $server;
+    }
+
+    /** A client's name as the server's panel takes one (Capabilities::$names). */
+    private function nameOn(Server $server): string
+    {
+        return $this->service(ProviderRegistry::class)->capabilities($server)->names->fit("ali_{$server->id}");
+    }
+
+    /** @return list<string> The deletes among what the panel was asked */
+    private function deletes(): array
+    {
+        return array_values(array_filter($this->asked, static fn(string $call): bool => preg_match('/\ADELETE |del/i', $call) === 1));
+    }
+
+    /**
+     * A call, «METHOD path», and what its body says it does where many share one route: IBSng's method, the action of an
+     * S-UI or F-UI save.
+     */
+    private static function call(RequestInterface $request): string
+    {
+        $body = (string) $request->getBody();
+        parse_str($body, $form);
+        $does = preg_match('~<methodName>([^<]+)</methodName>~', $body, $method) === 1 ? $method[1] : $form['action'] ?? null;
+
+        return "{$request->getMethod()} {$request->getUri()->getPath()}" . (is_string($does) ? " {$does}" : '');
     }
 
     /** Every call from here on is answered so, but a sign-in, which gives its token. */
@@ -235,14 +305,14 @@ final class PanelNotUnderstoodTest extends DatabaseTestCase
         self::assertInstanceOf(HandlerStack::class, $transport);
         $transport->setHandler(function (RequestInterface $request) use ($panel): PromiseInterface {
             $path = $request->getUri()->getPath();
-            if (str_ends_with($path, '/api/admin/token')) {
+            if (str_ends_with($path, '/api/admin/token') || str_ends_with($path, '/api/admins/token')) {
                 return new FulfilledPromise(new Response(200, ['Content-Type' => 'application/json'], '{"access_token":"jwt","token_type":"bearer"}'));
             }
             // VPN-UI's sign-in gives a session cookie.
             if (str_ends_with($path, '/login')) {
                 return new FulfilledPromise(new Response(200, ['Content-Type' => 'application/json', 'Set-Cookie' => 'vpn-ui=session-1; Path=/; HttpOnly'], '{"success":true,"msg":"","obj":null}'));
             }
-            $this->asked[] = "{$request->getMethod()} {$path}";
+            $this->asked[] = self::call($request);
             $answer = $panel($request);
 
             return $answer instanceof \Throwable ? new RejectedPromise($answer) : new FulfilledPromise($answer);

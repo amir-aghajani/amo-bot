@@ -12,11 +12,12 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useRadioGroup } from '@/components/use-radio-group'
-import type { InboundPackage, PlanInboundRef, PlanOptions, PlanServerEntryInput } from '@/lib/api-types'
+import type { InboundPackage, PlanInboundRef, PlanOptions, PlanOptionServer, PlanServerEntryInput } from '@/lib/api-types'
 import { idLabel, isolate } from '@/lib/direction'
 import { formatNumber } from '@/lib/format'
 import { packageTerms } from '@/lib/packages'
 import { usageRefusal } from '@/lib/plans'
+import { NO_QUOTA_PLAN, noQuota } from '@/lib/quota'
 import { cn } from '@/lib/utils'
 
 /** What the form sends: one row per server, either the whole server or a set of its inbounds — every field said. */
@@ -48,6 +49,8 @@ interface ServerEntriesProps {
    * be added (lib/plans' usageRefusal); any other is offered held with why, and one added already says the save refuses it.
    */
   usage?: boolean
+  /** The plan as typed has a traffic limit: a server whose panel holds none (lib/quota) is offered held with why, as above. */
+  limited?: boolean
 }
 
 /** An inbound sold whole-server: enabled on the panel and marked for sale on the server's page. */
@@ -72,9 +75,10 @@ function inboundAddress(inbound: PlanInboundRef): string {
  * sellable, judged at purchase time) or chosen inbounds — a server whose panel has none (`sold_whole`) only whole, one
  * that sells fixed packages (`sells_packages`) exactly one of its packages on sale, the first such told to the form
  * (`onFirstPackage`). A server that cannot sell now stays listed with its `unsellable_reason`; customers simply do not
- * see it until it can. A usage plan's (`usage`) takes only servers that switch a client off and on and sell no packages.
+ * see it until it can. A usage plan's (`usage`) takes only servers that switch a client off and on and sell no packages;
+ * one with a traffic limit (`limited`), none whose panel holds no limit.
  */
-export function ServerEntries({ entries, onChange, options, errors = [], addServers, onFirstPackage, usage = false }: ServerEntriesProps) {
+export function ServerEntries({ entries, onChange, options, errors = [], addServers, onFirstPackage, usage = false, limited = false }: ServerEntriesProps) {
   const servers = options.data?.servers ?? []
   const failure = useReadFailure(options)
   const [serverId, setServerId] = useState('')
@@ -84,8 +88,8 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
   const serverPages = addServers !== undefined
 
   const remaining = servers.filter((s) => !entries.some((e) => e.server_id === s.id))
-  // Why a usage plan cannot be sold on a server; null where it can, and for any server of a plan by the term.
-  const refusal = (server: Parameters<typeof usageRefusal>[0]) => (usage ? usageRefusal(server) : null)
+  // Why the plan cannot be sold on a server whatever the server's state; null where it can.
+  const refusal = (server: PlanOptionServer) => (usage ? usageRefusal(server) : limited && noQuota(server) ? NO_QUOTA_PLAN : null)
   const chosen = servers.find((s) => String(s.id) === serverId && refusal(s) === null)
   const sellableCount = chosen ? chosen.inbounds.filter(sellable).length : 0
   // A server sold whole has no inbounds to pick: whole, whatever was chosen before it. One selling packages is never
@@ -150,8 +154,13 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
                             : `${formatNumber(inbounds.length)} اینباند انتخاب‌شده`}
                     </span>
                   </div>
-                  {/* Added before the plan was made a usage one: the save refuses it until it is taken off. */}
-                  {server && refusal(server) !== null && <p className="text-footnote text-danger">{refusal(server)} آن را از پلن بردارید.</p>}
+                  {/* Added before the plan was made a usage one, or given a traffic limit: the save refuses it until that is put right. */}
+                  {server && refusal(server) !== null && (
+                    <p className="text-footnote text-danger">
+                      {refusal(server)}
+                      {usage && ' آن را از پلن بردارید.'}
+                    </p>
+                  )}
                   {server?.unsellable_reason && <p className="text-footnote text-warning">{server.unsellable_reason} تا درست نشود، مشتری این سرور را نمی‌بیند.</p>}
                   {/* Not among the choices: a server the main shop's owner keeps from this (an agent's) shop. */}
                   {!server && options.data ? (

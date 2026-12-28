@@ -47,4 +47,13 @@ final class Expiry
     {
         return $this->pendingSeconds;
     }
+
+    /**
+     * The moment this ends on a panel that starts every term at once, as a timestamp: the deadline, or a waiting term's
+     * length counted from `$now`; null for "never".
+     */
+    public function endFrom(int $now): ?int
+    {
+        return $this->pendingSeconds !== null ? $now + $this->pendingSeconds : $this->deadline?->getTimestamp();
+    }
 }

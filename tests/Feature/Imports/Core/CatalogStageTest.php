@@ -7,6 +7,7 @@ namespace Tests\Feature\Imports\Core;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Models\PlanCategory;
 use App\Modules\Catalog\Models\PlanServer;
+use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Imports\Choices;
 use App\Modules\Imports\Links;
 use App\Modules\Imports\Models\ImportLink;
@@ -14,8 +15,10 @@ use App\Modules\Imports\Records\ImportedPanel;
 use App\Modules\Imports\Records\ImportedPlan;
 use App\Modules\Imports\Records\ImportedService;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Services\CustomerExtras;
+use Tests\Fakes\FakeQuotalessDriver;
 
 /**
  * The servers and plans stages: a panel the owner chose to add made a server through the servers' own form and first
@@ -321,6 +324,33 @@ final class CatalogStageTest extends ImportTestCase
         self::assertSame([128, 0, 3650 * 24, 100000.0, 1000, false], [mb_strlen($plan->name), $plan->servers()->count(), $plan->duration_hours, $plan->traffic_gb, $plan->ip_limit, $plan->is_active], 'held to the plan form\'s bounds');
         self::assertSame('plan_no_server', self::problemRows($import)[0]['reason']);
         self::assertSame($plan->id, ImportLink::query()->where(['kind' => Links::PLAN, 'source_key' => '1'])->value('target_id'));
+    }
+
+    public function testAPlanWithATrafficLimitIsLeftOffAServerWhosePanelHoldsNoneAndTheReportNamesIt(): void
+    {
+        $this->fakePanel();
+        $registry = $this->service(ProviderRegistry::class);
+        $registry->register(new FakeQuotalessDriver());
+        try {
+            $de = $this->fakeServer('آلمان');
+            $wg = $this->fakeServer('وایرگارد', ['driver' => FakeQuotalessDriver::KEY]);
+            $this->migrator->panels = [self::fakePanelOf('p-de'), new ImportedPanel('p-wg', 'وایرگارد', 'wg', 'https://p-wg.test', FakeQuotalessDriver::KEY, null, [], 1)];
+            $this->migrator->plans = [
+                new ImportedPlan('1', 'حجمی', null, '100000', null, '10', 30),
+                new ImportedPlan('2', 'نامحدود', null, '100000', null, '0', 30),
+                new ImportedPlan('3', 'فقط آنجا', null, '100000', null, '10', 30, panelKeys: ['p-wg']),
+            ];
+
+            $import = $this->importAll(['plans_on' => true, 'panels' => ['p-de' => ['action' => Choices::SERVER, 'server_id' => $de->id], 'p-wg' => ['action' => Choices::SERVER, 'server_id' => $wg->id]]]);
+
+            $came = Plan::query()->orderBy('id')->get()->map(static fn(Plan $plan): array => [$plan->name, $plan->is_active, $plan->servers()->orderBy('sort')->pluck('server_id')->all()])->all();
+            self::assertSame([['حجمی', true, [$de->id]], ['نامحدود', true, [$de->id, $wg->id]], ['فقط آنجا', false, []]], $came);
+            self::assertSame(['created' => 3, 'linked' => 0, 'skipped' => 0], self::counts($import)['plans']);
+            $said = static fn(string $key, string $name): array => ['kind' => 'plans', 'key' => $key, 'reason' => 'refused', 'detail' => $name . ' — «وایرگارد»: ' . ServerSelector::NO_QUOTA];
+            self::assertSame([$said('1', 'حجمی'), $said('3', 'فقط آنجا')], self::problemRows($import));
+        } finally {
+            $registry->unregister(FakeQuotalessDriver::KEY);
+        }
     }
 
     public function testACategoryTheShopHasIsUsedAndAPlanIsMadeOnce(): void

@@ -176,13 +176,13 @@ final class CustomSettingsScreen extends SettingsScreen
 
     /**
      * The shop's servers to tick, each marked when it cannot sell now — but those whose panel sells fixed packages
-     * (`sells_packages`): nothing is built on one, and the settings refuse it.
+     * (`sells_packages`) or holds no traffic limit (`no_quota`): nothing is built on one, and the settings refuse it.
      */
     private function servers(Admin $admin): void
     {
         $this->servers = [];
         foreach (PlanEditScreen::options($admin)['servers'] as $server) {
-            if (($server['sells_packages'] ?? false) === true) {
+            if (($server['sells_packages'] ?? false) === true || ($server['no_quota'] ?? false) === true) {
                 continue;
             }
             $this->servers[(string) $server['id']] = (string) $server['name'] . (is_string($server['unsellable_reason'] ?? null) ? ' (الان نمی‌فروشد)' : '');

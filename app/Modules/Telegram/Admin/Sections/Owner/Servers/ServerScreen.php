@@ -175,6 +175,9 @@ final class ServerScreen extends BaseScreen
         if ($packages) {
             $view->note('پنل این سرور پکیج‌های ثابت می‌فروشد: هر پلن یکی از پکیج‌ها را می‌فروشد و تمدید همان پکیج را دوباره می‌خرد؛ هر خرید و تمدید از اعتبار فروشگاه در پنل کم می‌شود. این سرور حجم و کاربر اضافه، اکانت تست، سرویس دلخواه و انتقال سرویس ندارد' . (ServerWords::addsDays($server) ? '.' : '؛ زمان هم به سرویس‌هایش اضافه نمی‌شود.'));
         }
+        if (ServerWords::noQuota($server)) {
+            $view->note(ServerWords::NO_QUOTA);
+        }
         if ($probe !== null) {
             // Whether it could deliver configs, or the username and password, is its own (a Hiddify server's need where
             // its links start; a custom panel's recipe).
@@ -200,9 +203,10 @@ final class ServerScreen extends BaseScreen
                 $driver !== null ? Button::to(Words::edit('تنظیمات اتصال'), ServerFormScreen::ID, 'edit', $id) : null,
             )
             // A package server gives no tests and takes no services moved onto or off it; its grants are days alone, where
-            // its panel adds them (their history stays on their page).
+            // its panel adds them (their history stays on their page). Nor does one whose panel holds no traffic limit give
+            // tests: each has one.
             ->row(
-                $packages ? null : Button::to(Icons::TESTS . ' اکانت تست', TestServerScreen::ID, 'srv', $id, TestServerScreen::FROM_SERVER),
+                $packages || ServerWords::noQuota($server) ? null : Button::to(Icons::TESTS . ' اکانت تست', TestServerScreen::ID, 'srv', $id, TestServerScreen::FROM_SERVER),
                 $packages && !ServerWords::addsDays($server) ? null : Button::to(ServerGrantsScreen::TITLE, ServerGrantsScreen::ID, 'show', $id),
             )
             ->row($packages ? null : Button::to(ServerMigrationsScreen::TITLE, ServerMigrationsScreen::ID, 'show', $id), $address !== '' ? Button::copy(Words::copy('آدرس پنل'), $address) : null)

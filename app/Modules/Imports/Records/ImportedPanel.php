@@ -19,9 +19,12 @@ final class ImportedPanel
         public readonly string $type,
         /** The panel's address as the other bot kept it: a screen shows shownAddress(). */
         public readonly ?string $url,
-        /** The panel connector of this shop that speaks to it (PanelDriver::key()); null when none does. */
+        /** The panel connector its server is added through (PanelDriver::key()); null when the import does not bring it. */
         public readonly ?string $driver,
-        /** Why none does, in the owner's words, when `$driver` is null. */
+        /**
+         * Why it does not come, in the owner's words, when `$driver` is null: no connector speaks to it, or the import
+         * does not bring its kind yet.
+         */
         public readonly ?string $unsupported,
         /**
          * The server form's values that add it as a server of this shop (`driver`'s form, as ServerService takes them:

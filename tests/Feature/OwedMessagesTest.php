@@ -12,6 +12,7 @@ use App\Modules\Orders\Tasks\ResumeDeliveriesTask;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\Support\ConfigFile;
 use App\Modules\Rewards\Enums\RewardKind;
 use App\Modules\Rewards\Models\WheelSpin;
 use App\Modules\Subscriptions\Models\Subscription;
@@ -26,6 +27,7 @@ use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Models\TelegramSession;
 use App\Modules\Telegram\Notifications\OwedMessage;
 use App\Modules\Telegram\Notifications\OwedMessages;
+use App\Modules\Telegram\Notifications\ServiceCard;
 use App\Modules\Telegram\Session\ChatSession;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
@@ -362,6 +364,55 @@ final class OwedMessagesTest extends BotTestCase
         self::assertSame([[], ['انجام شد']], [$this->telegram()->sentTo(self::CHAT), $this->telegram()->sentTo(5252)]);
         $this->minute(60);
         self::assertSame([['انجام شد'], []], [$this->telegram()->sentTo(self::CHAT), $this->telegram()->sentTo(5252)]);
+    }
+
+    /** The words of a delivery go, Telegram then takes nothing: the files are given up on, and said to be there once it does. */
+    public function testConfigFilesLostToAnOutageAreToldOfOnceTelegramAnswersAgain(): void
+    {
+        $this->server->update(['meta' => ['delivery' => 'configs']]);
+        $secret = 'bm90LWEtcmVhbC1rZXk=';
+        $files = array_map(static fn(int $n): string => (string) ConfigFile::line("ali_{$n}.conf", "[Interface]\nPrivateKey = {$secret}\n# {$n}"), range(1, 4));
+        $service = $this->subscription($this->ali, $this->plan, $this->server, 'ali_1', ['subscription_url' => null, 'configs' => $files]);
+        $first = true;
+        $this->telegram()->on('sendDocument', static function () use (&$first): ?Response {
+            [$taken, $first] = [$first, false];
+
+            return $taken ? null : FakeTelegram::error(502, 'Bad Gateway');
+        });
+
+        // After «تغییر لینک»: nothing was paid, and the old files are dead.
+        $this->service(ServiceCard::class)->deliver(self::CHAT, $service, BotText::LinkRotated);
+        self::assertSame(['sendMessage', 'sendDocument', 'sendDocument', 'sendDocument'], $this->telegram()->calls(), 'the first went; the second outage ends it, and nothing is said into it');
+        $kept = json_encode(TelegramSession::of(self::CHAT)->data ?? [], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        self::assertStringNotContainsString($secret, $kept, 'the words alone are kept');
+        self::assertStringNotContainsString('conf://', $kept);
+
+        $this->taking();
+        $this->minute(61);
+        self::assertSame([self::text(BotText::ConfigsUnavailable)], $this->telegram()->sentTo(self::CHAT), 'where the files are to be had, whatever was handed over');
+        $this->minute(60);
+        self::assertSame([], $this->telegram()->sentTo(self::CHAT), 'once');
+    }
+
+    /** A file refused as it is says so at once, and is owed only when that word found Telegram out of reach. */
+    public function testTheWordOfARefusedFileIsOwedWhenItDidNotGoEither(): void
+    {
+        $this->server->update(['meta' => ['delivery' => 'configs']]);
+        $service = $this->subscription($this->ali, $this->plan, $this->server, 'ali_1', ['subscription_url' => null, 'configs' => [(string) ConfigFile::line('ali_1.conf', '[Interface]')]]);
+        $this->telegram()->on('sendDocument', static fn(): Response => FakeTelegram::error(400, 'Bad Request: file is refused'));
+
+        $this->service(ServiceCard::class)->deliver(self::CHAT, $service, BotText::PaySuccess);
+        self::assertSame(self::text(BotText::ConfigsUnavailable), $this->telegram()->sentTo(self::CHAT)[1] ?? null);
+        self::assertArrayNotHasKey(ChatSession::OWED, TelegramSession::of(self::CHAT)->data ?? []);
+
+        $said = 0;
+        $this->telegram()->on('sendMessage', static function () use (&$said): ?Response {
+            return ++$said === 1 ? null : FakeTelegram::error(502, 'Bad Gateway');
+        });
+        $this->service(ServiceCard::class)->deliver(self::CHAT, $service, BotText::PaySuccess);
+        $this->taking();
+        $this->minute(61);
+        self::assertSame([self::text(BotText::ConfigsUnavailable)], $this->telegram()->sentTo(self::CHAT));
     }
 
     /** @param \Closure(): ?Response $answer Null: taken */

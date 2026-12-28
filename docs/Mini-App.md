@@ -44,7 +44,9 @@ Each part shows only while the shop offers it, as the bot's buttons do.
     ([Tutorials](Tutorials.md#quick-connect-addresses)). Telegram opens only web addresses, so the tap goes through a small
     page of the shop's, whose button opens the app;
   - **«کانفیگ‌ها»**: each config under its name and protocol, a tap copies it, another shows its QR card, and «کپی همه»
-    copies them all;
+    copies them all. Of one that is a file, a tap copies the text, and the file itself can be kept: «دانلود فایل» on a
+    computer, «ذخیره یا باز کردن فایل» on a phone that allows it, else the page tells the customer to take it from the bot
+    ([Servers](Servers.md#configs-that-are-files));
   - **«کانفیگ‌های داخل لینک»**, where [the server's switch](Servers.md#the-configs-inside-the-link) is on: closed until
     «نمایش کانفیگ‌ها» is pressed, which reads them from the panel. «تغییر لینک» closes the list, the old configs gone with the
     old link;

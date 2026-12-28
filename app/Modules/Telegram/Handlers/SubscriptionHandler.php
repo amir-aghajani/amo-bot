@@ -15,6 +15,7 @@ use App\Modules\Metering\Services\MeteringSettings;
 use App\Modules\Orders\Services\Pricing;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Support\ConfigFile;
 use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Exceptions\AutoRenewUnavailableException;
@@ -251,8 +252,8 @@ final class SubscriptionHandler implements Handler
     /**
      * «📄 کانفیگ‌ها»: the configs' list in place of the screen — read `$fresh` when entered from the screen (ServiceConfigs::
      * opened(): the ones inside the link are read from the panel then alone), as kept on the way back from what was drawn
-     * from it (list()). A button drawn since they stopped being offered redraws the screen (one of a service gone since is
-     * not found: handle()).
+     * from it (list()) —; a service whose one config is a file opens straight on it, the file sent. A button drawn
+     * since they stopped being offered redraws the screen (one of a service gone since is not found: handle()).
      */
     private function configs(Context $ctx, Subscription $subscription, bool $fresh): void
     {
@@ -261,7 +262,13 @@ final class SubscriptionHandler implements Handler
 
             return;
         }
-        $this->list($ctx, $subscription, $fresh ? $this->configs->opened($subscription) : $this->configs->kept($subscription));
+        $configs = $fresh ? $this->configs->opened($subscription) : $this->configs->kept($subscription);
+        if ($fresh && $configs !== null && count($configs) === 1 && ConfigFile::is($configs[0])) {
+            $this->card->showConfig($ctx, $subscription, $configs, 0, $this->buttons->backOnly(self::serviceCallback($subscription->id)));
+
+            return;
+        }
+        $this->list($ctx, $subscription, $configs);
     }
 
     /**

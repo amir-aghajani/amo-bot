@@ -109,7 +109,7 @@ const READ_ONLY: readonly RequestSlot[] = ['get', 'list', 'configs', 'test', 'pa
 /** The methods that write. */
 const WRITE_METHODS: readonly string[] = ['PUT', 'PATCH', 'DELETE']
 
-/** The requests that set a user's terms: what sends its device limit. */
+/** The requests that set a user's terms: what sends its traffic limit and its device limit (CustomDriver::TERMS). */
 const TERM_REQUESTS = ['create', 'update', 'create_on_hold', 'update_on_hold'] as const
 
 /** «درخواست «ساخت کاربر»»: a request named as the owner reads it, in a recipe of its kind (`packages`). */
@@ -571,10 +571,25 @@ const ABSENT_OF: { value: 'unlimited_traffic' | 'never_expires'; prefix: string;
   },
 ]
 
+/** A user's traffic limit as a request may send it, in each unit (Vars::TRAFFIC on the PHP side). */
+const TRAFFIC = ['traffic_gb', 'traffic_mb', 'traffic_kb', 'traffic_bytes'] as const
+
+/**
+ * What follows of the requests that set a user's terms and send no traffic limit (`keys`, one at least): one is enough
+ * for the shop to take the panel for one that holds none (CustomDriver::limitsTraffic()).
+ */
+function limitlessWords(keys: readonly RequestSlot[]): string {
+  const names = keys.map((key) => `«${requestLabel(key, false)}»`).join(' و ')
+  const which = keys.length === 1 ? 'این درخواست سقف حجم را به پنل نمی‌فرستد' : 'این درخواست‌ها سقف حجم را به پنل نمی‌فرستند'
+  const units = TRAFFIC.map(written).join('، ')
+  return `${which}: ${names}. پس فروشگاه این پنل را بدون محدودیت حجم می‌شناسد: روی سرورش پلن حجم‌دار و حجم اضافه فروخته نمی‌شود، اکانت تست و سرویس دلخواه ساخته نمی‌شود و سرویس‌ها فقط با پلن حجم نامحدود تمدید می‌شوند. اگر پنل حجم را محدود می‌کند، یکی از این جای‌نماها را در ${keys.length === 1 ? 'آن' : 'هر کدام'} بگذارید: ${units}`
+}
+
 /**
  * What the shop will not do with the recipe as it is: give the link, the configs or the username and password the
- * delivery hands over, or find a new password again once its answer is lost — and, on a terms panel, keep to a device limit, or change a limit or an end to none by an update
- * that leaves the key out. A package panel's terms are its package's: no note on them.
+ * delivery hands over, or find a new password again once its answer is lost — and, on a terms panel, sell a traffic
+ * limit, keep to a device limit, or change a limit or an end to none by an update that leaves the key out. A package
+ * panel's terms are its package's: no note on them.
  */
 function notes(recipe: Recipe, delivery: Delivery | undefined, packages: boolean): Hint[] {
   const said: Hint[] = []
@@ -601,6 +616,11 @@ function notes(recipe: Recipe, delivery: Delivery | undefined, packages: boolean
       note: true,
     })
   if (packages) return said
+  const limitless = TERM_REQUESTS.filter((key) => {
+    const request = recipe.requests[key]
+    return request !== undefined && !TRAFFIC.some((name) => sends(request, name))
+  })
+  if (limitless.length > 0) said.push({ at: 'requests', message: limitlessWords(limitless), note: true })
   // A device limit is kept only when it is read and every request setting a user's terms sends it (an extra device goes by an update).
   const terms = TERM_REQUESTS.flatMap((key) => recipe.requests[key] ?? [])
   const mapped = Boolean(user.ip_limit?.path)

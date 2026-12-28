@@ -56,7 +56,7 @@ final class ServerGrantsScreen extends BaseScreen
         $grants = Json::rows($admin->api->get("/servers/{$id}/grants"), 'grants');
 
         $view = View::make(self::TITLE, UiWords::ROOT, Fmt::bare(ServersScreen::TITLE), Fmt::name((string) ($server['name'] ?? '')))
-            ->line((ServerWords::sellsPackages($server) ? 'روز' : 'روز و حجم') . ' اضافه برای سرویس‌های فعال این سرور، مثلا برای جبران قطعی.');
+            ->line((ServerWords::sellsPackages($server) || ServerWords::noQuota($server) ? 'روز' : 'روز و حجم') . ' اضافه برای سرویس‌های فعال این سرور، مثلا برای جبران قطعی.');
         if ($grants === []) {
             $view->line()->line('هنوز موردی نیست.');
         }

@@ -72,12 +72,14 @@ colleagues) — and the servers it can be bought on. «افزودن پلن» ope
   Hiddify Manager panel keeps terms in whole days, and S-UI, F-UI and W-UI a term from the first connection: on Hiddify
   Manager an hourly term rounds up to the end of its last day — or, counted from the first connection, to the rest of
   the day it first connects and whole days after it —, and on the other three a term from the first connection rounds up
-  to whole days ([Servers](Servers.md#the-connectors)).
+  to whole days. Eylandoo and X-Panel keep an end as a date: a term there ends at the midnight after its exact end, and
+  one from the first connection is whole days ([Eylandoo](Servers.md#eylandoo), [X-Panel](Servers.md#x-panel)).
 - «تعداد کاربر» — how many devices may connect at the same time, 0 to 1000; `0` no limit. PasarGuard, Marzban, Hiddify
-  Manager, S-UI, F-UI and Guard panels have no such limit, nor has a «پنل سفارشی» unless its recipe both sends and reads
-  one, so it is not applied on their servers; W-UI takes 50 at most. It is where a service
-  starts, and where every renewal on the plan brings it back: extra devices («کاربر اضافه») raise the service's limit
-  for the period they are bought for only ([below](#devices-and-renewals)).
+  Manager, S-UI, F-UI, Guard, Marzneshin, WGDashboard and wg-easy panels have no such limit, nor has a «پنل سفارشی»
+  unless its recipe both sends and reads one, so it is not applied on their servers. W-UI takes 50 at most; Eylandoo
+  holds 99 at most and IBSng 254, and more is no limit there. It is where a service starts, and where every renewal on
+  the plan brings it back: extra devices («کاربر اضافه») raise the service's limit for the period they are bought for
+  only ([below](#devices-and-renewals)).
 
 **«سرورها»** — where the plan is sold; at least one. Pick a server, then how:
 
@@ -86,10 +88,15 @@ colleagues) — and the servers it can be bought on. «افزودن پلن» ope
 - **«انتخاب اینباندها»** — the inbounds ticked, whatever the server's page says about them (they need only be switched
   on on the panel).
 
-A server whose panel has no inbounds (Hiddify Manager) offers no choice: its entry is the whole server, and each service
-gets every protocol the panel has switched on. So does a «پنل سفارشی» server: each service is the one user its recipe
-makes ([Custom panel](Custom-Panel.md)) — but one that sells packages, whose entry is exactly one of its packages
+A server whose panel has no inbounds (Hiddify Manager, wg-easy, X-Panel) offers no choice: its entry is the whole
+server, and each service is one client of it — on Hiddify Manager with every protocol the panel has switched on, on
+wg-easy one WireGuard file, on X-Panel one SSH account. So does a «پنل سفارشی» server: each service is the one user its
+recipe makes ([Custom panel](Custom-Panel.md)) — but one that sells packages, whose entry is exactly one of its packages
 ([below](#on-a-server-that-sells-packages)).
+
+A server whose panel holds no traffic limit (wg-easy, or a «پنل سفارشی» whose recipe [does not send
+it](Custom-Panel.md#a-traffic-limit-on-the-panel)) takes only a plan whose «حجم» is `0`: the form refuses it to any
+other, saying why ([Servers](Servers.md#a-server-whose-panel-holds-no-traffic-limit)).
 
 An entry is changed by removing it (✕) and adding it again. The order of the entries is the order the customer's
 server buttons come in.
@@ -105,10 +112,10 @@ foot, and each tab scrolls only as far as its own fields.
 A new service waits for the customer's first connection, and its days — an hourly plan's hours — count from then: the
 bot says «⏳ در انتظار اولین اتصال (۳۰ روز)» — «(۶ ساعت)» for a six-hour plan —, and the end date appears once the
 customer connects. A customer who buys and connects a week later still gets every day — or every hour — of the term.
-Some panels hold no term so — Remnawave and Zagros among them: on their servers the term counts from the sale, and the
-end date is there at once ([Servers](Servers.md#the-connectors)). W-UI lets a customer wait so only once: after the
-first connection, the term of a renewal counts from the renewal.
-Less than a day before the end, the bot and the panels give its hour too, and the hours left («۵ ساعت مانده»).
+Some panels hold no term so — Remnawave, Zagros, WGDashboard, wg-easy and IBSng: on their servers the term counts from
+the sale, and the end date is there at once ([Servers](Servers.md#the-connectors)). W-UI lets a customer wait so only
+once: after the first connection, the term of a renewal counts from the renewal. Less than a day before the end, the bot
+and the panels give its hour too, and the hours left («۵ ساعت مانده»).
 
 ### First-purchase price
 
@@ -226,7 +233,9 @@ shop's switch rules both: while it is off, nothing is sold, and the tab says so.
 
 The plan's «تعداد کاربر» is the device limit of every period sold on it: each renewal brings it back — the plan's as it
 is then, whatever the service had: extra devices bought, an older plan's higher limit, or none at all (a service added
-by its link) —, and the customer buys extra devices again for the new period. When it comes:
+by its link) —, and the customer buys extra devices again for the new period. On a server whose panel holds so many
+devices and no more (Eylandoo 99, IBSng 254), a service with more has no limit, and is sold no extra ones. When the
+plan's limit comes:
 
 - **A running service renewed by «افزایش روز و حجم» or «ریست حجم + افزایش روز»** goes on with the period it is in, and the
   devices paid for that period last until it ends — its end date when it was renewed —: the plan's limit takes over

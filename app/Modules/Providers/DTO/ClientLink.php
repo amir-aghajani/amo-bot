@@ -10,10 +10,13 @@ use App\Modules\Providers\Support\Raw;
  * The links a panel gave out for one of its clients, as a customer sends them back to claim the service
  * (ServiceClaims): a subscription link — the parts of its path, where a panel puts the client's subscription id or
  * signed token — or one of its configs — the credentials in it: a vless or vmess id, a trojan, Shadowsocks or hysteria
- * password, a tuic id and password. A message's links are read together, so a config after an unrelated web address is
- * not missed. Each connector says whose client they are (ProviderInterface::findClientByLink()). Only values long
- * enough to be minted by a panel are kept, so a short guess finds no one — though a value a person chose by hand may
- * still be guessed.
+ * password, a tuic id and password, an SSH account's username and password (an accounts panel's `ssh://` link). A
+ * message's links are read together, so a config after an unrelated web address is not missed. Each connector says whose
+ * client they are (ProviderInterface::findClientByLink()). Only values long enough to be minted by a panel are kept, so
+ * a short guess finds no one — though a value a person chose by hand may still be guessed. A subscription link's last
+ * two path parts are also kept as they stand beside each other (pairs), for a panel whose link names its client beside
+ * the token (`/sub/{token}/{username}`, `/sub/{username}/{key}`): there the name may be short, and only the token must
+ * be one a panel mints.
  */
 final class ClientLink
 {
@@ -24,7 +27,7 @@ final class ClientLink
      * A link in a message: a config's scheme up to the next space (its name after `#` may be in any script), or a web
      * address in the characters an address is written in — a word written on after it is not part of it.
      */
-    public const PATTERN = '~\b(?:vless|vmess|trojan|ss|hysteria2|hy2|tuic)://[^\s<>"\']+|\bhttps?://[A-Za-z0-9\-._\~:/?#\[\]@!$&()*+,;=%]+~i';
+    public const PATTERN = '~\b(?:vless|vmess|trojan|ss|ssh|hysteria2|hy2|tuic)://[^\s<>"\']+|\bhttps?://[A-Za-z0-9\-._\~:/?#\[\]@!$&()*+,;=%]+~i';
 
     /** The most links of one message read: a customer pastes one service, or a few of its configs. */
     public const LINKS_MAX = 5;
@@ -40,10 +43,13 @@ final class ClientLink
     /**
      * @param list<string> $tokens A subscription link's path parts, the last first
      * @param list<string> $credentials A config's credentials, ids in lower case
+     * @param list<array{string, string}> $pairs Each subscription link's last two path parts in the link's order, where one
+     *                                           of them is long enough to be a token; the other may be a short name
      */
     private function __construct(
         public readonly array $tokens,
         public readonly array $credentials,
+        public readonly array $pairs,
     ) {}
 
     /** What the links in `$text` carry to look for, the first LINKS_MAX of them together; null when none carries any. */
@@ -51,13 +57,18 @@ final class ClientLink
     {
         $tokens = [];
         $credentials = [];
+        $pairs = [];
         foreach (array_slice(self::links($text), 0, self::LINKS_MAX) as $link) {
             [$linkTokens, $linkCredentials] = self::parse($link);
             array_push($tokens, ...$linkTokens);
             array_push($credentials, ...$linkCredentials);
+            if (count($linkTokens) === 2) {
+                // The last first in the tokens: beside each other as the link has them.
+                $pairs[] = [$linkTokens[1], $linkTokens[0]];
+            }
         }
 
-        return self::of($tokens, $credentials);
+        return self::of($tokens, $credentials, $pairs);
     }
 
     /**
@@ -70,6 +81,15 @@ final class ClientLink
         preg_match_all(self::PATTERN, $text, $matches);
 
         return array_map(static fn(string $link): string => preg_replace(self::TRAILING, '', $link) ?? $link, $matches[0]);
+    }
+
+    /**
+     * Whether the config is an account's sign-in written as a link, `ssh://username:password@host`: the username and
+     * password the shop keeps encrypted (Subscription::$credentials), so it goes where they may go and nowhere else.
+     */
+    public static function isAccount(string $config): bool
+    {
+        return self::scheme($config) === 'ssh';
     }
 
     /**
@@ -101,6 +121,12 @@ final class ClientLink
         return false;
     }
 
+    /** The link's scheme in lower case; '' for text that is no link. */
+    private static function scheme(string $link): string
+    {
+        return strtolower((string) strstr($link, '://', true));
+    }
+
     /**
      * One link's tokens (a subscription link's last two path parts, the last first) and credentials (a config's).
      *
@@ -108,7 +134,7 @@ final class ClientLink
      */
     private static function parse(string $link): array
     {
-        $scheme = strtolower((string) strstr($link, '://', true));
+        $scheme = self::scheme($link);
         if ($scheme === 'http' || $scheme === 'https') {
             $parts = array_filter(explode('/', (string) parse_url($link, PHP_URL_PATH)), static fn(string $part): bool => $part !== '');
 
@@ -127,7 +153,8 @@ final class ClientLink
     }
 
     /**
-     * vless, trojan, hysteria2, tuic: the part before the host — an id, a password, or tuic's "id:password" (both kept).
+     * vless, trojan, hysteria2, tuic, ssh: the part before the host — an id, a password, or tuic's "id:password" and an
+     * SSH account's "username:password", each kept whole and by its halves.
      *
      * @return list<string>
      */
@@ -201,8 +228,9 @@ final class ClientLink
     /**
      * @param list<string> $tokens
      * @param list<string> $credentials
+     * @param list<array{string, string}> $pairs
      */
-    private static function of(array $tokens, array $credentials): ?self
+    private static function of(array $tokens, array $credentials, array $pairs): ?self
     {
         $kept = static fn(array $values): array => array_values(array_unique(array_filter(
             array_map(self::normal(...), $values),
@@ -210,7 +238,14 @@ final class ClientLink
         )));
         $tokens = $kept($tokens);
         $credentials = $kept($credentials);
+        // A pair is kept by its token: one part a kept token, neither longer than any panel's value, none empty.
+        $pairs = array_values(array_filter(
+            array_map(static fn(array $pair): array => [self::normal($pair[0]), self::normal($pair[1])], $pairs),
+            static fn(array $pair): bool => $pair[0] !== '' && $pair[1] !== ''
+                && strlen($pair[0]) <= self::MAX_LENGTH && strlen($pair[1]) <= self::MAX_LENGTH
+                && (in_array($pair[0], $tokens, true) || in_array($pair[1], $tokens, true)),
+        ));
 
-        return $tokens === [] && $credentials === [] ? null : new self($tokens, $credentials);
+        return $tokens === [] && $credentials === [] ? null : new self($tokens, $credentials, $pairs);
     }
 }

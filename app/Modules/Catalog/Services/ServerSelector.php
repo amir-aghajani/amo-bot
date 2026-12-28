@@ -32,6 +32,9 @@ use Illuminate\Database\Eloquent\Relations\Relation;
  * package, while that package is still on sale and its traffic, term and devices are still the plan's (matches()); the
  * server is never sold whole, nor moved to.
  *
+ * On a server whose panel holds no client to a traffic limit (ProviderRegistry::holdsQuota()) only a plan of unlimited
+ * traffic is sold or renews a service, and only a service of unlimited traffic is built or moved there.
+ *
  * A plan priced in a currency whose rate is not usable now — or whose Toman were not yet worked out at the rate now
  * (SellingCurrencies::sells()) — is not sold: left out of the lists (offers()), the owner told why (judge()), and a sale
  * of it refused at its server (resolve(), in the customer's words) — but what was paid is still delivered (resolve()
@@ -60,8 +63,12 @@ final class ServerSelector
     /** A usage plan of an agent's shop whose traffic is used up: its service would draw from nothing. */
     private const USAGE_NOT_COVERED = 'حجم نمایندگی تمام شده است؛ پلن «پرداخت به ازای مصرف» با خرید حجم دوباره در ربات دیده می‌شود.';
 
-    /** A usage plan's server whose panel does not switch a client off and on (Capabilities::$switches). */
-    public const USAGE_NO_SWITCH = 'پنل این سرور سرویس را خاموش و روشن نمی‌کند؛ پلن «پرداخت به ازای مصرف» روی آن فروخته نمی‌شود.';
+    /**
+     * A usage plan's server whose panel does not switch a client off and on as the meter needs (Capabilities::$switches):
+     * not at all, or — wg-easy — with its count of what was used starting again at every switch. The panels' copy
+     * (lib/plans.ts) is held to it.
+     */
+    public const USAGE_NO_SWITCH = 'پنل این سرور سرویس را آن‌طور که «پرداخت به ازای مصرف» نیاز دارد خاموش و روشن نمی‌کند؛ این پلن روی آن فروخته نمی‌شود.';
 
     /** An agent's plan the owner keeps from sale (Plan::$hidden_by_owner). */
     public const HIDDEN_PLAN = 'پشتیبانی فروشگاه اصلی این پلن را پنهان کرده است؛ تا آن را آزاد نکند، به مشتری‌ها فروخته نمی‌شود.';
@@ -82,6 +89,18 @@ final class ServerSelector
     /** What a package server is not: sold whole (a free test, a service the customer built), or a move's target. */
     public const PACKAGES_ONLY = 'این سرور پکیجی است؛ فقط پلنی که به یکی از پکیج‌هایش وصل است روی آن فروخته می‌شود.';
     public const NO_MOVE_TO_PACKAGES = 'این سرور پکیجی است؛ سرویسی به آن منتقل نمی‌شود.';
+
+    /**
+     * A plan with a traffic limit on a server whose panel holds no client to one (Capabilities::$quota), told to an agent
+     * too: it never says to make the plan unlimited, which their shop may not sell. The panels' copies of it and of
+     * NO_QUOTA_MOVE (lib/quota.ts) are held to these.
+     */
+    public const NO_QUOTA = 'پنل این سرور حجم را محدود نمی‌کند و فقط پلن حجم نامحدود روی آن فروخته می‌شود؛ برای این پلن سرور دیگری انتخاب کنید.';
+
+    /** … a renewal there by such a plan, a service built with a limit there, and one that has a limit moved there. */
+    public const NO_QUOTA_RENEWAL = 'پنل این سرور حجم را محدود نمی‌کند؛ سرویس‌های آن فقط با پلن حجم نامحدود تمدید می‌شوند.';
+    public const NO_QUOTA_BUILT = 'پنل این سرور حجم را محدود نمی‌کند؛ فقط سرویس با حجم نامحدود روی آن ساخته می‌شود.';
+    public const NO_QUOTA_MOVE = 'پنل این سرور حجم را محدود نمی‌کند؛ سرویس حجم‌دار به آن منتقل نمی‌شود.';
 
     /** A move to a server deleted since it was chosen (serverGone()). */
     private const SERVER_GONE = 'این سرور دیگر نیست؛ سرور دیگری انتخاب کنید.';
@@ -126,8 +145,8 @@ final class ServerSelector
 
     /**
      * Why customers of the current shop are not sold on the server (for `$plan`'s `$entry`, when given) right now — the
-     * owner keeping it from this shop first —; null when they are. A package server's entry is judged against its plan:
-     * `$plan`, read when not given.
+     * owner keeping it from this shop first —; null when they are. An entry on a package server, or on one whose panel
+     * holds no traffic limit, is judged against its plan: `$plan`, read when not given.
      */
     public function problem(Server $server, ?PlanServer $entry = null, ?Plan $plan = null): ?string
     {
@@ -138,7 +157,7 @@ final class ServerSelector
         if ($problem !== null || $entry === null) {
             return $problem;
         }
-        $offered = $this->offered($server, $entry, $plan);
+        $offered = $this->sold($server, $entry, $plan);
 
         return is_string($offered) ? $offered : null;
     }
@@ -205,17 +224,19 @@ final class ServerSelector
      * The inbounds a service of `$plan` gets when moved to `$server`: the plan's entry there if it has one, else every
      * inbound the server sells. A server the owner keeps from an agent's shop is no matter here — the owner's moves of a
      * server's services carry theirs too; a move by hand asks it itself (SubscriptionActions::move()). A `$metered`
-     * service, whose plan may be gone, goes only where the panel switches a client off and on.
+     * service, whose plan may be gone, goes only where the panel switches a client off and on; one that has a traffic limit
+     * (`$limited`: the service's own, whatever its plan's is now) only where the panel holds it to it.
      *
      * @return Collection<int, ServerInbound>
      * @throws NoServerAvailableException saying why the server cannot take it
      */
-    public function moveTarget(?Plan $plan, Server $server, bool $metered = false): Collection
+    public function moveTarget(?Plan $plan, Server $server, bool $metered = false, bool $limited = false): Collection
     {
         // A package is bought on the panel, never carried over with what is left of a service.
         $problem = $this->readiness->problem($server) ?? match (true) {
             $this->providers->sellsPackages($server) => self::NO_MOVE_TO_PACKAGES,
             $metered && !$this->providers->capabilities($server)->switches => self::USAGE_NO_SWITCH,
+            $limited && !$this->providers->holdsQuota($server) => self::NO_QUOTA_MOVE,
             default => null,
         };
         $offered = $problem ?? $this->offered($server, $plan?->servers()->where('server_id', $server->id)->first(), $plan);
@@ -247,14 +268,16 @@ final class ServerSelector
     }
 
     /**
-     * Where a service the customer built goes: the server they picked, whole (wholeServer()).
+     * Where a service the customer built goes: the server they picked, whole (wholeServer()) — with a traffic limit
+     * (`$bytes`, 0 for none) only where the panel holds it to it.
      *
      * @return array{server: Server, inbounds: Collection<int, ServerInbound>}
      * @throws NoServerAvailableException saying why it cannot take one now
      */
-    public function builtOn(Server $server): array
+    public function builtOn(Server $server, int $bytes): array
     {
-        $offered = $this->readiness->problem($server) ?? $this->offered($server, null);
+        $offered = $this->readiness->problem($server)
+            ?? ($bytes > 0 && !$this->providers->holdsQuota($server) ? self::NO_QUOTA_BUILT : $this->offered($server, null));
 
         return is_string($offered) ? throw new NoServerAvailableException(sprintf('«%s»: %s', $server->name, $offered)) : ['server' => $server, 'inbounds' => $offered];
     }
@@ -274,14 +297,15 @@ final class ServerSelector
     }
 
     /**
-     * Why `$plan` cannot renew a service on `$server` (package()); null when it can — always on a server that sells no
-     * packages, where any plan renews by its terms. What a renewal's checkout, its plans to pick and «تمدید خودکار» ask
-     * before anything is paid. `$entry`, the plan's on that server with its inbounds, when the caller read it already.
+     * Why `$plan` cannot renew a service on `$server`; null when it can: on a server that sells packages by its package
+     * there (package()), on one whose panel holds no traffic limit when it has none, on any other always. What a
+     * renewal's checkout, its plans to pick and «تمدید خودکار» ask before anything is paid. `$entry`, the plan's on that
+     * server with its inbounds, when the caller read it already.
      */
     public function renewalProblem(Plan $plan, Server $server, ?PlanServer $entry = null): ?string
     {
         if (!$this->providers->sellsPackages($server)) {
-            return null;
+            return $plan->trafficBytes() > 0 && !$this->providers->holdsQuota($server) ? self::NO_QUOTA_RENEWAL : null;
         }
         $renewed = $this->renewedBy($plan, $server, $entry);
 
@@ -352,7 +376,8 @@ final class ServerSelector
      * delivery (`$paid`) the server it names is one even when the owner has kept it from the shop since: what was paid is
      * delivered. A sale at the plan's price (`$priced`) of a plan that does not sell now as far as its currency goes
      * (SellingCurrencies::sells()) — or of a usage plan while its shop sells none (MeteringSettings) — is refused (in the
-     * customer's words, on `server_id`) — not a paid order's delivery, nor a staff order that names its own price.
+     * words, on `server_id`) — not a paid order's delivery, nor a staff order that names its own price: these are refused
+     * in the owner's words where the plan's traffic limit is what the server cannot take (NO_QUOTA).
      *
      * @return array{server: Server, inbounds: Collection<int, ServerInbound>}
      * @throws NoServerAvailableException
@@ -367,6 +392,10 @@ final class ServerSelector
             throw new NoServerAvailableException(sprintf(self::USAGE_PAUSED, $plan->name));
         }
         $choices = $paid && $serverId !== null ? $this->choicesAmong($plan, self::entriesOf(new Collection([$plan]))[$plan->id], []) : $this->choices($plan);
+        // Asked only once the server is known to be none of them: a sale that goes through reads nothing more.
+        if ($serverId !== null && ($paid || !$priced) && !in_array($serverId, array_map(static fn(array $choice): int => $choice['server']->id, $choices), true)) {
+            $this->unlessUnheld($plan, $serverId);
+        }
         if ($choices === []) {
             throw new NoServerAvailableException("هیچ‌کدام از سرورهای پلن «{$plan->name}» الان در دسترس نیست.");
         }
@@ -387,6 +416,19 @@ final class ServerSelector
 
         // A left-to-right mark before the number: a failed delivery's report says it in Telegram, where «#12» reads «12#».
         throw new NoServerAvailableException("سرور \u{200E}#{$serverId} برای پلن «{$plan->name}» در دسترس نیست.");
+    }
+
+    /**
+     * Refuse the plan on the server in the owner's words when it is sold there but for its traffic limit (NO_QUOTA).
+     *
+     * @throws NoServerAvailableException
+     */
+    private function unlessUnheld(Plan $plan, int $serverId): void
+    {
+        $server = $plan->trafficBytes() > 0 ? $plan->servers()->where('server_id', $serverId)->with('server')->first()?->server : null;
+        if ($server !== null && !$this->providers->holdsQuota($server)) {
+            throw new NoServerAvailableException(sprintf('«%s»: %s', $server->name, self::NO_QUOTA));
+        }
     }
 
     /**
@@ -505,13 +547,31 @@ final class ServerSelector
             if (in_array((int) $entry->server_id, $hidden, true)) {
                 continue;
             }
-            $offered = $this->readiness->problem($entry->server) === null ? $this->offered($entry->server, $entry, $plan) : null;
+            $offered = $this->readiness->problem($entry->server) === null ? $this->sold($entry->server, $entry, $plan) : null;
             if ($offered instanceof Collection) {
                 $choices[] = ['server' => $entry->server, 'inbounds' => $offered];
             }
         }
 
         return $choices;
+    }
+
+    /**
+     * What a sale of `$plan` (read when not given) by its entry on the server gets (offered()), or why there is none —
+     * first, that it has a traffic limit the server's panel would not hold a client to.
+     *
+     * @return Collection<int, ServerInbound>|string
+     */
+    private function sold(Server $server, PlanServer $entry, ?Plan $plan): Collection|string
+    {
+        if (!$this->providers->holdsQuota($server)) {
+            $plan ??= Plan::query()->withoutGlobalScope(CurrentBot::SCOPE)->findOrFail($entry->plan_id);
+            if ($plan->trafficBytes() > 0) {
+                return self::NO_QUOTA;
+            }
+        }
+
+        return $this->offered($server, $entry, $plan);
     }
 
     /**

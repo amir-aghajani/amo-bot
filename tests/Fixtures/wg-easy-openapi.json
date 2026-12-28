@@ -1,0 +1,238 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "wg-easy API",
+    "description": "The part of wg-easy's API the shop's connector speaks.",
+    "version": "15.5.0",
+    "x-source": "wg-easy v15.5.0 (https://github.com/wg-easy/wg-easy/tree/v15.5.0, commit 99970aaa0ae21c298e7cf922cebfc23d89618c14): src/server/api/client/**, src/server/api/admin/{interface/index,userconfig}.get.ts, src/server/database/repositories/{client,interface,oneTimeLink,userConfig}/{schema,types,service}.ts, src/server/utils/{types,session,handler,WireGuard,wgHelper}.ts. wg-easy publishes no description of its API: this one was written from that code. Its request schemas are zod objects, which drop a key they do not name and refuse nothing for it (additionalProperties here). What the connector takes from the unreleased master (tree 4141629ffc99b9c6182e95b99fec7f9a0eba0ab4) is marked «master»: the list's page, pageSize and sortBy, which v15.5.0 drops like any other unknown key, and its answer in pages."
+  },
+  "security": [{ "basicAuth": [] }],
+  "paths": {
+    "/api/admin/interface": {
+      "get": {
+        "operationId": "admin_interface_get",
+        "description": "The WireGuard interface, without its private key. An admin's alone.",
+        "responses": {
+          "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Interface" } } } },
+          "401": { "$ref": "#/components/responses/Refused" },
+          "403": { "$ref": "#/components/responses/Refused" }
+        }
+      }
+    },
+    "/api/admin/userconfig": {
+      "get": {
+        "operationId": "admin_userconfig_get",
+        "description": "What every client's file has, and what a new client starts with. An admin's alone.",
+        "responses": {
+          "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Defaults" } } } },
+          "401": { "$ref": "#/components/responses/Refused" },
+          "403": { "$ref": "#/components/responses/Refused" }
+        }
+      }
+    },
+    "/api/client": {
+      "get": {
+        "operationId": "client_list",
+        "description": "Every client an admin sees, with WireGuard's count of each.",
+        "parameters": [
+          { "name": "filter", "in": "query", "schema": { "type": "string" }, "description": "Anywhere in a name or an address." },
+          { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["asc", "desc"] } },
+          { "name": "sortBy", "in": "query", "schema": { "type": "string", "enum": ["name", "createdAt", "ipv4Address", "expiresAt"] }, "description": "master" },
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1 }, "description": "master" },
+          { "name": "pageSize", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 }, "description": "master" }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": { "application/json": { "schema": { "oneOf": [
+              { "type": "array", "items": { "$ref": "#/components/schemas/ListedClient" } },
+              { "$ref": "#/components/schemas/ClientPage" }
+            ] } } }
+          },
+          "401": { "$ref": "#/components/responses/Refused" }
+        }
+      },
+      "post": {
+        "operationId": "client_create",
+        "description": "A client, switched on, with keys and addresses of the panel's making. Its name need not be its alone.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ClientCreate" } } } },
+        "responses": {
+          "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Created" } } } },
+          "400": { "$ref": "#/components/responses/Refused" },
+          "500": { "$ref": "#/components/responses/Refused" }
+        }
+      }
+    },
+    "/api/client/{clientId}": {
+      "get": {
+        "operationId": "client_get",
+        "description": "One client, without its count.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientId" }],
+        "responses": {
+          "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Client" } } } },
+          "404": { "$ref": "#/components/responses/Refused" }
+        }
+      },
+      "post": {
+        "operationId": "client_update",
+        "description": "The whole of a client written anew. One the panel does not have is a success too, to an admin.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ClientUpdate" } } } },
+        "responses": {
+          "200": { "$ref": "#/components/responses/Done" },
+          "400": { "$ref": "#/components/responses/Refused" }
+        }
+      },
+      "delete": {
+        "operationId": "client_delete",
+        "description": "One the panel does not have is a success too, to an admin.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientId" }],
+        "responses": { "200": { "$ref": "#/components/responses/Done" } }
+      }
+    },
+    "/api/client/{clientId}/enable": {
+      "post": {
+        "operationId": "client_enable",
+        "parameters": [{ "$ref": "#/components/parameters/ClientId" }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/Done" },
+          "422": { "$ref": "#/components/responses/Refused" }
+        }
+      }
+    },
+    "/api/client/{clientId}/disable": {
+      "post": {
+        "operationId": "client_disable",
+        "parameters": [{ "$ref": "#/components/parameters/ClientId" }],
+        "responses": { "200": { "$ref": "#/components/responses/Done" } }
+      }
+    },
+    "/api/client/{clientId}/configuration": {
+      "get": {
+        "operationId": "client_configuration",
+        "description": "The client's file, private key included.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientId" }],
+        "responses": {
+          "200": { "description": "OK", "content": { "application/octet-stream": { "schema": { "type": "string" } } } },
+          "404": { "$ref": "#/components/responses/Refused" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": { "basicAuth": { "type": "http", "scheme": "basic" } },
+    "parameters": {
+      "ClientId": { "name": "clientId", "in": "path", "required": true, "schema": { "type": "integer" } }
+    },
+    "responses": {
+      "Done": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Success" } } } },
+      "Refused": { "description": "The panel's refusal", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Refusal" } } } }
+    },
+    "schemas": {
+      "Success": { "type": "object", "required": ["success"], "properties": { "success": { "type": "boolean", "enum": [true] } } },
+      "Created": { "type": "object", "required": ["success", "clientId"], "properties": { "success": { "type": "boolean", "enum": [true] }, "clientId": { "type": "integer" } } },
+      "Refusal": {
+        "type": "object",
+        "required": ["statusCode", "message"],
+        "properties": { "error": { "type": "boolean" }, "url": { "type": "string" }, "statusCode": { "type": "integer" }, "statusMessage": { "type": "string" }, "message": { "type": "string" }, "data": {} }
+      },
+      "Interface": {
+        "type": "object",
+        "required": ["name", "device", "port", "publicKey", "ipv4Cidr", "ipv6Cidr", "mtu", "jC", "enabled", "firewallEnabled"],
+        "properties": {
+          "name": { "type": "string" }, "device": { "type": "string" }, "port": { "type": "integer" }, "publicKey": { "type": "string" },
+          "ipv4Cidr": { "type": "string" }, "ipv6Cidr": { "type": "string" }, "mtu": { "type": "integer" }, "jC": { "type": ["integer", "null"] },
+          "enabled": { "type": "boolean" }, "firewallEnabled": { "type": "boolean" }
+        },
+        "additionalProperties": true
+      },
+      "Defaults": {
+        "type": "object",
+        "required": ["id", "defaultMtu", "defaultPersistentKeepalive", "defaultDns", "defaultAllowedIps", "defaultJC", "defaultJMin", "defaultJMax", "defaultI1", "defaultI2", "defaultI3", "defaultI4", "defaultI5", "host", "port"],
+        "properties": {
+          "id": { "type": "string" }, "defaultMtu": { "type": "integer" }, "defaultPersistentKeepalive": { "type": "integer" },
+          "defaultDns": { "$ref": "#/components/schemas/Texts" }, "defaultAllowedIps": { "$ref": "#/components/schemas/Texts" },
+          "defaultJC": { "type": ["integer", "null"] }, "defaultJMin": { "type": ["integer", "null"] }, "defaultJMax": { "type": ["integer", "null"] },
+          "defaultI1": { "type": ["string", "null"] }, "defaultI2": { "type": ["string", "null"] }, "defaultI3": { "type": ["string", "null"] }, "defaultI4": { "type": ["string", "null"] }, "defaultI5": { "type": ["string", "null"] },
+          "host": { "type": "string" }, "port": { "type": "integer" }
+        },
+        "additionalProperties": true
+      },
+      "ClientCreate": {
+        "type": "object",
+        "required": ["name", "expiresAt"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "pattern": "^[^\\x00-\\x1F\\x7F]+$" },
+          "expiresAt": { "$ref": "#/components/schemas/End" }
+        }
+      },
+      "End": { "type": ["string", "null"], "minLength": 1, "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2}))?$", "description": "v15.5.0 takes any text; the pattern is master's: a day, or a moment with its zone." },
+      "Texts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+      "ClientFields": {
+        "type": "object",
+        "required": ["name", "enabled", "expiresAt", "ipv4Address", "ipv6Address", "preUp", "postUp", "preDown", "postDown", "allowedIps", "serverAllowedIps", "firewallIps", "mtu", "jC", "jMin", "jMax", "i1", "i2", "i3", "i4", "i5", "contentPaddingAddition", "rekeyAfterTime", "rekeyTimeout", "rejectAfterTime", "keepaliveTimeout", "maxHandshakeAttempts", "disableCookies", "persistentKeepalive", "serverEndpoint", "dns"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "enabled": { "type": "boolean" },
+          "expiresAt": { "$ref": "#/components/schemas/End" },
+          "ipv4Address": { "type": "string", "minLength": 1 },
+          "ipv6Address": { "type": "string", "minLength": 1 },
+          "preUp": { "type": "string" }, "postUp": { "type": "string" }, "preDown": { "type": "string" }, "postDown": { "type": "string" },
+          "allowedIps": { "type": ["array", "null"], "items": { "type": "string", "minLength": 1 }, "minItems": 1 },
+          "serverAllowedIps": { "$ref": "#/components/schemas/Texts" },
+          "firewallIps": { "type": ["array", "null"], "items": { "type": "string", "minLength": 1 } },
+          "mtu": { "type": "integer", "minimum": 1024, "maximum": 9000 },
+          "jC": { "type": ["integer", "null"], "minimum": 1, "maximum": 128 },
+          "jMin": { "type": ["integer", "null"], "maximum": 1279 },
+          "jMax": { "type": ["integer", "null"], "maximum": 1280 },
+          "i1": { "type": ["string", "null"] }, "i2": { "type": ["string", "null"] }, "i3": { "type": ["string", "null"] }, "i4": { "type": ["string", "null"] }, "i5": { "type": ["string", "null"] },
+          "contentPaddingAddition": { "type": ["string", "null"] }, "rekeyAfterTime": { "type": ["string", "null"] }, "rekeyTimeout": { "type": ["string", "null"] },
+          "rejectAfterTime": { "type": ["string", "null"] }, "keepaliveTimeout": { "type": ["string", "null"] }, "maxHandshakeAttempts": { "type": ["string", "null"] },
+          "disableCookies": { "type": ["boolean", "null"] },
+          "persistentKeepalive": { "type": "integer", "minimum": 0, "maximum": 65535 },
+          "serverEndpoint": { "type": ["string", "null"], "minLength": 1 },
+          "dns": { "type": ["array", "null"], "items": { "type": "string", "minLength": 1 } }
+        },
+        "additionalProperties": true
+      },
+      "ClientUpdate": { "$ref": "#/components/schemas/ClientFields" },
+      "Client": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ClientFields" },
+          {
+            "type": "object",
+            "required": ["id", "userId", "interfaceId", "publicKey", "createdAt", "updatedAt"],
+            "properties": { "id": { "type": "integer" }, "userId": { "type": "integer" }, "interfaceId": { "type": "string" }, "publicKey": { "type": "string" }, "createdAt": { "type": "string" }, "updatedAt": { "type": "string" }, "endpoint": { "type": ["string", "null"] } },
+            "additionalProperties": true
+          }
+        ]
+      },
+      "ListedClient": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Client" },
+          {
+            "type": "object",
+            "required": ["oneTimeLink", "latestHandshakeAt", "endpoint", "transferRx", "transferTx"],
+            "properties": {
+              "oneTimeLink": { "type": ["object", "null"], "additionalProperties": true },
+              "latestHandshakeAt": { "type": ["string", "null"] },
+              "endpoint": { "type": ["string", "null"] },
+              "transferRx": { "type": ["integer", "null"] },
+              "transferTx": { "type": ["integer", "null"] }
+            },
+            "additionalProperties": true
+          }
+        ]
+      },
+      "ClientPage": {
+        "type": "object",
+        "description": "master",
+        "required": ["clients", "total", "page", "pageSize"],
+        "properties": {
+          "clients": { "type": "array", "items": { "$ref": "#/components/schemas/ListedClient" } },
+          "total": { "type": "integer" }, "page": { "type": "integer" }, "pageSize": { "type": "integer" }
+        }
+      }
+    }
+  }
+}

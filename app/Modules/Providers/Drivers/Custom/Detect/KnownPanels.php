@@ -18,7 +18,8 @@ final class KnownPanels
 {
     /**
      * Each connector's signs, forks before the panel they came from: a title pattern that breaks a tie (null: none of its
-     * own), and paths every one of which the description has, as Operation::shape() writes them (`{}` any parameter).
+     * own), and paths every one of which the description has, as Operation::shape() writes them (`{}` any parameter). IBSng
+     * has none: its API is XML-RPC at one address, which no such description tells of.
      *
      * @var list<array{string, string|null, list<string>}>
      */
@@ -26,6 +27,7 @@ final class KnownPanels
         ['rebecca', '/\brebecca\b/i', ['/api/v2/services', '/api/user/{}/revoke_sub', '/api/users/onlines']],
         ['pasarguard', '/\bpasar\s*guard/i', ['/api/admin/token', '/api/groups', '/api/user/by-username/{}']],
         ['zagros', '/\bzagros\b/i', ['/api/admin/token', '/api/user/{}/revoke_sub', '/api/zagros/access-catalog', '/api/zagros/cores']],
+        ['marzneshin', '/\bmarzneshin/i', ['/api/admins/token', '/api/users/{}/set-owner', '/api/users/{}/revoke_sub', '/api/services/{}/inbounds']],
         ['marzban', '/\bmarzban/i', ['/api/admin/token', '/api/core', '/api/inbounds', '/api/system', '/api/user/{}']],
         ['remnawave', '/\bremnawave\b/i', ['/api/users/by-short-uuid/{}', '/api/internal-squads']],
         ['guard', null, ['/api/admins/current', '/api/admins/token', '/api/services', '/api/subscriptions/revoke', '/api/subscriptions/{}/links']],
@@ -37,6 +39,10 @@ final class KnownPanels
         ['f-ui', '/\bf-ui\b/i', ['/apiv2/save', '/apiv2/clients', '/apiv2/inbounds', '/api/fuiiran']],
         ['s-ui', '/\bs-ui\b/i', ['/apiv2/save', '/apiv2/clients', '/apiv2/inbounds']],
         ['hmpanel', '/\bhm\s?panel\b|\bhmray\b/i', ['/v1/clients/lookup', '/v1/clients/search', '/subscriptions/{}/nodes']],
+        ['eylandoo', '/\beylan(?:doo|\s?panel)\b/i', ['/api/v1/users/list_all', '/api/v1/users/{}/all_ovpn_links', '/api/v1/users/{}/reset_traffic']],
+        ['wgdashboard', '/\bwg-?dashboard\b/i', ['/api/addpeers/{}', '/api/getwireguardconfigurations', '/api/restrictpeers/{}']],
+        ['wg-easy', '/\bwg-easy\b/i', ['/api/admin/interface', '/api/client/{}/configuration', '/api/client/{}/enable']],
+        ['x-panel', '/\bx-?panel\b/i', ['/api/adduser', '/api/edituser', '/api/retraffic', '/api/{}/listuser', '/api/{}/user/{}']],
     ];
 
     public function __construct(private readonly ProviderRegistry $registry) {}

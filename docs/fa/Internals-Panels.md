@@ -169,6 +169,8 @@ toast می‌شود) و `meta.invalidates` (خواندن‌های صفحه‌ه�
 | `lib/limits` (حدهایی که فرم می‌گوید) | کلاس PHP به همان نام | تستش، در مقایسه با سورس PHP |
 | `lib/statuses` | متد <code dir="ltr">label()</code> در enumها | `tests/Fixtures/labels.json`، و خطای نوع تا وقتی حالت تازه متن بگیرد |
 | `lib/bot-texts` (ایرادهای یک متن، فهرست ایموجی) | `TelegramHtml` و `EmojiMap` | `tests/Fixtures/bot-texts.json` |
+| `lib/config-links` (<code dir="ltr">configFile()</code>: نام و متن کانفیگی که فایل است) | `Providers\Support\ConfigFile` | `lib/config-links.test.ts` که نام‌ها را از `ConfigFileTest` می‌خواند |
+| `lib/quota` (چرا سروری که حجم را محدود نمی‌کند محدودیت حجم نمی‌پذیرد) | متن‌های <code dir="ltr">NO_QUOTA…</code> در `ServerSelector`، `CustomServices`، `SubscriptionActions` و `TestServers` | `lib/quota.test.ts`، در مقایسه با سورس PHP |
 | `lib/settings-search` | نسخه ربات، `Panel\Search\PanelSettings` | `pnpm settings:index` و `SettingsParityTest` |
 
 منطق بعضی بخش‌ها هم بدون صفحه‌هایشان، هر کدام با تست خودش، در این‌هاست: `lib/discount-window`، `lib/purchase-gifts`،

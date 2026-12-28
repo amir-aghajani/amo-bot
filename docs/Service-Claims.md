@@ -29,22 +29,30 @@ They send the link to the bot — anywhere the bot waits for nothing else —, o
   password is what counts. On a Rebecca server only a VLESS or VMess config does: its Trojan and Shadowsocks passwords
   are hashes the panel looks nothing up by, so send the subscription link there. On a Remnawave server a VLESS, Trojan
   or Shadowsocks config does. On an NX-Panel server a config counts by its UUID, password or Shadowsocks key, matched
-  against the panel's 3,000 oldest users; on a
-  Hiddify Manager server by the user's UUID, which every config carries as its id, its password or its Shadowsocks 2022
-  key; on an S-UI or F-UI server by its UUID, password or key, matched against the panel's first 2,000 clients; on a
-  VPN-UI server by a config of an Xray protocol but Shadowsocks; on a Guard
-  server by its UUID or password, matched against every user's server key — a link's access key matching one user
+  against the panel's 3,000 oldest users; on a Hiddify Manager server by the user's UUID, which every config carries as
+  its id, its password or its Shadowsocks 2022 key; on an S-UI or F-UI server by its UUID, password or key, matched
+  against the panel's first 2,000 clients; on a VPN-UI server by a config of an Xray protocol but Shadowsocks; on a
+  Guard server by its UUID or password, matched against every user's server key — a link's access key matching one user
   wins over a config matching another, and two users matched alike claim nothing; on a Zagros server by a VLESS, VMess,
   Trojan or Shadowsocks config of its Xray inbounds alone — its subscription link claims nothing there, since the shop
-  could ask the panel whose a link is only by opening it ([Servers](Servers.md#the-connectors)). On a W-UI server no
-  config does: send the customer's subscription link.
+  could ask the panel whose a link is only by opening it ([Servers](Servers.md#zagros)). On a W-UI server no config
+  does: send the customer's subscription link. On a Marzneshin server a config counts by its id or password, but not one
+  of a host with a fixed id or password, which is everyone's; on an Eylandoo server, of the configs, only a sing-box one
+  counts, by its id or password (the user's in the panel's list);
+- an **SSH link** — `ssh://user:password@host:port`, on an X-Panel server, which has no subscription links: its username
+  names the user, and its password must be that user's.
+
+On a WGDashboard, wg-easy or IBSng server nothing is claimed by a link: the first two give a customer a file, and a
+`.conf` pasted or sent claims nothing; IBSng gives a username and password alone.
 
 A subscription link names its client by a part the panel put in it: NX-Panel's user's or VPN-UI's account's subscription
 id, Hiddify's user's UUID, Guard's user's 32-character access key, W-UI's customer's token — not that of the link one
 user of several may have —, S-UI's and F-UI's client's name on the panel — for a client the shop made, which ends in a
-secret tail; a client made by hand on either has no tail, so its name is no secret: it is found by a config alone. A
-«پنل سفارشی» server's users are not found by a link at all: a link or a config of theirs claims nothing, and its panel
-is never asked, so one out of reach never makes the answer "try again" ([Custom panel](Custom-Panel.md#limits)).
+secret tail; a client made by hand on either has no tail, so its name is no secret: it is found by a config alone.
+Marzneshin's and Eylandoo's links hold the user's name beside its key or token: the name may be short, and the whole key
+or token beside it must be that user's. A «پنل سفارشی» server's users are not found by a link at all: a link or a config
+of theirs claims nothing, and its panel is never asked, so one out of reach never makes the answer "try again" ([Custom
+panel](Custom-Panel.md#limits)).
 
 A message may hold the link among other words, or several of a service's configs: its links are read together, five
 at most, so an unrelated address beside them does no harm.

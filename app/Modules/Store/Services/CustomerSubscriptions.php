@@ -18,6 +18,7 @@ use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\Exceptions\PanelFailedException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
+use App\Modules\Providers\Support\ConfigFile;
 use App\Modules\Rewards\Services\EarlyRenewals;
 use App\Modules\Store\Exceptions\ConfigsUnavailableException;
 use App\Modules\Store\Exceptions\QrCardUnavailableException;
@@ -258,8 +259,8 @@ final class CustomerSubscriptions
      * The service's QR card, as the bot sends it with a delivery (QrCard::render()): its link as a code on the shop's
      * background, a JPEG, while its server hands the link (Subscription::deliverable()) — or, asked for `$config` (the
      * `config` query parameter as sent: a config's 0-based index among those the customer opened, as last kept:
-     * ServiceConfigs::kept()), that config's. A panel's preview of the mini app (`$preview`) draws in a window of its own,
-     * the customer's left as it was.
+     * ServiceConfigs::kept()), that config's; of one that is a file (ConfigFile), its text's. A panel's preview of the
+     * mini app (`$preview`) draws in a window of its own, the customer's left as it was.
      *
      * @throws ModelNotFoundException 404: gone from its panel; the link's card of one handed no link
      * @throws TooManyAttemptsException 429 its customer asked for QR_CARDS in the window
@@ -285,7 +286,15 @@ final class CustomerSubscriptions
             throw QrCardUnavailableException::configGone();
         }
 
-        return $this->qr->render($chosen) ?? throw QrCardUnavailableException::config();
+        $file = ConfigFile::read($chosen);
+        $card = match (true) {
+            $file !== null => $this->qr->renderFile($file->text),
+            // A file's line that holds no whole file: nothing to draw.
+            ConfigFile::is($chosen) => null,
+            default => $this->qr->render($chosen),
+        };
+
+        return $card ?? throw (ConfigFile::is($chosen) ? QrCardUnavailableException::file() : QrCardUnavailableException::config());
     }
 
     /**

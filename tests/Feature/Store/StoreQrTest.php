@@ -7,6 +7,7 @@ namespace Tests\Feature\Store;
 use App\Core\Http\ErrorHandler;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\Support\ConfigFile;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Store\Exceptions\QrCardUnavailableException;
 use App\Modules\Store\Models\Website;
@@ -101,6 +102,24 @@ final class StoreQrTest extends HttpTestCase
             self::assertSame(['image/jpeg', 1024, 1024], [$size['mime'], $size[0], $size[1]], "the shipped background's card, as the link's");
         }
         self::assertCount(3, array_unique([$link, $first, $second]), 'each its own code');
+    }
+
+    public function testAFilesCardIsItsTextDrawn(): void
+    {
+        $server = $this->sellingServer('Oslo', ['meta' => ['delivery' => 'configs']]);
+        $text = "[Interface]\nPrivateKey = bm90LWEtcmVhbC1rZXk=\n";
+        $subscription = $this->subscription($this->customer, $this->plan, $server, 'ali_1', ['subscription_url' => null, 'configs' => [ConfigFile::line('ali_1.conf', $text), 'conf://AAAA#broken.conf', ConfigFile::line('long.conf', str_repeat('a', QrCard::FILE_TEXT_MOST)), ConfigFile::line('most.conf', str_repeat('a', QrCard::FILE_TEXT_MOST - 1))]]);
+
+        $response = $this->get($this->storeApi($this->website, "/subscriptions/{$subscription->id}/qr?config=0"));
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame($this->service(QrCard::class)->renderFile($text), (string) $response->getBody(), 'what its app scans: never the line that carries it');
+
+        // No whole file; and, its line break with it, a byte longer than a phone scans off the card.
+        foreach ([1, 2] as $index) {
+            $none = $this->get($this->storeApi($this->website, "/subscriptions/{$subscription->id}/qr?config={$index}"));
+            self::assertSame([503, QrCardUnavailableException::FILE, null], [$none->getStatusCode(), $this->decode($none)['message'], $this->decode($none)['errors'] ?? null], "config {$index}");
+        }
+        self::assertSame(200, $this->get($this->storeApi($this->website, "/subscriptions/{$subscription->id}/qr?config=3"))->getStatusCode(), 'the longest');
     }
 
     public function testNoConfigAtThePlaceOrOneTooLongForACodeIsA503AndCounts(): void

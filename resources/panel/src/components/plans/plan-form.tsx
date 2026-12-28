@@ -29,7 +29,7 @@ import type { ButtonStyle, CurrencyCode, CurrencyOption, InboundPackage, PlanBad
 import { useMainShop } from '@/lib/auth'
 import { amountDraftIn, amountReadIn, perGbUnit, TOMAN, tomanNow } from '@/lib/currencies'
 import { isolate } from '@/lib/direction'
-import { formatNumber, MONEY_UNIT, wholeOf } from '@/lib/format'
+import { decimalOf, formatNumber, MONEY_UNIT, wholeOf } from '@/lib/format'
 import { PLAN_SERVICE } from '@/lib/limits'
 import { planQuotaOf } from '@/lib/packages'
 import { kindFixed, kindRequest, PLAN_KINDS } from '@/lib/plans'
@@ -771,6 +771,7 @@ export function PlanForm({ plan, addServers, ratesPage, onSaved, onCancel, onKin
             addServers={addServers}
             onFirstPackage={followPackage}
             usage={usage}
+            limited={!usage && Number(decimalOf(values.traffic_gb) ?? 0) > 0}
           />,
         )}
 

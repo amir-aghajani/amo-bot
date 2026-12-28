@@ -19,12 +19,16 @@ use Illuminate\Database\Query\Builder;
  * taken for not given. A paid change is kept on its order (`orders.sending`); a gift has none. A row outlives its
  * service: what it was of is still to be settled. A prize of the wheel or the draw is kept from the transaction that
  * makes its row, whatever it is (Rewards\Services\Rewards::owe()): Toman and a plan too, with no service. A free test
- * about to be made has no order either: its client is kept here too (KeptClients).
+ * about to be made has no order either: its client is kept here too (KeptClients); nor has a queued period being begun
+ * (keepPeriod()).
  */
 final class KeptGifts
 {
     /** The kind of a free test's client (keepTest()), beside GiftFor's. */
     public const TEST = 'test';
+
+    /** The kind of a queued period being begun (keepPeriod()). */
+    public const PERIOD = 'period';
 
     private const TABLE = 'kept_gifts';
 
@@ -88,6 +92,29 @@ final class KeptGifts
             'details' => self::encoded($client),
             'created_at' => now()->utc(),
         ]);
+    }
+
+    /**
+     * The queued period the service is about to begin, or is beginning (ProvisioningService::startNextPeriod()): `$values`
+     * say which, and whether its counters were emptied. One a service, in place of the one before it; no gift, and never
+     * due(): the next try at the period reads it, and it is forgotten once the period is no longer queued.
+     *
+     * @param array<string, int|bool> $values
+     */
+    public function keepPeriod(Subscription $service, array $values): void
+    {
+        $this->rows()->updateOrInsert(['subscription_id' => $service->id, 'kind' => self::PERIOD, 'subject_id' => $service->id], [
+            'bot_id' => $service->shop()->id,
+            'state' => self::SENDING,
+            'details' => self::encoded($values),
+            'created_at' => now()->utc(),
+        ]);
+    }
+
+    /** What keepPeriod() kept for the service; null for none. */
+    public function period(Subscription $service): ?KeptGift
+    {
+        return $this->find($service->id, self::PERIOD, $service->id);
     }
 
     /** What keepTest() kept for the test `$id`; null for none. */

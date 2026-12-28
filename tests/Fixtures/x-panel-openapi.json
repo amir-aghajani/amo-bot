@@ -1,0 +1,924 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "X-Panel (XPanel SSH User Management) API",
+    "version": "3.9.7",
+    "x-source": "Written from the panel's source, which publishes no description: xpanel-cp/XPanel-SSH-User-Management, branch master read 2026-12-28 (tree 8a5f5cde, version.json 400); routes/web.php (prefix `api`; routes/api.php holds only Laravel's own example) and app/Http/Controllers/ApiController.php, the same in tags v3-9-7 (1766c171), v3-9-8, v3-9-9 and v4-0 (991feb1a); the tables in database/migrations. Here: the routes the shop calls. Where the panel's own page of its API (resources/views/dashboard/doc.blade.php) and the code disagree, the code is written: expdate is not required, and one of today or before is refused. What a description cannot say: a delete of a user that is not active answers 200 with an empty body; delete, active, deactive and renewal of a user that is not there read a row that is not there, before their own check for it; the commands run for a user are never looked at; /online is made from the output of lsof."
+  },
+  "paths": {
+    "/api/{token}/listuser": {
+      "get": {
+        "summary": "Every user, newest first, not paged",
+        "operationId": "listuser",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The answer; a token refused is a page «Limit Access», with a 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/User"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/{token}/user/{username}": {
+      "get": {
+        "summary": "A user, then the ports of the server",
+        "operationId": "show_detail",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Token"
+            }
+          },
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Username"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The answer; a token refused is a page «Limit Access», with a 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "minItems": 2,
+                      "items": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/User"
+                          },
+                          {
+                            "$ref": "#/components/schemas/Ports"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "message"
+                      ],
+                      "properties": {
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Not Exist User"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/{token}/online": {
+      "get": {
+        "summary": "Connections to the direct SSH port",
+        "operationId": "online_user",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The answer; a token refused is a page «Limit Access», with a 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "username",
+                      "connection",
+                      "ip",
+                      "pid"
+                    ],
+                    "properties": {
+                      "username": {
+                        "type": "string"
+                      },
+                      "connection": {
+                        "type": "string",
+                        "enum": [
+                          "one connection",
+                          "sub connection"
+                        ]
+                      },
+                      "ip": {
+                        "type": "string"
+                      },
+                      "pid": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/{token}/kill/user/{username}": {
+      "get": {
+        "summary": "A user's sessions ended: a write, by GET",
+        "operationId": "kill",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Token"
+            }
+          },
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Username"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The answer; a token refused is a page «Limit Access», with a 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "message"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "enum": [
+                        "User Killed"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/adduser": {
+      "post": {
+        "summary": "A new user, switched on",
+        "operationId": "add_user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "token",
+                  "username",
+                  "password",
+                  "multiuser",
+                  "traffic",
+                  "type_traffic"
+                ],
+                "properties": {
+                  "token": {
+                    "$ref": "#/components/schemas/Token"
+                  },
+                  "username": {
+                    "$ref": "#/components/schemas/Username"
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "mobile": {
+                    "type": "string"
+                  },
+                  "multiuser": {
+                    "type": "string",
+                    "pattern": "^\\d+(\\.\\d+)?$"
+                  },
+                  "traffic": {
+                    "type": "string",
+                    "pattern": "^\\d+(\\.\\d+)?$"
+                  },
+                  "type_traffic": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "gb: times 1024; any other word: MB"
+                  },
+                  "expdate": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "description": "After today, on the panel's calendar"
+                  },
+                  "desc": {
+                    "type": "string"
+                  },
+                  "connection_start": {
+                    "type": "string",
+                    "pattern": "^\\d+$",
+                    "description": "Days counted from the first connection"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The sentence; a user or a name there is said with a 200 too",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "message"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "enum": [
+                        "User Created",
+                        "User Exist"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        }
+      }
+    },
+    "/api/edituser": {
+      "post": {
+        "summary": "Every field of a user anew: one left out is emptied",
+        "operationId": "edit",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "token",
+                  "username",
+                  "password",
+                  "multiuser",
+                  "traffic",
+                  "type_traffic",
+                  "activate"
+                ],
+                "properties": {
+                  "token": {
+                    "$ref": "#/components/schemas/Token"
+                  },
+                  "username": {
+                    "$ref": "#/components/schemas/Username"
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "mobile": {
+                    "type": "string"
+                  },
+                  "multiuser": {
+                    "type": "string",
+                    "pattern": "^\\d+(\\.\\d+)?$"
+                  },
+                  "traffic": {
+                    "type": "string",
+                    "pattern": "^\\d+(\\.\\d+)?$"
+                  },
+                  "type_traffic": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "gb: times 1024; any other word: MB"
+                  },
+                  "expdate": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "description": "After today, on the panel's calendar"
+                  },
+                  "desc": {
+                    "type": "string"
+                  },
+                  "activate": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Kept as the status as it is; `active` makes the account, any other deletes it"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The sentence; a user or a name there is said with a 200 too",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "message"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "enum": [
+                        "User Updated",
+                        "Not Exist User"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        }
+      }
+    },
+    "/api/delete": {
+      "post": {
+        "summary": "A user deleted",
+        "operationId": "delete_user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "token",
+                  "username"
+                ],
+                "properties": {
+                  "token": {
+                    "$ref": "#/components/schemas/Token"
+                  },
+                  "username": {
+                    "$ref": "#/components/schemas/Username"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The sentence; a user or a name there is said with a 200 too",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "message"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "enum": [
+                        "User Deleted",
+                        "Not Exist User"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        }
+      }
+    },
+    "/api/active": {
+      "post": {
+        "summary": "Switched on",
+        "operationId": "active_user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "token",
+                  "username"
+                ],
+                "properties": {
+                  "token": {
+                    "$ref": "#/components/schemas/Token"
+                  },
+                  "username": {
+                    "$ref": "#/components/schemas/Username"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The sentence; a user or a name there is said with a 200 too",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "message"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "enum": [
+                        "User Activated",
+                        "Not Exist User"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        }
+      }
+    },
+    "/api/deactive": {
+      "post": {
+        "summary": "Switched off",
+        "operationId": "deactive_user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "token",
+                  "username"
+                ],
+                "properties": {
+                  "token": {
+                    "$ref": "#/components/schemas/Token"
+                  },
+                  "username": {
+                    "$ref": "#/components/schemas/Username"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The sentence; a user or a name there is said with a 200 too",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "message"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "enum": [
+                        "User Deactivated",
+                        "Not Exist User"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        }
+      }
+    },
+    "/api/retraffic": {
+      "post": {
+        "summary": "The counters to zero; the status stays",
+        "operationId": "retraffic_user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "token",
+                  "username"
+                ],
+                "properties": {
+                  "token": {
+                    "$ref": "#/components/schemas/Token"
+                  },
+                  "username": {
+                    "$ref": "#/components/schemas/Username"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The sentence; a user or a name there is said with a 200 too",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "message"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "enum": [
+                        "User Reset Traffic",
+                        "Not Exist User"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        }
+      }
+    },
+    "/api/renewal": {
+      "post": {
+        "summary": "The end set to days from today, switched on",
+        "operationId": "renewal_user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "token",
+                  "username",
+                  "day_date",
+                  "re_date",
+                  "re_traffic"
+                ],
+                "properties": {
+                  "token": {
+                    "$ref": "#/components/schemas/Token"
+                  },
+                  "username": {
+                    "$ref": "#/components/schemas/Username"
+                  },
+                  "day_date": {
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  "re_date": {
+                    "type": "string",
+                    "enum": [
+                      "yes",
+                      "no"
+                    ]
+                  },
+                  "re_traffic": {
+                    "type": "string",
+                    "enum": [
+                      "yes",
+                      "no"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The sentence; a user or a name there is said with a 200 too",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "message"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "enum": [
+                        "User Renewal",
+                        "Not Exist User"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "Invalid": {
+        "description": "Laravel's validation, in JSON where the request accepts it",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "message",
+                "errors"
+              ],
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "errors": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Token": {
+        "type": "string",
+        "pattern": "^\\d{10}[A-Z0-9]{15}$"
+      },
+      "Username": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Whatever it is, it goes into a shell command as it is"
+      },
+      "User": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "username",
+          "password",
+          "multiuser",
+          "start_date",
+          "end_date",
+          "date_one_connect",
+          "customer_user",
+          "status",
+          "traffic",
+          "traffics"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mobile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "multiuser": {
+            "type": "string"
+          },
+          "start_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "end_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "date_one_connect": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customer_user": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "active, deactive, expired or traffic"
+          },
+          "traffic": {
+            "type": "string",
+            "description": "The quota in MB, 0 for none"
+          },
+          "referral": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "desc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "traffics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "username",
+                "download",
+                "upload",
+                "total"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "download": {
+                  "type": "string"
+                },
+                "upload": {
+                  "type": "string"
+                },
+                "total": {
+                  "type": "string",
+                  "description": "MB"
+                },
+                "created_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "updated_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Ports": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "port_direct",
+          "port_tls",
+          "port_dropbear",
+          "message"
+        ],
+        "properties": {
+          "port_direct": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port_tls": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port_dropbear": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "enum": [
+              "success"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

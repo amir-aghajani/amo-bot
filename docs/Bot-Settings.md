@@ -81,7 +81,8 @@ bot's service screen («👤 نام کاربری سرویس»; «نام سروی
   at each tap.
 - **«نام دلخواه»** (off) — on, it offers «✏️ دلخواه»: the customer types the name — 3 to 32 English letters, digits,
   `_` and `-` (Persian digits are read as Latin) —, one no service on that server has and its panel takes (PasarGuard
-  refuses two of `_` and `-` side by side, and Marzban and Zagros any `-`, so the bot asks for another).
+  refuses two of `_` and `-` side by side, and Marzban, Zagros, Guard, Marzneshin and IBSng any `-`, so the bot asks for
+  another; on WGDashboard and wg-easy it has 15 characters at most, on X-Panel 29, on Guard 30).
 
 A pattern is 48 characters at most: English letters, digits, `_ - . @` and the variables below. It must hold `{n}` or
 `{random}`, or `{seq}` beside `{username}`, `{tg_id}` or `{user_id}` — `{seq}` alone counts each customer's services
@@ -108,27 +109,39 @@ How names are given:
   [moved to another server](Services.md#moving-services) keeps, too —, 10 in a row at most: past that the delivery (or
   the move) fails for you to retry. One another admin's user holds, on a panel where the shop's admin sees only its own
   users (Marzban's and Zagros's admins but sudo, Rebecca's standard and reseller ones, PasarGuard's limited to their
-  own), is taken
-  too, and gives way to the next — also when the panel refuses it as taken but will not show that user (PasarGuard 5).
-  Hiddify Manager lets two users share a name, so a pattern's name a hand-made client has there is not skipped: the
-  shop's client by that name is the one it made, told apart by its own UUID. W-UI lets two customers share a name too,
-  but the shop makes no second there: a name taken by a customer its token sees gives way to the next. An operator's
-  token (an admin's or a reseller's) sees its own customers, so a customer of that name it does not see does not count.
-- **A name fits its panel.** A username too long for the 64 characters a name may have is shortened, never the part that
-  tells the names apart. On PasarGuard, two of `_ - . @` side by side become the first alone, and a name under 3
-  characters gets leading zeros (`{n}` gives `001`). On Marzban and Zagros a name is 3 to 32 letters, digits and `_`:
-  `-`, `.` and `@` are dropped, a long username gives way within 32 characters, and a name under 3 gets leading zeros.
-  On Rebecca a name is 3 to 32 letters, digits and `_ . @ -`: a long username gives way within 32 characters, and a name
-  under 3 gets leading zeros. On Remnawave a name is 3 to 36 letters, digits, `_` and `-`: `.` and `@` are dropped, a
-  long username gives way within 36 characters, and a name under 3 gets leading zeros. On NX-Panel a name is 3 to 64
-  letters, digits and `_ . @ -`, on VPN-UI 3 or more of the same — the panel sets no longest, so the shop's own 64 holds
-  —, and a name under 3 gets leading zeros. On Hiddify Manager and W-UI a name is 1 to 64 letters, digits and `_ . @ -`:
-  the shop's names go as they are. On S-UI and F-UI a name is 1 to 51 letters, digits and `. _ -`: `@` is dropped and a
-  long username gives way within 51 characters — on the panel each client also carries a secret tail after its name,
-  which is its subscription link; the shop, the bot and the customer see the name without it. On Guard a name is 3 to 30
-  lowercase letters, digits and `_`: the shop's names are made lower case, a long username gives way within 30
-  characters, and a name under 3 gets leading zeros; a name a buyer types — in the bot, a manual order or the website —
-  is made lower case too (`Amir` is `amir` there), then held to that rule ([Servers](Servers.md#the-connectors)).
+  own), is taken too, and gives way to the next — also when the panel refuses it as taken but will not show that user
+  (PasarGuard 5). Hiddify Manager lets two users share a name, so a pattern's name a hand-made client has there is not
+  skipped: the shop's client by that name is the one it made, told apart by its own UUID. W-UI lets two customers share
+  a name too, but the shop makes no second there: a name taken by a customer its token sees gives way to the next. An
+  operator's token (an admin's or a reseller's) sees its own customers, so a customer of that name it does not see does
+  not count. WGDashboard and wg-easy let two share a name as well, and there too a name taken gives way to the
+  next.
+- **A name fits its panel.** In a name longer than its panel takes — 64 characters at most anywhere —, a long username
+  is shortened first, then the rest of the pattern, from its end; never `{seq}`, `{n}` or `{random}`, which tell the
+  names apart. Shortened, two customers' names may begin alike: a `{seq}` already taken then goes on from the count
+  shared by customers without a username, up to 1,000 tries. On PasarGuard, two of `_ - . @` side by side become the
+  first alone, and a name under 3 characters gets leading zeros (`{n}` gives `001`). On Marzban and Zagros a name is 3
+  to 32 letters, digits and `_`: `-`, `.` and `@` are dropped, a long username gives way within 32 characters, and a
+  name under 3 gets leading zeros. On Rebecca a name is 3 to 32 letters, digits and `_ . @ -`: a long username gives way
+  within 32 characters, and a name under 3 gets leading zeros. On Remnawave a name is 3 to 36 letters, digits, `_` and
+  `-`: `.` and `@` are dropped, a long username gives way within 36 characters, and a name under 3 gets leading zeros.
+  On NX-Panel a name is 3 to 64 letters, digits and `_ . @ -`, on VPN-UI 3 or more of the same — the panel sets no
+  longest, so the shop's own 64 holds —, and a name under 3 gets leading zeros. On Hiddify Manager and W-UI a name is 1
+  to 64 letters, digits and `_ . @ -`: the shop's names go as they are. On S-UI and F-UI a name is 1 to 51 letters,
+  digits and `. _ -`: `@` is dropped and a long username gives way within 51 characters — on the panel each client also
+  carries a secret tail after its name, which is its subscription link; the shop, the bot and the customer see the name
+  without it. On Guard a name is 3 to 30 lowercase letters, digits and `_`: the shop's names are made lower case, a long
+  username gives way within 30 characters, and a name under 3 gets leading zeros; a name a buyer types — in the bot, a
+  manual order or the website — is made lower case too (`Amir` is `amir` there), then held to that rule
+  ([Servers](Servers.md#guard)). On Marzneshin a name is 3 to 32 letters, digits and `_`, made lower case as on Guard. On
+  IBSng it is 3 to 32 letters, digits and `_`; on both, a name under 3 gets leading zeros. On Eylandoo, WGDashboard,
+  wg-easy and X-Panel a short name gets none. On Eylandoo a name is letters, digits, `_` and `-` — the panel takes 80 of
+  them, more than the shop ever makes. On WGDashboard (letters, digits and `_ = + . -`) and wg-easy (letters, digits and
+  `_ . -`) a name has 15 characters at most, since the customer's WireGuard app calls the tunnel by it:
+  `vip_{tg_id}_{seq}` gives `vip_123456789_1` for the customer 1234567890. On X-Panel a name is a Linux account on your
+  server, so **every name the shop makes there begins with `xp_`**: `amir_1` is `xp_amir_1`, and `Ali`, typed by a
+  buyer, is `xp_ali`. The rest is small letters, digits, `_` and `-`, 29 characters at most, and `root` is never in it:
+  it is taken out of the pattern's names, and refused in a typed one.
 - **`{n}` is each shop's own count**, so two shops selling on the same servers with one pattern of `{n}` would name
   alike, the one behind skipping the other's names: give each its own letters (`a{n}`, `b{n}`).
 - **A name is never changed.** A new pattern names new services; those made before keep their names. So does a service
@@ -470,13 +483,15 @@ for one ended on both counts, which a renewal is for, nor for a free test ([Test
 are offered for a service with a device limit (an unlimited one takes none) whose time and traffic have not run out (a
 renewal of one ended would replace their period at once), on a server whose panel enforces the limit — 3X-UI, HMPanel,
 Rebecca and NX-Panel do, Remnawave by its HWID device limit, Zagros by its IP limit, its HWID device limit or both, as
-its server is set, W-UI by its *Users*, a file for each, and VPN-UI by its IP and device limits; PasarGuard, Marzban,
-Hiddify Manager, S-UI, F-UI and Guard have none, nor has a «پنل سفارشی» unless its recipe both sends and reads one
-([Custom panel](Custom-Panel.md#what-a-custom-server-offers)), so their services are offered none. W-UI and VPN-UI do
-not hold every protocol to it: on VPN-UI's WireGuard, AmneziaWG and GRE, and on some of its IKEv2, extra devices are
-sold and give nothing ([Servers](Servers.md#the-connectors)). In an agent's shop
-the extra traffic its customers buy comes out of the agent's traffic, and no more is offered than is left
-([Agency](Agency.md)); extra days and devices cost it nothing.
+its server is set, W-UI by its *Users*, a file for each, VPN-UI by its IP and device limits, and Eylandoo, X-Panel and
+IBSng by connections at once; PasarGuard, Marzban, Hiddify Manager, S-UI, F-UI, Guard, Marzneshin, WGDashboard and
+wg-easy have none, nor has a «پنل سفارشی» unless its recipe both sends and reads one ([Custom
+panel](Custom-Panel.md#what-a-custom-server-offers)), so their services are offered none. Eylandoo counts each protocol
+apart, and W-UI and VPN-UI do not hold every protocol to it: on VPN-UI's WireGuard, AmneziaWG and GRE, and on some of
+its IKEv2, extra devices are sold and give nothing ([Servers](Servers.md#vpn-ui)). Eylandoo holds 99 devices at most and
+IBSng 254, so a service there with more is unlimited and is offered none. In an agent's shop the extra traffic its
+customers buy comes out of the agent's traffic, and no more is offered than is left ([Agency](Agency.md)); extra days
+and devices cost it nothing.
 
 ### Extras priced in another currency
 
@@ -615,14 +630,17 @@ it is off
   the configs go as messages of their own — never in a caption —, and while this is on, «🔳 کد QR کانفیگ‌ها» under them
   sends a QR card of each config, its name as caption, in one album: ten at most, one too long for a code left out. A
   config's own screen in «📄 کانفیگ‌ها» — the configs a server hands over, or [the configs inside the
-  link](Servers.md#the-configs-inside-the-link) — is its QR card, its name and link as caption. Off, the configs come
-  without that button, and a config's screen is its text.
+  link](Servers.md#the-configs-inside-the-link) — is its QR card, its name and link as caption. A config that is a file
+  needs no button: the QR code of its text follows the file by itself, unless the text is too long to scan ([configs
+  that are files](Servers.md#configs-that-are-files)). Off, the configs come without that button and the files without
+  their codes, and a config's screen is its text.
 - **«پس‌زمینه کد QR»** — the picture the code is drawn on: a dark one with a white square in the middle ships with the
   shop. «آپلود تصویر جدید» takes a PNG, JPG or WebP, at once:
   - 5 MB and 16 megapixels at most; a side over 2048 pixels is shrunk;
   - not a banner: a picture whose long side is more than 20 times its short side is refused, since Telegram takes no
     photo of that shape;
   - a square one, the white square in its middle, works best; a small one is drawn larger, so the code stays readable.
+    The dense code of a config file takes the middle square of any other shape.
 
   «بازگشت به پیش‌فرض» asks first, then puts the shipped one back.
 

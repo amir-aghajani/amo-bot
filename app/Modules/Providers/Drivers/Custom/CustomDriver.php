@@ -60,6 +60,9 @@ final class CustomDriver implements ShapedPerServer, KeepsBesideItsForm, SoldOnc
      */
     public const SWITCH_KEPT = 'روی این سرور سرویس «پرداخت به ازای مصرف» هست و با این دستورها پنل نمی‌تواند سرویسی را خاموش و روشن کند؛ درخواست خاموش و روشن کردن کاربر، یا وضعیت او در درخواست ویرایش، را نگه دارید.';
 
+    /** The requests that set a user's terms. */
+    private const TERMS = ['create', 'update', 'create_on_hold', 'update_on_hold'];
+
     public function __construct(
         private readonly PanelTokens $tokens,
         private readonly CustomPass $passes,
@@ -116,7 +119,7 @@ final class CustomDriver implements ShapedPerServer, KeepsBesideItsForm, SoldOnc
                 'درخواست‌ها و جای مقدارها در پنل وب، در بخش «دستورهای پنل» تعریف می‌شوند؛ در ربات، بقیه تنظیمات سرور ویرایش می‌شود.',
                 'قبل از فروش، «آزمایش کامل» روی همان پنل اجرا می‌شود: یک کاربر آزمایشی ساخته، خوانده، ویرایش، خاموش و روشن و حذف می‌شود. با «بدون آزمایش کامل بفروش» از آن می‌گذرید: فقط اتصال، پکیج‌ها و اعتبار پنل بررسی می‌شود و اشتباه دستورها در اولین خرید یا تمدید یک مشتری معلوم می‌شود. بعد از هر تغییر دستورها، آدرس پنل یا تحویل سرویس، یکی از این دو دوباره لازم است.',
                 'سرور کامل فروخته می‌شود (انتخاب اینباند ندارد)؛ مگر پنلی که پکیج می‌فروشد: هر پلن با یکی از پکیج‌های آن جفت می‌شود و هر فروش و تمدید، پکیجی از اعتبار شما در پنل می‌خرد.',
-                'تغییر لینک، محدودیت دستگاه، کانفیگ‌ها، لینک اشتراک و نام کاربری و رمز همان‌قدر کار می‌کنند که دستورها تعریف کرده‌اند.',
+                'تغییر لینک، محدودیت حجم و دستگاه، کانفیگ‌ها، لینک اشتراک و نام کاربری و رمز همان‌قدر کار می‌کنند که دستورها تعریف کرده‌اند.',
             ],
             traits: [self::MARK => 'CP', self::VENDOR => 'تعریف‌شده توسط شما'] + $this->capabilities()->traits(),
         );
@@ -134,11 +137,11 @@ final class CustomDriver implements ShapedPerServer, KeepsBesideItsForm, SoldOnc
 
     /**
      * What this server's recipe gives: rotation with a rotate request; an IP limit when the recipe reads it and sends it
-     * (limitsDevices()); configs when it says where they are; its name rule; no link without `user.link`. A recipe that
-     * sends or reads only whole days keeps its terms so (`wholeDays`, `wholeDayTerms`). A package panel's recipe sells
-     * its packages — its inbounds, any number of them on sale — and adds days with an add-days request; credentials are
-     * given where the recipe reads them or makes the secret. It switches a user off and on when it can each way
-     * (switches()).
+     * (limitsDevices()); a traffic limit when it sends it, or its packages set it (limitsTraffic()); configs when it says
+     * where they are; its name rule; no link without `user.link`. A recipe that sends or reads only whole days keeps its
+     * terms so (`wholeDays`, `wholeDayTerms`). A package panel's recipe sells its packages — its inbounds, any number of
+     * them on sale — and adds days with an add-days request; credentials are given where the recipe reads them or makes
+     * the secret. It switches a user off and on when it can each way (switches()).
      */
     public function capabilitiesOf(Server $server): Capabilities
     {
@@ -146,7 +149,7 @@ final class CustomDriver implements ShapedPerServer, KeepsBesideItsForm, SoldOnc
         if ($recipe === null) {
             return new Capabilities(noLinks: self::NO_LINKS);
         }
-        $writes = array_merge(...array_map(static fn(string $key): array => $recipe->request($key)?->placeholders() ?? [], ['create', 'update', 'create_on_hold', 'update_on_hold']));
+        $writes = array_merge(...array_map(static fn(string $key): array => $recipe->request($key)?->placeholders() ?? [], self::TERMS));
         $exactDeadline = array_intersect($writes, ['expire_unix', 'expire_unix_ms', 'expire_iso']) !== [];
         $dayDeadline = array_intersect($writes, ['expire_days', 'expire_date']) !== [];
         $onHold = $recipe->request('create_on_hold') !== null || $recipe->request('update_on_hold') !== null;
@@ -164,6 +167,7 @@ final class CustomDriver implements ShapedPerServer, KeepsBesideItsForm, SoldOnc
             addDays: $recipe->sellsPackages() && $recipe->request('add_days') !== null,
             credentials: $recipe->user->credentials !== null || $recipe->secret !== null,
             switches: self::switches($recipe),
+            quota: self::limitsTraffic($recipe),
         );
     }
 
@@ -262,11 +266,31 @@ final class CustomDriver implements ShapedPerServer, KeepsBesideItsForm, SoldOnc
      */
     public static function limitsDevices(Recipe $recipe): bool
     {
-        if ($recipe->user->ipLimit === null) {
-            return false;
-        }
-        foreach (['create', 'update', 'create_on_hold', 'update_on_hold'] as $key) {
-            if (!($recipe->request($key)?->uses('ip_limit') ?? true)) {
+        return $recipe->user->ipLimit !== null && self::termsSend($recipe, ['ip_limit']);
+    }
+
+    /**
+     * Whether `$recipe`'s panel is told a user's traffic limit: a package panel's sets it itself, by the package; any
+     * other is sent it, in whatever unit, by every request that sets a user's terms (termsSend()) — a create without it
+     * makes a user of no limit, an update without it leaves the one before. (Where the limit is read back every recipe
+     * says: UserMap.)
+     */
+    private static function limitsTraffic(Recipe $recipe): bool
+    {
+        return $recipe->sellsPackages() || self::termsSend($recipe, array_keys(Vars::TRAFFIC));
+    }
+
+    /**
+     * Whether every request of `$recipe` that sets a user's terms (TERMS) sends one of the placeholders `$names`; one it
+     * has not is asked nothing.
+     *
+     * @param list<string> $names
+     */
+    private static function termsSend(Recipe $recipe, array $names): bool
+    {
+        foreach (self::TERMS as $key) {
+            $request = $recipe->request($key);
+            if ($request !== null && array_intersect($names, $request->placeholders()) === []) {
                 return false;
             }
         }

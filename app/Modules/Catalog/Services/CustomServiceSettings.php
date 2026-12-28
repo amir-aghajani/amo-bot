@@ -27,11 +27,11 @@ use App\Modules\Subscriptions\Forms\ExtraOptions;
  * «سرویس دلخواه» (the `custom_services` group, off by default, the main shop's alone): a customer builds a service of
  * the traffic and days they choose — each quantity (Enums\CustomQuantity) priced by its tiers (DTO\PriceTiers), the two
  * prices added —, within the bounds set here, offered as buttons too, on the servers set here (none that sells fixed
- * packages: Forms\BuilderServers), with the devices set here. The most a quantity may be is a sale's by the unit
- * (DTO\Package::MAX_GB, MAX_DAYS), its tiers' prices too. The tiers are written in the builder's «ارز قیمت»
- * (`custom_currency`, Toman at first) and sold in Toman at its pricing rate (CustomServices); a save reads them in the
- * currency it leaves: a change to one not usable now is refused (Forms\CurrencyChoice), so is a change that sends a tier
- * as it was written in the old one, and a tier past PRICE_MAX Toman at the rate now (Forms\ListCurrency).
+ * packages or holds no traffic limit: Forms\BuilderServers), with the devices set here. The most a quantity may be is a
+ * sale's by the unit (DTO\Package::MAX_GB, MAX_DAYS), its tiers' prices too. The tiers are written in the builder's
+ * «ارز قیمت» (`custom_currency`, Toman at first) and sold in Toman at its pricing rate (CustomServices); a save reads
+ * them in the currency it leaves: a change to one not usable now is refused (Forms\CurrencyChoice), so is a change that
+ * sends a tier as it was written in the old one, and a tier past PRICE_MAX Toman at the rate now (Forms\ListCurrency).
  */
 final class CustomServiceSettings implements DeclaresSettings
 {
@@ -84,9 +84,16 @@ final class CustomServiceSettings implements DeclaresSettings
         $this->most = $most;
         $this->options = $options;
         $this->devices = new Number('custom_devices', 'custom.devices', default: 2, label: 'تعداد کاربر هم‌زمان', min: 0, max: self::MAX_DEVICES);
-        $this->servers = new BuilderServers('custom_servers', 'custom.servers', 'سرورها', self::SERVERS_MOST, static fn(array $ids): ?string => Server::query()
-            ->whereKey($ids)->orderBy('sort')->orderBy('id')->get()
-            ->first(static fn(Server $server): bool => $providers->sellsPackages($server))?->name);
+        $this->servers = new BuilderServers('custom_servers', 'custom.servers', 'سرورها', self::SERVERS_MOST, static function (array $ids) use ($providers): ?string {
+            foreach (Server::query()->whereKey($ids)->orderBy('sort')->orderBy('id')->get() as $server) {
+                $why = CustomServices::never($server, $providers);
+                if ($why !== null) {
+                    return sprintf('«%s»: %s', $server->name, $why);
+                }
+            }
+
+            return null;
+        });
     }
 
     public function groups(): array

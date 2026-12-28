@@ -101,9 +101,12 @@ final class PanelProbeCommand extends Command
             ['Disk' => (int) $status['disk_total'] === 0 && (int) $status['disk_used'] === 0 ? 'not reported' : Helper::formatMemory((int) $status['disk_used']) . ' / ' . Helper::formatMemory((int) $status['disk_total'])],
         ]));
 
+        $can = $this->providers->find($driver)?->capabilities();
         $io->section('Inbounds');
         if ($probe['inbounds'] === null) {
             $io->warning('The panel could not list them.');
+        } elseif ($can !== null && !$can->inbounds) {
+            $io->writeln('None to pick from: a server on this panel is sold whole.');
         } elseif ($probe['inbounds'] === []) {
             $io->warning('None on this panel yet.');
         } else {
@@ -120,7 +123,8 @@ final class PanelProbeCommand extends Command
         $io->section('Subscription server');
         $io->writeln(match ($probe['serves_subscriptions']) {
             true => 'Serving links.',
-            false => 'Off: customers would get no link, so the server could not be sold.',
+            // A panel that has no links at all (Capabilities::$delivery) sells by what it has instead.
+            false => $can !== null && !$can->delivery->link() ? 'This panel has none: customers get ' . ($can->delivery->credentials() ? 'a username and password.' : 'their configs.') : 'Off: customers would get no link, so the server could not be sold.',
             null => 'Could not be asked.',
         });
 

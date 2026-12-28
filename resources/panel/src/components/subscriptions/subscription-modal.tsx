@@ -6,6 +6,7 @@ import { DetailFooter, DetailModal, useSubjectGone } from '@/components/detail-m
 import { Fact, FactList } from '@/components/fact-list'
 import { OperationsSection, useOperations, type OperationAlternative, type OperationSpec } from '@/components/operations'
 import { StatusBadge } from '@/components/status-badge'
+import { ConfigFileRow } from '@/components/subscriptions/config-file-row'
 import { ExtendForm } from '@/components/subscriptions/extend-form'
 import { LeaveRefund, refundAmount, refundDefaults, RefundPart, type RefundDraft } from '@/components/subscriptions/refund-part'
 import { BUILT, PLAN_AT_RENEWAL } from '@/components/subscriptions/service-plan'
@@ -20,7 +21,7 @@ import { api, ApiError } from '@/lib/api'
 import type { ServiceCredentials, SubscriptionMeter, SubscriptionRefundQuoteResponse, SubscriptionRow } from '@/lib/api-types'
 import { useMainShop } from '@/lib/auth'
 import { copyText } from '@/lib/clipboard'
-import { configProtocol, configsText, configTitle, DELIVERY_LABELS, handsConfigs, handsCredentials, handsLink, type Delivery } from '@/lib/config-links'
+import { configProtocol, configsText, configTitle, DELIVERY_LABELS, handsConfigs, handsCredentials, handsLink, isConfigFile, linksAmong, type Delivery } from '@/lib/config-links'
 import { idLabel, isolate } from '@/lib/direction'
 import { messageOf } from '@/lib/failure'
 import { formatBytes, formatDate, formatDevices, formatDuration, formatMoney, formatNumber, timeAgo } from '@/lib/format'
@@ -435,16 +436,17 @@ function LinkBox({ link, dead, delivery, syncable }: { link: string | null; dead
 
 /**
  * The client's configs, for a server that hands them to its customers: each under its name and protocol, a click selects
- * it, its button copies it; all of them at once beside the title (a line each, as an app imports them). Configs never
- * read — or not now — are said to be so, pointing at «به‌روزرسانی از پنل», which reads them, where the service offers it
- * (`syncable`); a gone service's are marked dead, and one gone before they were read says so.
+ * it, its button copies it; all the links at once beside the title (a line each, as an app imports them). One that is a
+ * file is offered as the file and its text (ConfigFileRow), never as its line. Configs never read — or not now — are said
+ * to be so, pointing at «به‌روزرسانی از پنل», which reads them, where the service offers it (`syncable`); a gone
+ * service's are marked dead, and one gone before they were read says so.
  */
 function ConfigsBox({ configs, dead, syncable }: { configs: string[] | null; dead: boolean; syncable: boolean }) {
   return (
     <div className="grid gap-1.5">
       <div className="flex min-h-7 items-center justify-between gap-2">
         <span className="text-footnote text-muted-foreground">کانفیگ‌ها{configs !== null && configs.length > 0 && ` (${formatNumber(configs.length)})`}</span>
-        {!dead && configs !== null && configs.length > 1 && (
+        {!dead && configs !== null && linksAmong(configs).length > 1 && (
           <Button size="sm" variant="ghost" icon={Copy} onClick={() => void copyText(configsText(configs), 'همه کانفیگ‌ها کپی شد')}>
             کپی همه
           </Button>
@@ -460,28 +462,32 @@ function ConfigsBox({ configs, dead, syncable }: { configs: string[] | null; dea
         </div>
       ) : (
         <ul className="grid max-h-80 gap-1.5 overflow-y-auto">
-          {configs.map((config, index) => (
-            <li key={`${index}:${config}`} className="flex items-center gap-2 rounded-lg border border-border bg-fill p-2 ps-3">
-              <span className="grid min-w-0 flex-1 gap-0.5">
-                <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
-                  <bdi className="truncate">{configTitle(config, index)}</bdi>
-                  {configProtocol(config) !== '' && (
-                    <span dir="ltr" className="shrink-0">
-                      · {configProtocol(config)}
-                    </span>
-                  )}
+          {configs.map((config, index) =>
+            isConfigFile(config) ? (
+              <ConfigFileRow key={`${index}:${config}`} config={config} index={index} dead={dead} />
+            ) : (
+              <li key={`${index}:${config}`} className="flex items-center gap-2 rounded-lg border border-border bg-fill p-2 ps-3">
+                <span className="grid min-w-0 flex-1 gap-0.5">
+                  <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+                    <bdi className="truncate">{configTitle(config, index)}</bdi>
+                    {configProtocol(config) !== '' && (
+                      <span dir="ltr" className="shrink-0">
+                        · {configProtocol(config)}
+                      </span>
+                    )}
+                  </span>
+                  <span dir="ltr" className={cn('line-clamp-2 text-footnote break-all select-all', dead && 'text-muted-foreground')}>
+                    {config}
+                  </span>
                 </span>
-                <span dir="ltr" className={cn('line-clamp-2 text-footnote break-all select-all', dead && 'text-muted-foreground')}>
-                  {config}
-                </span>
-              </span>
-              {!dead && (
-                <Button size="sm" variant="secondary" icon={Copy} aria-label={`کپی ${configTitle(config, index)}`} onClick={() => void copyText(config, 'کانفیگ کپی شد')}>
-                  کپی
-                </Button>
-              )}
-            </li>
-          ))}
+                {!dead && (
+                  <Button size="sm" variant="secondary" icon={Copy} aria-label={`کپی ${configTitle(config, index)}`} onClick={() => void copyText(config, 'کانفیگ کپی شد')}>
+                    کپی
+                  </Button>
+                )}
+              </li>
+            ),
+          )}
         </ul>
       )}
       {dead && configs !== null && configs.length > 0 && <span className="text-footnote text-muted-foreground">این کانفیگ‌ها دیگر کار نمی‌کنند.</span>}

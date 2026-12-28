@@ -47,35 +47,98 @@ final class SecretMask
     }
 
     /**
-     * The ways a service may write `$secret` back: in a URL (rawurlencode, urlencode — a query, a redirect's Location —,
-     * and encoded twice, in an address inside another: `/login?next=…`), in JSON text (its escapes, `\/` among them, and
-     * Go's `\u0026` for `&` — a page quoting a request), in HTML (its entities, the quotes' in each spelling, Go's `&#43;`
-     * for `+`) and in base64 (a header it quotes), either alphabet's.
+     * The ways a service may write `$secret` back, each with those of its language's writers that differ:
+     *
+     * - in a URL (inUrl()), and encoded twice, in an address inside another: `/login?next=…`;
+     * - in JSON text (inJson()) — a page quoting a request —, and that as a page prints it;
+     * - in HTML (inHtml());
+     * - in XML text (`&`, `<` and `>` as entities, the quotes left — an XML-RPC request a fault quotes —), and that again
+     *   as a page prints it;
+     * - as Python prints a value (repr(): a backslash doubled, a `'` escaped or left);
+     * - in base64 (a header it quotes), either alphabet's, padded or not — and a secret that is base64 itself (HTTP Basic's
+     *   login) without its padding.
      *
      * @return list<string>
      */
     private static function written(string $secret): array
     {
-        $html = htmlspecialchars($secret, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401);
-        $numbered = str_replace(['&quot;', '&#039;'], ['&#34;', '&#39;'], $html);
-        $json = static fn(int $flags): string => substr((string) json_encode($secret, $flags | JSON_INVALID_UTF8_SUBSTITUTE), 1, -1);
+        $json = self::inJson($secret);
+        $xml = htmlspecialchars($secret, ENT_XML1 | ENT_NOQUOTES | ENT_SUBSTITUTE);
+        $base64 = base64_encode($secret);
 
         return [
-            rawurlencode($secret),
-            urlencode($secret),
+            ...self::inUrl($secret),
             rawurlencode(rawurlencode($secret)),
+            ...$json,
+            ...array_merge(...array_map(self::inHtml(...), $json)),
+            ...self::inHtml($secret),
+            $xml,
+            ...self::inHtml($xml),
+            str_replace('\\', '\\\\', $secret),
+            str_replace(['\\', "'"], ['\\\\', "\\'"], $secret),
+            $base64,
+            rtrim($base64, '='),
+            rtrim(strtr($base64, '+/', '-_'), '='),
+            preg_match('~\A(?:[A-Za-z0-9+/]{4})+[A-Za-z0-9+/]{2,3}={1,2}\z~', $secret) === 1 ? rtrim($secret, '=') : $secret,
+        ];
+    }
+
+    /**
+     * `$text` percent-encoded: everything but letters, digits and `-_.~` (rawurlencode); a query's (urlencode, `+` for a
+     * space); JavaScript's encodeURIComponent, which leaves `!'()*`; Python's quote, which leaves `/`.
+     *
+     * @return list<string>
+     */
+    private static function inUrl(string $text): array
+    {
+        $encoded = rawurlencode($text);
+
+        return [
+            $encoded,
+            urlencode($text),
+            strtr($encoded, ['%21' => '!', '%27' => "'", '%28' => '(', '%29' => ')', '%2A' => '*']),
+            str_replace('%2F', '/', $encoded),
+        ];
+    }
+
+    /**
+     * `$text` inside a JSON string: PHP's (`\/`, letters beyond ASCII as `\u…` or left), Python's (`/` left, letters
+     * escaped), JavaScript's (both left) and Go's (`\u0026` for `&` too); and `\/` alone.
+     *
+     * @return list<string>
+     */
+    private static function inJson(string $text): array
+    {
+        $json = static fn(int $flags): string => substr((string) json_encode($text, $flags | JSON_INVALID_UTF8_SUBSTITUTE), 1, -1);
+
+        return [
+            $json(0),
+            $json(JSON_UNESCAPED_UNICODE),
+            $json(JSON_UNESCAPED_SLASHES),
+            $json(JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            $json(JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP),
+            str_replace('/', '\\/', $text),
+        ];
+    }
+
+    /**
+     * `$text` as a page prints it: its entities, the quotes' in each spelling or left, Go's `&#43;` for `+`.
+     *
+     * @return list<string>
+     */
+    private static function inHtml(string $text): array
+    {
+        $html = htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401);
+        $numbered = str_replace(['&quot;', '&#039;'], ['&#34;', '&#39;'], $html);
+
+        return [
             $html,
-            htmlspecialchars($secret, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5),
+            htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5),
+            htmlspecialchars($text, ENT_COMPAT | ENT_SUBSTITUTE | ENT_HTML401),
             str_replace('&#039;', '&#39;', $html),
             str_replace('&#039;', '&#x27;', $html),
             $numbered,
             str_replace('+', '&#43;', $numbered),
-            base64_encode($secret),
-            rtrim(strtr(base64_encode($secret), '+/', '-_'), '='),
-            str_replace('/', '\\/', $secret),
-            $json(0),
-            $json(JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
-            $json(JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP),
         ];
     }
 }

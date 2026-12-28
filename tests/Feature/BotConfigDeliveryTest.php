@@ -10,6 +10,8 @@ use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\Support\ConfigFile;
+use App\Modules\Rewards\Enums\GiftKind;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Api\Limits;
@@ -17,15 +19,20 @@ use App\Modules\Telegram\Handlers\PurchaseHandler;
 use App\Modules\Telegram\Handlers\SubscriptionHandler;
 use App\Modules\Telegram\Keyboard\Buttons;
 use App\Modules\Telegram\Messages;
+use App\Modules\Telegram\Models\TelegramSession;
 use App\Modules\Telegram\Notifications\ServiceCard;
+use App\Modules\Telegram\Qr\QrCard;
+use App\Modules\Telegram\Session\ChatSession;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\TelegramHtml;
 use App\Modules\Users\Models\User;
+use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Tests\BotTestCase;
 use Tests\Fakes\FakeProvider;
 use Tests\Support\FakeTelegram;
+use Tests\Support\GiftRows;
 
 /**
  * A server's «تحویل سرویس» decides what its customers are handed in the bot: the subscription link as before; its
@@ -33,11 +40,14 @@ use Tests\Support\FakeTelegram;
  * ends but never inside a config, with «کد QR کانفیگ‌ها» under them while the QR card is on —; or both: the link's card,
  * then the configs. Deliveries (a purchase, a move, a new link, a test) read the row only; the service screen's
  * «📄 کانفیگ‌ها» reads the row too, and asks the panel once when it has none. A link the customer is not handed is never
- * shown, nor drawn as a QR card.
+ * shown, nor drawn as a QR card. A config that is a file is named in those texts and comes as the file, then the QR code
+ * of its text — never as the line that carries it.
  */
 #[RequiresPhpExtension('gd')]
 final class BotConfigDeliveryTest extends BotTestCase
 {
+    use GiftRows;
+
     /** A VLESS config named «DE-1» — its `&` escaped in the HTML. */
     private const DE1 = 'vless://8f1c2a7e-4b3d-4e6f-9a10-2c5d7e9f1b3a@de.example.com:443?type=tcp&security=reality#DE-1';
 
@@ -46,6 +56,9 @@ final class BotConfigDeliveryTest extends BotTestCase
 
     /** A config without a name. */
     private const NAMELESS = 'ss://YWVzLTI1Ni1nY206cGFzcw@de4.example.com:8388';
+
+    /** The text of a config that is a file. */
+    private const WG = "[Interface]\nPrivateKey = bm90LWEtcmVhbC1rZXk=\nAddress = 10.8.0.2/32\n\n[Peer]\nPublicKey = c2VydmVyLWtleQ==\nEndpoint = vpn.example.com:51820\n";
 
     private User $user;
     private Plan $plan;
@@ -518,6 +531,223 @@ final class BotConfigDeliveryTest extends BotTestCase
         self::assertSame(['sendMessage'], $this->calls());
         self::assertStringNotContainsString('https://fake.test/sub/ali_2', $this->params(0)['text']);
         self::assertSame('', $this->service(ServiceCard::class)->values($kept)['subscription'], '%subscription% is empty for it');
+    }
+
+    public function testAConfigThatIsAFileArrivesAsTheFileThenTheCodeOfItsText(): void
+    {
+        $service = $this->owned('ali_1', [self::file('ali_1.conf')], link: null);
+        $payment = $this->settled($service, receiptMessage: 77);
+
+        $this->service(CustomerNotifier::class)->paymentSettled($payment);
+
+        self::assertSame(['sendMessage', 'sendDocument', 'sendPhoto'], $this->calls(), 'the words, the file, its code');
+        self::assertSame($this->delivered('ali_1', '📎 <b>ali_1.conf</b>'), $this->params(0)['text'], 'named, never its line');
+        self::assertSame([], $this->inlineKeyboard(0), 'its code comes by itself: no button for it');
+        self::assertSame('ali_1.conf', $this->params(1)['document']);
+        self::assertSame(self::WG, $this->telegram()->files(1)['document']);
+        self::assertSame(['ali_1.conf', 'config.jpg'], [$this->params(2)['caption'], $this->params(2)['photo']]);
+        self::assertSame($this->service(QrCard::class)->renderFile(self::WG), $this->telegram()->files(2)['photo'], 'the code of the text');
+        $kept = Notification::query()->sole()->text;
+        self::assertStringContainsString(self::keptFile('ali_1.conf'), $kept, 'the website: its name and where to get it');
+        self::assertStringNotContainsString('conf://', $kept);
+    }
+
+    public function testAConfigsTextSaysHowToTakeALinkAndHowAFile(): void
+    {
+        foreach ([BotText::PaySuccessConfigs, BotText::ConfigsFollowUp, BotText::ConfigsRequested, BotText::TestDeliveredConfigs] as $text) {
+            self::assertStringEndsWith('💡 برای کپی، روی کانفیگ بزنید؛ اگر کانفیگ فایل است، آن را در برنامه باز کنید.', $text->spec()->default, "{$text->value}: a file is named in bold, and a tap on its name copies nothing");
+        }
+    }
+
+    /** An account's `ssh://` link carries the password the shop keeps encrypted: the customer's chat has it, no notice does. */
+    public function testAnAccountsLinkIsOnTheServicesPageNotInTheNoticeNorTheEmail(): void
+    {
+        $mail = $this->mail();
+        $this->user = $this->webCustomer();
+        $links = array_map(static fn(int $port): string => "ssh://xp_sara:K7M2-secret@ssh.example.com:{$port}/#xp_sara", [22, 444]);
+        $service = $this->owned('xp_sara', [...$links, self::DE1], link: null);
+
+        $this->service(CustomerNotifier::class)->serviceMoved($service);
+
+        $kept = Notification::query()->sole()->text;
+        self::assertStringContainsString("xp_sara\n" . self::text(BotText::CredentialsKeptElsewhere) . "\n\n" . self::block(self::DE1, 'DE-1'), $kept, 'its name and where it is, once for the two ports; a config as ever');
+        self::assertSame(1, substr_count($kept, self::text(BotText::CredentialsKeptElsewhere)));
+        $email = $mail->to(self::WEB_EMAIL)[0] ?? self::fail('No email went.');
+        self::assertStringContainsString(self::text(BotText::CredentialsKeptElsewhere), (string) $email->getTextBody());
+        foreach ([$kept, (string) $email->getTextBody(), (string) $email->getHtmlBody()] as $written) {
+            self::assertStringNotContainsString('K7M2-secret', $written);
+            self::assertStringNotContainsString('ssh://', $written);
+        }
+        self::assertStringContainsString(self::block($links[1], 'xp_sara'), $this->service(ServiceCard::class)->delivery($service, BotText::ServiceMoved)->messages[0], 'in a chat, whole to copy');
+    }
+
+    public function testWhereAFileIsKeptIsTheShopsToRewordOrLeaveOut(): void
+    {
+        $service = $this->owned('ali_1', [self::file('ali_1.conf'), self::DE1], link: null);
+        $card = $this->service(ServiceCard::class);
+
+        $this->service(BotTexts::class)->save(BotText::ConfigFileKeptElsewhere, 'فایل %config_name% در سایت است.');
+        self::assertStringContainsString("فایل \u{200F}\u{2068}ali_1.conf\u{2069} در سایت است.\n\n" . self::block(self::DE1, 'DE-1'), $card->delivery($service, BotText::PaySuccess)->words);
+
+        $this->service(BotTexts::class)->save(BotText::ConfigFileKeptElsewhere, '');
+        self::assertSame($this->delivered('ali_1', self::block(self::DE1, 'DE-1')), $card->delivery($service, BotText::PaySuccess)->words, 'emptied: no line of it, nor its blank lines');
+    }
+
+    public function testAFileComesWithAPurchaseThatBroughtAGiftToo(): void
+    {
+        $service = $this->owned('ali_1', [self::file('ali_1.conf')], link: null);
+        $payment = $this->settled($service);
+        $offer = $this->giftOfferRow(items: [['kind' => GiftKind::Wallet, 'amount' => '20000']]);
+        $this->orderGiftRow($payment->order ?? self::fail('No order.'), $offer->items[0]);
+
+        $this->service(CustomerNotifier::class)->paymentSettled($payment);
+
+        self::assertSame(['sendMessage', 'sendDocument', 'sendPhoto'], $this->calls());
+        self::assertStringContainsString('۲۰٬۰۰۰ تومان', $this->params(0)['text'], 'the gift under the delivery');
+        self::assertSame(self::WG, $this->telegram()->files(1)['document']);
+    }
+
+    /** The file is what its app imports: the code not sent is one tap away, and nobody is told that the config is missing. */
+    public function testAFileWhoseCodeTelegramDoesNotTakeIsADeliveryStill(): void
+    {
+        $service = $this->owned('ali_1', [self::file('one.conf'), self::file('two.conf')], link: null);
+        foreach ([502 => 'Bad Gateway', 400 => 'Bad Request: PHOTO_INVALID_DIMENSIONS'] as $code => $refusal) {
+            $this->telegram()->reset();
+            $this->telegram()->on('sendPhoto', static fn(): Response => FakeTelegram::error($code, $refusal));
+
+            $this->service(ServiceCard::class)->deliver(self::TELEGRAM_ID, $service, BotText::PaySuccess);
+
+            self::assertSame(['sendMessage', 'sendDocument', 'sendPhoto', 'sendDocument', 'sendPhoto'], $this->calls(), "{$code}: the next file goes all the same, and no word but the delivery's own");
+            self::assertArrayNotHasKey(ChatSession::OWED, TelegramSession::of(self::TELEGRAM_ID)->data ?? [], 'nor owed a word');
+        }
+    }
+
+    public function testAllTheLinksComeWithTheFilesAfterThem(): void
+    {
+        $service = $this->owned('ali_1', [self::DE1, self::file('ali_1.conf')], link: null);
+
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($service->id, SubscriptionHandler::CONFIG_LINKS)));
+
+        self::assertSame(['editMessageText', 'sendDocument', 'sendPhoto', 'answerCallbackQuery'], $this->calls());
+        self::assertStringContainsString(self::block(self::DE1, 'DE-1') . "\n\n📎 <b>ali_1.conf</b>", $this->params(0)['text']);
+        self::assertSame(self::WG, $this->telegram()->files(1)['document']);
+    }
+
+    public function testLinksAndAFileTogetherGoEachItsOwnWay(): void
+    {
+        $service = $this->owned('ali_1', [self::DE1, self::file('ali_1.conf'), self::DE2], link: null);
+
+        $this->service(ServiceCard::class)->deliver(self::TELEGRAM_ID, $service, BotText::TestDelivered);
+
+        self::assertSame(['sendMessage', 'sendDocument', 'sendPhoto'], $this->calls());
+        self::assertStringContainsString(self::block(self::DE1, 'DE-1') . "\n\n📎 <b>ali_1.conf</b>\n\n" . self::block(self::DE2, '🇩🇪 DE-2'), $this->params(0)['text']);
+        self::assertSame([[$this->qrButton($service)]], $this->inlineKeyboard(0), 'the codes of the links');
+
+        // «کد QR کانفیگ‌ها»: a card of each, the file's by its text.
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($service->id, 'qr')));
+        self::assertSame(['answerCallbackQuery', 'sendMediaGroup'], $this->calls());
+        self::assertSame($this->service(QrCard::class)->renderFile(self::WG), $this->telegram()->files(1)['card1']);
+    }
+
+    public function testAFileComesAfterTheLinksCardAndWithoutItsCodeWhenTheCardIsOffOrItsTextIsTooLong(): void
+    {
+        $this->delivering('both');
+        $long = self::file('long.conf', self::ofLength(QrCard::FILE_TEXT_MOST + 1));
+        $service = $this->owned('ali_1', [$long]);
+
+        $this->service(ServiceCard::class)->deliver(self::TELEGRAM_ID, $service, BotText::PaySuccess);
+        self::assertSame(['sendPhoto', 'sendMessage', 'sendDocument'], $this->calls(), 'too long to scan: the file alone');
+
+        $service->update(['configs' => [self::file('fits.conf', self::ofLength(QrCard::FILE_TEXT_MOST))]]);
+        $this->telegram()->reset();
+        $this->service(ServiceCard::class)->deliver(self::TELEGRAM_ID, $service->refresh(), BotText::PaySuccess);
+        self::assertSame(['sendPhoto', 'sendMessage', 'sendDocument', 'sendPhoto'], $this->calls(), 'the longest that is scanned');
+
+        $this->withoutQr();
+        $service->update(['configs' => [self::file('ali_1.conf')]]);
+        $this->telegram()->reset();
+        $this->service(ServiceCard::class)->deliver(self::TELEGRAM_ID, $service->refresh(), BotText::PaySuccess);
+        self::assertSame(['sendMessage', 'sendMessage', 'sendDocument'], $this->calls());
+    }
+
+    public function testAFileTelegramRefusesLosesNeitherTheOthersNorTheWordOfIt(): void
+    {
+        $service = $this->owned('ali_1', [self::file('one.conf'), self::file('two.conf'), 'conf://AAAA#broken.conf'], link: null);
+        $this->telegram()->reply(['message_id' => 1]);
+        $this->telegram()->fail(400, 'Bad Request: file is refused');
+        $logs = $this->logs();
+
+        $this->service(ServiceCard::class)->deliver(self::TELEGRAM_ID, $service, BotText::PaySuccess);
+
+        self::assertSame(['sendMessage', 'sendDocument', 'sendDocument', 'sendPhoto', 'sendMessage'], $this->calls());
+        self::assertSame('two.conf', $this->params(2)['document']);
+        self::assertSame(self::text(BotText::ConfigsUnavailable), $this->params(4)['text'], 'said once, with where they are later');
+        self::assertTrue($logs->hasWarningThatContains("The config file one.conf of subscription {$service->id} was not sent: "));
+        self::assertTrue($logs->hasWarningThatContains("A config of subscription {$service->id} is no whole file"));
+        self::assertStringNotContainsString('conf://', implode("\n", $this->said()));
+    }
+
+    public function testTheConfigsButtonOpensAServicesOneFileAndSendsIt(): void
+    {
+        $service = $this->owned('ali_1', [self::file('ali_1.conf')], link: null);
+
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($service->id, 'configs')));
+
+        self::assertSame(['editMessageMedia', 'sendDocument', 'answerCallbackQuery'], $this->calls(), 'its code in place of the screen, the file under it');
+        $caption = json_decode($this->params(0)['media'], true)['caption'] ?? '';
+        self::assertStringContainsString('<code>' . rtrim(self::WG) . '</code>', $caption, 'its text to copy');
+        self::assertStringNotContainsString('conf://', $caption);
+        self::assertSame('ali_1.conf', $this->params(1)['document']);
+
+        // Back to the list: named, with its button, nothing sent again.
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($service->id, SubscriptionHandler::CONFIG_LIST)));
+        self::assertSame(['editMessageText', 'answerCallbackQuery'], $this->calls());
+        self::assertStringContainsString('📎 <b>ali_1.conf</b>', $this->params(0)['text']);
+        self::assertStringNotContainsString('conf://', $this->params(0)['text']);
+    }
+
+    public function testAFileOfTheListPastACaptionIsShownInWordsWithTheFileAndItsCodeUnder(): void
+    {
+        // The shop's own wording leaves a caption no room.
+        $this->service(BotTexts::class)->save(BotText::ConfigShown, str_repeat('راهنما ', 110) . '<code>%config%</code>');
+        $file = self::file('ali_1.conf', self::ofLength(QrCard::FILE_TEXT_MOST));
+        $service = $this->owned('ali_1', [self::DE1, $file], link: null);
+
+        $this->send($this->tap(SubscriptionHandler::configCallback($service->id, SubscriptionHandler::CONFIG, 1, $file)));
+
+        self::assertSame(['editMessageText', 'sendDocument', 'sendPhoto', 'answerCallbackQuery'], $this->calls());
+        self::assertStringNotContainsString('conf://', $this->params(0)['text']);
+        self::assertNotContains(SubscriptionHandler::configCallback($service->id, SubscriptionHandler::CONFIG_QR, 1, $file), $this->callbacks(0), 'its code came already');
+
+        // Too long to scan: its text and the file alone.
+        $long = self::file('long.conf', self::ofLength(1500));
+        $service->update(['configs' => [self::DE1, $long]]);
+        $this->send($this->tap(SubscriptionHandler::configCallback($service->id, SubscriptionHandler::CONFIG, 1, $long)));
+        self::assertSame(['editMessageText', 'sendDocument', 'answerCallbackQuery'], $this->calls());
+
+        // A line that holds no whole file is never shown as it is.
+        $broken = 'conf://AAAA#broken.conf';
+        $service->update(['configs' => [self::DE1, $broken]]);
+        $this->send($this->tap(SubscriptionHandler::configCallback($service->id, SubscriptionHandler::CONFIG, 1, $broken)));
+        self::assertSame(self::text(BotText::ConfigsUnavailable), $this->params(0)['text']);
+    }
+
+    /** What the website keeps of a config that is the file `$name`. */
+    private static function keptFile(string $name): string
+    {
+        return self::text(BotText::ConfigFileKeptElsewhere, ['config_name' => "\u{200F}\u{2068}{$name}\u{2069}"]);
+    }
+
+    /** A config file's text of exactly `$bytes`. */
+    private static function ofLength(int $bytes): string
+    {
+        return str_pad(self::WG . '# ', $bytes - 1, 'x') . "\n";
+    }
+
+    /** A config that is the file `$name` with `$text`, as its line. */
+    private static function file(string $name, string $text = self::WG): string
+    {
+        return ConfigFile::line($name, $text) ?? self::fail('No file to carry.');
     }
 
     /** The server's «تحویل سرویس» from now on. */

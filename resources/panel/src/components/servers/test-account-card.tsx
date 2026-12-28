@@ -10,10 +10,11 @@ import { Card, CardDescription, CardHeader, CardHeading, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
-import type { ServerTestAccount, ServerTestAccountRequest, ServerTestAccountResponse } from '@/lib/api-types'
+import type { ServerRow, ServerTestAccount, ServerTestAccountRequest, ServerTestAccountResponse } from '@/lib/api-types'
 import { formatBytes, formatDuration, MEGABYTE, wholeNumberOf } from '@/lib/format'
 import { TEST_SERVERS } from '@/lib/limits'
 import { queryKeys } from '@/lib/query-keys'
+import { NO_QUOTA_TEST, noQuota } from '@/lib/quota'
 import { useSettingsGroup } from '@/lib/use-settings-group'
 
 /** The card's address on the server page: the tests page's servers link here. */
@@ -30,15 +31,18 @@ const testAccountQuery = (id: number) =>
 
 /**
  * A server's free test accounts («اکانت تست»), saved apart from its connection: whether it gives them, a test's traffic
- * and hours, and whether the hours count from the first connection — or, on a server that sells fixed packages
- * (`packages`), that it gives none (TestServers::PACKAGE). Opened at `#test-account`, the page scrolls to it.
+ * and hours, and whether the hours count from the first connection — or, on a server that sells fixed packages or whose
+ * panel holds no traffic limit, that it gives none (TestServers::PACKAGE, NO_QUOTA). Opened at `#test-account`, the page
+ * scrolls to it.
  */
-export function TestAccountCard({ serverId, packages }: { serverId: number; packages: boolean }) {
-  const read = useQuery({ ...testAccountQuery(serverId), enabled: !packages })
+export function TestAccountCard({ server }: { server: Pick<ServerRow, 'id' | 'capabilities'> }) {
+  const serverId = server.id
+  const none = server.capabilities.packages === true ? 'این سرور پکیجی است؛ اکانت تست روی آن ساخته نمی‌شود.' : noQuota(server.capabilities) ? NO_QUOTA_TEST : null
+  const read = useQuery({ ...testAccountQuery(serverId), enabled: none === null })
   const failure = useReadFailure(read)
   const ref = useRef<HTMLDivElement>(null)
   const { hash } = useLocation()
-  const drawn = packages || read.data !== undefined
+  const drawn = none !== null || read.data !== undefined
 
   // The card loads after the page: the browser's own jump to the fragment came before it was there.
   useEffect(() => {
@@ -47,12 +51,12 @@ export function TestAccountCard({ serverId, packages }: { serverId: number; pack
 
   return (
     <div id={ANCHOR} ref={ref}>
-      {packages ? (
+      {none !== null ? (
         <Card>
           <CardHeader>
             <CardHeading>
               <CardTitle className="text-heading">اکانت تست</CardTitle>
-              <CardDescription>این سرور پکیجی است؛ اکانت تست روی آن ساخته نمی‌شود.</CardDescription>
+              <CardDescription>{none}</CardDescription>
             </CardHeading>
           </CardHeader>
         </Card>

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
 use App\Modules\Providers\Enums\Delivery;
+use App\Modules\Providers\Support\ConfigFile;
+use App\Modules\Telegram\Admin\Door\ApiFile;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
@@ -27,19 +29,20 @@ use App\Support\Text;
 /**
  * One service (the panel's service dialog, GET /subscriptions/{id}): its summary card as of the panel's last answer
  * (who, plan, server, devices, renewal, moments), its traffic and its time each with a bar of what is used, its link —
- * tapped or «📋 کپی لینک», copied — and its configs and its username and password (each copied by its button) as its
- * server delivers them («تحویل سرویس»), and every operation its state allows (`actions`): «📥 به‌روزرسانی از پنل»,
- * «🎁 افزایش زمان و حجم» (ExtendScreen), switch it off (asked first, a note for the customer or none) or on, move it to
- * another server (a server picked, asked first; a previous server that does not answer asks whether to move without
- * it), hand it to another customer (their Telegram id, whom it names shown before anything is sent) and delete it —
- * asked first, with what would go back to the customer's wallet (SubscriptionRefund). On the seat's own service
- * (Customer::own()) only «📥 به‌روزرسانی از پنل» and the link are offered: the rest is another admin's. A service the
- * wallet pays as it is used («پرداخت به ازای مصرف») shows its meter in place of its traffic and time (ServiceMeter) and
- * is never extended nor handed over (its `actions` say so); its delete gives nothing back and never leaves its client.
+ * tapped or «📋 کپی لینک», copied — and its configs (one that is a file by its name, with a button that sends it) and
+ * its username and password (each copied by its button) as its server delivers them («تحویل سرویس»), and every
+ * operation its state allows (`actions`): «📥 به‌روزرسانی از پنل», «🎁 افزایش زمان و حجم» (ExtendScreen), switch it off
+ * (asked first, a note for the customer or none) or on, move it to another server (a server picked, asked first; a
+ * previous server that does not answer asks whether to move without it), hand it to another customer (their Telegram
+ * id, whom it names shown before anything is sent) and delete it — asked first, with what would go back to the
+ * customer's wallet (SubscriptionRefund). On the seat's own service (Customer::own()) only «📥 به‌روزرسانی از پنل» and
+ * the link are offered: the rest is another admin's. A service the wallet pays as it is used («پرداخت به ازای مصرف»)
+ * shows its meter in place of its traffic and time (ServiceMeter) and is never extended nor handed over (its `actions`
+ * say so); its delete gives nothing back and never leaves its client.
  *
- * Actions (each with the service's id): `sy`, `en`, `di` (asks) → `dig` | `din`; `mv` (servers; page) → `mvs` (server:
- * asks) → `mvg` (server) → `mvl` (server: without the previous one); `tr` (asks the id) → `trg` (Telegram id); the
- * delete's, SubscriptionRefund::ACTIONS.
+ * Actions (each with the service's id): `cf` (the place of a config that is a file: sends it), `sy`, `en`, `di` (asks)
+ * → `dig` | `din`; `mv` (servers; page) → `mvs` (server: asks) → `mvg` (server) → `mvl` (server: without the previous
+ * one); `tr` (asks the id) → `trg` (Telegram id); the delete's, SubscriptionRefund::ACTIONS.
  */
 final class SubscriptionScreen extends BaseScreen
 {
@@ -63,6 +66,9 @@ final class SubscriptionScreen extends BaseScreen
      */
     private const CONFIGS_MOST = 2000;
 
+    /** The most configs that are files the screen has a button for: the rest are in the panel. */
+    private const FILES_MOST = 10;
+
     /** The username and password's section, in a word. */
     private const CREDENTIALS = '🔐';
 
@@ -80,6 +86,8 @@ final class SubscriptionScreen extends BaseScreen
     {
         $id = self::id($args);
         switch ($action) {
+            case 'cf':
+                return $this->sendFile($admin, $id, $args);
             case 'sy':
                 $service = self::row($admin->api->post("/subscriptions/{$id}/sync"));
                 if (($service['status'] ?? '') === 'deleted') {
@@ -169,6 +177,70 @@ final class SubscriptionScreen extends BaseScreen
             'tr' => $this->recipient($admin, $id, $answer->text()),
             default => $this->show($admin, $args),
         };
+    }
+
+    /**
+     * A config of the service that is a file, sent under the screen (button `cf`: its place, and a mark of the config
+     * and the customer it was drawn for) — while the service still offers it as the button did: one changed or handed to
+     * another customer since, or a service gone from its panel, is said so, the screen drawn again as it is now.
+     *
+     * @param list<string> $args
+     */
+    private function sendFile(Admin $admin, int $id, array $args): View
+    {
+        $service = self::service($admin, $id);
+        $config = (self::kept($service) ?? [])[self::id($args, 1)] ?? '';
+        if (($service['status'] ?? '') === 'deleted') {
+            $admin->alert(Words::CHANGED_SINCE);
+        } elseif ($admin->stillAbout($args, $config, self::customerId($service))) {
+            $file = ConfigFile::read($config);
+            if ($file !== null && $admin->send(new ApiFile($file->text, 'text/plain', $file->name), 'کانفیگ سرویس ' . Fmt::e(self::name($service)))) {
+                $admin->notice('📎 فایل ' . Text::isolated($file->name) . ' فرستاده شد');
+            }
+        }
+
+        return $this->view($admin, $service);
+    }
+
+    /**
+     * The customer whose service it is.
+     *
+     * @param array<string, mixed> $service
+     */
+    private static function customerId(array $service): int
+    {
+        return (int) (Json::part($service, 'user')['id'] ?? 0);
+    }
+
+    /**
+     * The service's configs as last read from its panel; null when they never were.
+     *
+     * @param array<string, mixed> $service
+     * @return list<string>|null
+     */
+    private static function kept(array $service): ?array
+    {
+        return is_array($service['configs'] ?? null) ? array_values(array_filter($service['configs'], is_string(...))) : null;
+    }
+
+    /**
+     * A button for each config that is a file, FILES_MOST at most: it sends the file — marked with the config and the
+     * customer whose it is.
+     *
+     * @param list<string> $configs
+     * @return list<Button>
+     */
+    private static function fileButtons(int $id, int $customer, array $configs): array
+    {
+        $buttons = [];
+        foreach ($configs as $i => $config) {
+            $file = ConfigFile::read($config);
+            if ($file !== null && count($buttons) < self::FILES_MOST) {
+                $buttons[] = Button::to('📎 دریافت فایل ' . Text::isolated(Fmt::cut($file->name, 30)), self::ID, 'cf', $id, $i)->about($config, $customer);
+            }
+        }
+
+        return $buttons;
     }
 
     /**
@@ -376,9 +448,10 @@ final class SubscriptionScreen extends BaseScreen
 
     /**
      * The service's configs as last read from its panel (HTML lines): each copyable, its name over it as the customer
-     * reads it (ServiceCard::configName()), as many as CONFIGS_MOST holds and how many more — or, the first already too
-     * long for it, how many there are —; or that none were read yet (a gone service's, never will be), or the panel gave
-     * none. A gone service's work no more.
+     * reads it (ServiceCard::configName()) — one that is a file by its name alone, its button sends it (fileButtons())
+     * —, as many as CONFIGS_MOST holds and how many more — or, the first already too long for it, how many there are —;
+     * or that none were read yet (a gone service's, never will be), or the panel gave none. A gone service's work no
+     * more.
      *
      * @param list<string>|null $configs
      * @return list<string>
@@ -396,7 +469,7 @@ final class SubscriptionScreen extends BaseScreen
         $used = 0;
         foreach ($configs as $i => $config) {
             $name = ServiceCard::configName($config);
-            $line = ($name === null ? '' : Fmt::e($name) . "\n") . Fmt::code($config);
+            $line = ConfigFile::is($config) ? '📎 فایل ' . Text::isolated(Fmt::e($name ?? '')) : ($name === null ? '' : Fmt::e($name) . "\n") . Fmt::code($config);
             if ($used + mb_strlen($line) > self::CONFIGS_MOST) {
                 $lines[] = $i === 0
                     ? Fmt::number(count($configs)) . ' کانفیگ دارد که در این صفحه جا نمی‌شود؛ در پنل مدیریت دیده می‌شود.'
@@ -489,7 +562,7 @@ final class SubscriptionScreen extends BaseScreen
             'شماره' => Fmt::id($id),
         ]);
         $delivery = Delivery::of($service['delivery'] ?? null);
-        $configs = is_array($service['configs'] ?? null) ? array_values(array_filter($service['configs'], is_string(...))) : null;
+        $configs = self::kept($service);
         $charges = 0;
         if ($metered) {
             $charges = ServiceMeter::section($admin, $view, $service);
@@ -535,6 +608,7 @@ final class SubscriptionScreen extends BaseScreen
             $dead ? null : Button::copy(Words::copy('نام کاربری'), $credentials['username'] ?? ''),
             $dead ? null : Button::copy(Words::copy('رمز'), $credentials['password'] ?? ''),
         );
+        $view->grid(1, ...$dead ? [] : self::fileButtons($id, self::customerId($service), $configs ?? []));
         $view->row($charges > 0 ? Button::to(UsageChargesScreen::TITLE . ' (' . Fmt::number($charges) . ')', UsageChargesScreen::ID, Nav::SHOW, $id) : null);
         $view->row(...Sales::customerButtons(Json::part($service, 'user')));
         $view->row($admin->link(Icons::SERVERS . ' سرور ' . Fmt::name((string) ($server['name'] ?? '')), ServerScreen::ID, Nav::SHOW, (int) ($server['id'] ?? 0)));

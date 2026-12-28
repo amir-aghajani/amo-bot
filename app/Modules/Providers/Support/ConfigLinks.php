@@ -11,7 +11,8 @@ use App\Modules\Providers\DTO\ClientLink;
  * link per line of any `scheme://` but a web address (vless, vmess, trojan, ss, hysteria2, tuic, anytls, wireguard … —
  * the shop builds none itself), without the panel's own notes — comment lines, subscription addresses and the links
  * that install one in an app, and the pseudo-configs panels mix in to show a remark (Rebecca's host `x`, a loopback or
- * documentation address, port 0 or 1) —, in UTF-8, each at most MAX_LENGTH long, MOST of them.
+ * documentation address, port 0 or 1) — and without a file's line (ConfigFile), which only the shop writes, in UTF-8,
+ * each at most MAX_LENGTH long, MOST of them.
  */
 final class ConfigLinks
 {
@@ -35,7 +36,9 @@ final class ConfigLinks
     /**
      * The configs among `$lines`, in order: trimmed, a remark's spaces percent-encoded (remarked()), comment lines (`#…`),
      * bytes that are no UTF-8 text and anything that is no link left out, the pseudo-configs left out, the same link
-     * once. What it gives, cleaned again, comes back as it is.
+     * once. What it gives, cleaned again, comes back as it is. A `conf://` line among them is left out too: a connector
+     * whose panel hands out files makes their lines itself (ConfigFile::line()), so one that a panel lists is a file of
+     * nobody knows what, which the shop's bot would send its customers.
      *
      * @param iterable<mixed> $lines
      * @return list<string>
@@ -54,7 +57,7 @@ final class ConfigLinks
             }
             // A web address is a subscription (a panel's own, or an outside one), never a config; nor is a link that
             // installs one in an app.
-            if (preg_match('~^https?://~i', $link) === 1 || self::installs($link) || self::isPseudo($link) || in_array($link, $configs, true)) {
+            if (preg_match('~^https?://~i', $link) === 1 || ConfigFile::is($link) || self::installs($link) || self::isPseudo($link) || in_array($link, $configs, true)) {
                 continue;
             }
             $configs[] = $link;

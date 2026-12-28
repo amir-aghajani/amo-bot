@@ -12,7 +12,7 @@ final readonly class KeptGift
      * @param int $shop The shop of the service
      * @param int $service The service it goes to; 0 for a prize that goes to none (Toman, a plan), and for a free test's
      *                     client, whose service is not recorded yet
-     * @param string $kind GiftFor's, or KeptGifts::TEST
+     * @param string $kind GiftFor's, KeptGifts::TEST or KeptGifts::PERIOD
      * @param int $id The spin's, the winner's, the grant part's or the test's
      * @param bool $unsure Whether nobody can say if the panel took it
      * @param array<string, mixed> $values What it is of (GiftFor::$besides); once it is being sent, the change as an order

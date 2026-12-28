@@ -52,6 +52,7 @@ final class ClientLinkTest extends TestCase
             ],
             'Shadowsocks, the old all-base64 form' => ['ss://' . base64_encode('aes-256-gcm:Legacy-Pass-1@de.example.com:8388') . '#Ali', ['Legacy-Pass-1']],
             'a value given twice is kept once' => ['tuic://pass-word-1:pass-word-1@de.example.com:443', ['pass-word-1:pass-word-1', 'pass-word-1']],
+            'an SSH account: the two together, and each half long enough to be kept' => ['ssh://amir_1:Sh4dow-Pass@vpn.example.com:22#amir_1', ['amir_1:Sh4dow-Pass', 'Sh4dow-Pass']],
         ];
     }
 
@@ -64,6 +65,16 @@ final class ClientLinkTest extends TestCase
         self::assertNotNull($link);
         self::assertSame($credentials, $link->credentials);
         self::assertSame([], $link->tokens, 'a config is no subscription link');
+    }
+
+    /** An account's sign-in is kept encrypted, so its link is told apart from a config whose id or key is made for it alone. */
+    public function testAnSshLinkIsAnAccountsSignInAndNoOtherConfigIs(): void
+    {
+        self::assertTrue(ClientLink::isAccount('ssh://amir_1:Sh4dow-Pass@vpn.example.com:22/#amir_1'));
+        self::assertTrue(ClientLink::isAccount('SSH://amir_1:p@vpn.example.com:22'), 'in either case, its password however short');
+        foreach (['ss://YWVzOnB3@de.example.com:8388', 'trojan://pass-word-1@de.example.com:443#ssh://x', 'conf://W0ludGVyZmFjZV0#a.conf', 'https://sub.example.com/sub/abc', ''] as $other) {
+            self::assertFalse(ClientLink::isAccount($other), $other);
+        }
     }
 
     public function testASubscriptionLinkCarriesItsLastTwoPathPartsTheLastFirst(): void
@@ -142,6 +153,28 @@ final class ClientLinkTest extends TestCase
         self::assertNull(ClientLink::find('trojan://' . $longest . 'a@de.example.com:443'), '513');
 
         self::assertSame(['short:pass-word-1', 'pass-word-1'], ClientLink::find('tuic://short:pass-word-1@de.example.com:443')?->credentials, 'a short piece goes, the rest stays');
+    }
+
+    /** A panel whose link names its client beside the token: the name may be short, the token is what a panel mints. */
+    public function testASubscriptionLinksLastTwoPartsAreAlsoKeptBesideEachOther(): void
+    {
+        $token = 'k3yQ9xT2vK7bR1nY5sL8wD4f';
+
+        $named = ClientLink::find("https://sub.example.com/sub/{$token}/amir_1");
+        self::assertSame([$token], $named?->tokens, 'the short name is no token: a guess of it finds no one');
+        self::assertSame([[$token, 'amir_1']], $named->pairs, 'but it stands beside the token, in the link\'s order');
+
+        self::assertSame([['amir_1', $token]], ClientLink::find("https://sub.example.com/sub/amir_1/{$token}")?->pairs);
+        self::assertSame([['sub', $token]], ClientLink::find("https://sub.example.com/sub/{$token}")?->pairs, 'whatever stands before a lone token');
+        self::assertSame([], ClientLink::find("https://sub.example.com/{$token}")?->pairs, 'one part is no pair');
+        self::assertNull(ClientLink::find('https://sub.example.com/sub/amir_1'), 'two short parts: nothing a panel minted');
+        self::assertSame([], ClientLink::find('https://sub.example.com/sub/' . str_repeat('a', 600) . "/{$token}")?->pairs, 'a part longer than any panel\'s value');
+        self::assertSame(
+            [[$token, 'amir_1'], ['amir_2', '0123456789abcdef']],
+            ClientLink::find("https://a.example.com/sub/{$token}/amir_1 https://b.example.com/sub/amir_2/0123456789abcdef")?->pairs,
+            'every link of the message',
+        );
+        self::assertSame([], ClientLink::find('vless://0b7f6c2e-5d1a-4c3b-9e8f-1a2b3c4d5e6f@vpn.example.com:443#de')?->pairs, 'a config has none');
     }
 
     public function testNothingUsableIsNoLink(): void

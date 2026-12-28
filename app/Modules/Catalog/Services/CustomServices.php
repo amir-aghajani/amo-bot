@@ -50,6 +50,11 @@ final class CustomServices
     public const SERVER_UNAVAILABLE = 'این سرور برای سرویس دلخواه در دسترس نیست.';
     /** A server that sells fixed packages (Capabilities::$packages): a built service's terms are the customer's, never its panel's. */
     public const PACKAGE = 'این سرور پکیجی است؛ سرویس دلخواه روی آن ساخته نمی‌شود.';
+    /**
+     * A server whose panel holds no client to a traffic limit (Capabilities::$quota): a built service always has one. The
+     * owner's words (never()); the panels' copy (lib/quota.ts) is held to it.
+     */
+    public const NO_QUOTA = 'پنل این سرور حجم را محدود نمی‌کند؛ سرویس دلخواه روی آن ساخته نمی‌شود.';
 
     public function __construct(
         private readonly CustomServiceSettings $settings,
@@ -57,6 +62,16 @@ final class CustomServices
         private readonly ProviderRegistry $providers,
         private readonly SellingCurrencies $currencies,
     ) {}
+
+    /** Why no service is ever built on the server, whatever its state: PACKAGE or NO_QUOTA; null when one may be. */
+    public static function never(Server $server, ProviderRegistry $providers): ?string
+    {
+        return match (true) {
+            $providers->sellsPackages($server) => self::PACKAGE,
+            !$providers->holdsQuota($server) => self::NO_QUOTA,
+            default => null,
+        };
+    }
 
     /** What the tiers are written in (CustomServiceSettings::currency()). */
     public function currency(): Currency
@@ -72,7 +87,8 @@ final class CustomServices
 
     /**
      * The servers a customer may build on now, in the servers' order: the builder's that can take a client
-     * (ServerSelector::wholeServer()) and sell no fixed packages. None while the builder is not switched on and priced.
+     * (ServerSelector::wholeServer()) and on which one may be built at all (never()). None while the builder is not
+     * switched on and priced.
      *
      * @return list<Server>
      */
@@ -84,14 +100,15 @@ final class CustomServices
         }
         $servers = Server::query()->whereKey($ids)->withCount(Server::activeServicesCount())->with('inbounds')->orderBy('sort')->orderBy('id')->get();
 
-        return array_values(array_filter($servers->all(), fn(Server $server): bool => !$this->providers->sellsPackages($server) && $this->selector->wholeServer($server) !== null));
+        return array_values(array_filter($servers->all(), fn(Server $server): bool => self::never($server, $this->providers) === null && $this->selector->wholeServer($server) !== null));
     }
 
     /**
      * The server the customer picked among servers(); with none named, the only one there is.
      *
      * @throws ValidationException 422 on `status` while nothing is offered; on `server_id` for none picked among several,
-     *                             or a server not on offer now (PACKAGE for one that sells fixed packages)
+     *                             or a server not on offer now — PACKAGE for one that sells packages, SERVER_UNAVAILABLE
+     *                             for any other: NO_QUOTA is the owner's to read, its panel nothing to a customer
      */
     public function server(?int $serverId): Server
     {

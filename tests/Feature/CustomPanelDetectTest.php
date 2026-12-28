@@ -616,11 +616,17 @@ final class CustomPanelDetectTest extends HttpTestCase
     {
         $known = $this->service(KnownPanels::class);
         self::assertInstanceOf(KnownPanels::class, $known);
-        $expected = ['3x-ui' => '3x-ui', 'guard' => 'guard', 'marzban' => 'marzban', 'nxpanel' => 'nxpanel', 'rebecca' => 'rebecca', 'remnawave' => 'remnawave', 'vpn-ui' => 'vpn-ui', 'w-ui' => 'w-ui', 'zagros' => 'zagros'];
+        $expected = ['3x-ui' => '3x-ui', 'eylandoo' => 'eylandoo', 'guard' => 'guard', 'marzban' => 'marzban', 'marzneshin' => 'marzneshin', 'nxpanel' => 'nxpanel', 'rebecca' => 'rebecca', 'remnawave' => 'remnawave', 'vpn-ui' => 'vpn-ui', 'w-ui' => 'w-ui', 'wg-easy' => 'wg-easy', 'wgdashboard' => 'wgdashboard', 'x-panel' => 'x-panel', 'zagros' => 'zagros'];
         foreach ($expected as $file => $key) {
             $connector = $known->recognize(ApiDescription::read((string) file_get_contents(__DIR__ . "/../Fixtures/{$file}-openapi.json")));
             self::assertSame($key, $connector['key'] ?? null, $file);
             self::assertNotSame('', $connector['label'] ?? '', $file);
+        }
+        // Marzneshin is Marzban's fork and signs in where Guard does: their routes alone tell the three apart.
+        foreach (['marzban', 'marzneshin', 'guard'] as $key) {
+            $document = json_decode((string) file_get_contents(__DIR__ . "/../Fixtures/{$key}-openapi.json"), true);
+            $document['info']['title'] = 'Panel';
+            self::assertSame($key, $known->recognize(ApiDescription::read((string) json_encode($document)))['key'] ?? null, "{$key}, untitled");
         }
         self::assertSame(['key' => 'marzban', 'label' => 'Marzban'], $known->recognize(ApiDescription::read((string) file_get_contents(__DIR__ . '/../Fixtures/marzban-openapi.json'))), "the driver's own label");
         foreach (['terms-panel.json', 'terms-panel-swagger2.json', 'package-panel.yaml', 'no-users.json'] as $file) {

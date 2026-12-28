@@ -23,7 +23,7 @@ export const USAGE_PRIZE = 'پلن «پرداخت به ازای مصرف» هد�
 const NO_PACKAGES = 'سرور پکیجی پلن «پرداخت به ازای مصرف» نمی‌فروشد.'
 
 /** Why a usage plan is not sold on a server whose panel does not switch a client off and on (ServerSelector::USAGE_NO_SWITCH). */
-const NO_SWITCH = 'پنل این سرور سرویس را خاموش و روشن نمی‌کند؛ پلن «پرداخت به ازای مصرف» روی آن فروخته نمی‌شود.'
+const NO_SWITCH = 'پنل این سرور سرویس را آن‌طور که «پرداخت به ازای مصرف» نیاز دارد خاموش و روشن نمی‌کند؛ این پلن روی آن فروخته نمی‌شود.'
 
 /**
  * Why a usage plan cannot be sold on the server — the save's own refusal, in its words: it sells packages, or its panel

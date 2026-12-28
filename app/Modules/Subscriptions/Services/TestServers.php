@@ -27,7 +27,7 @@ use Illuminate\Database\Eloquent\Collection;
  * test now: switched on for tests, able to take a client (ServerSelector::wholeServer()), and — in an agent's shop —
  * not kept from it by the owner (Bot::hiddenServerIds()), with a test's traffic left in the agent's pool; none whose test
  * would end past the last day the shop keeps (LocalTime::LAST_DAY), and none that sells fixed packages (a test's terms
- * are the shop's, which such a panel never takes).
+ * are the shop's, which such a panel never takes) or whose panel holds no traffic limit (a test always has one).
  */
 final class TestServers
 {
@@ -39,6 +39,12 @@ final class TestServers
 
     /** Tests switched on for a server that sells fixed packages (Capabilities::$packages). */
     public const PACKAGE = 'این سرور پکیجی است؛ اکانت تست روی آن ساخته نمی‌شود.';
+
+    /**
+     * … and for one whose panel holds no client to a traffic limit (Capabilities::$quota): a test always has one. The
+     * panels' copy (lib/quota.ts) is held to it.
+     */
+    public const NO_QUOTA = 'پنل این سرور حجم را محدود نمی‌کند؛ اکانت تست همیشه حجم محدود دارد، پس روی آن ساخته نمی‌شود.';
 
     public function __construct(
         private readonly ServerSelector $selector,
@@ -68,8 +74,9 @@ final class TestServers
 
     /**
      * Save the server's test terms (the owner's form: every refusal at once, under its field); tests are not switched on
-     * for a server that sells fixed packages. A card of settings on the server's row, no save of the server's own form: its
-     * `updated_at` stays, or that form open meanwhile would be refused (OpenedRow).
+     * for a server that sells fixed packages, or whose panel holds no traffic limit (never()). A card of settings on the
+     * server's row, no save of the server's own form: its `updated_at` stays, or that form open meanwhile would be
+     * refused (OpenedRow).
      *
      * @param array<string, mixed> $input
      * @throws ValidationException|SettingsChangedException
@@ -80,8 +87,9 @@ final class TestServers
             $server->setRawAttributes(Server::query()->lockForUpdate()->findOrFail($server->id)->getAttributes(), sync: true);
             OpenedSettings::askForm(self::form(), $input, self::kept($server));
             $values = self::form()->check($input, self::kept($server));
-            if ($values['test_enabled'] === true && $this->providers->sellsPackages($server)) {
-                throw ValidationException::on('test_enabled', self::PACKAGE);
+            $never = $values['test_enabled'] === true ? $this->never($server) : null;
+            if ($never !== null) {
+                throw ValidationException::on('test_enabled', $never);
             }
             Server::withoutTimestamps(static fn() => $server->forceFill([
                 'test_enabled' => $values['test_enabled'],
@@ -120,7 +128,7 @@ final class TestServers
         foreach ($servers->where('test_enabled', true)->withCount(Server::activeServicesCount())->with('inbounds')->orderBy('sort')->orderBy('id')->get() as $server) {
             $terms = TestTerms::of($server);
             // A test that would end past the last day the shop keeps (ServiceTerms::startsInTime()) is given nowhere.
-            $gives = ServiceTerms::startsInTime($terms->hours) && ($pool === null || $pool >= $terms->bytes) && !$this->providers->sellsPackages($server);
+            $gives = ServiceTerms::startsInTime($terms->hours) && ($pool === null || $pool >= $terms->bytes) && $this->never($server) === null;
             $inbounds = $gives ? $this->selector->wholeServer($server) : null;
             if ($inbounds !== null) {
                 $choices[] = ['server' => $server, 'terms' => $terms, 'inbounds' => $inbounds];
@@ -128,6 +136,16 @@ final class TestServers
         }
 
         return $choices;
+    }
+
+    /** Why the server gives no test whatever its state and terms: PACKAGE or NO_QUOTA; null when it may. */
+    private function never(Server $server): ?string
+    {
+        return match (true) {
+            $this->providers->sellsPackages($server) => self::PACKAGE,
+            !$this->providers->holdsQuota($server) => self::NO_QUOTA,
+            default => null,
+        };
     }
 
     private static function form(): Form

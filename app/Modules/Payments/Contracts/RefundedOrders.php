@@ -12,7 +12,8 @@ use App\Modules\Orders\Models\Order;
  * What a refund takes back of what its delivered order gave a service, before the money goes back: a purchase's service,
  * a renewal's or an extra's term and traffic, and the free services it came with (Rewards\Services\GiftRefunds). Payments
  * owns this interface and Subscriptions' RefundedDeliveries implements it, so the dependency runs one way — Payments names
- * no service (LayersTest holds it). A refusal, worded for whoever refunds, leaves the refund undone.
+ * no service (LayersTest holds it). A refusal, worded for whoever refunds, leaves the refund undone. An order never
+ * delivered gave nothing, unless its panel took it without the shop knowing (undelivered()).
  */
 interface RefundedOrders
 {
@@ -30,4 +31,13 @@ interface RefundedOrders
      * follows it (PaymentActions::allowed()).
      */
     public function refusal(Order $order): ?string;
+
+    /**
+     * Why a refund of an order whose delivery failed is refused for now — its service has on its panel, asked now, what
+     * the order was to give: it is to be delivered first, and then refunded —, worded for whoever refunds; null when there
+     * is nothing of it, or the panel cannot be asked, which is logged.
+     *
+     * @throws DomainRuleException the service is changing at this moment: nothing to refund yet
+     */
+    public function undelivered(Order $order): ?string;
 }

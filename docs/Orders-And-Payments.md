@@ -478,9 +478,19 @@ says it in figures: «این پرداخت 3.00 USD به نرخ هر USD ۱۰۰٬
 کش‌بکی که سفارش گرفته، یعنی ۲۸۵٬۰۰۰ تومان، به کیف پول مشتری برمی‌گردد …» — and that nothing goes back when the
 cashback took it all. The bot's refund question says the same.
 
-**An order never delivered** — paid, and its delivery failed or not begun — gave nothing, so nothing is taken back from its
-buyer, whatever it was for: the money alone goes back (a top-up's outside the shop, its wallet untouched). The question says
-so — «این سفارش تحویل نشده است، پس چیزی از مشتری پس گرفته نمی‌شود؛ بعد از بازپرداخت هم دیگر تحویل داده نمی‌شود.»
+**An order never delivered** — paid, and its delivery failed or not begun — gave nothing, so nothing is taken back from
+its buyer, whatever it was for: the money alone goes back (a top-up's outside the shop, its wallet untouched). The
+question says so — «این سفارش تحویل نشده است، پس چیزی از مشتری پس گرفته نمی‌شود؛ بعد از بازپرداخت هم دیگر تحویل داده
+نمی‌شود.» A renewal or an extra may have reached its panel all the same, though the shop could not tell. So the panel is
+asked first:
+
+- It has what the order gives: the refund is refused («تحویل این سفارش ناموفق مانده است، ولی زمان، حجم یا تعداد کاربر آن
+  روی پنل به سرویس اضافه شده است؛ …»). Press «تلاش دوباره برای تحویل» first, which gives nothing twice, then
+  refund: what it gave is taken back. A renewal of a service you switched off is not delivered while it is off, and the
+  refusal says so: switch the service on, which delivers the renewal by itself, refund, then switch it off again.
+- It does not have it: the refund goes through.
+- It cannot be asked: the refund goes through all the same — a dead server keeps nobody's money —, and the shop's log says
+  that the panel may still hold what was paid for. Look at the service on the panel once it is back.
 
 **The order's gifts go back with it.** The wallet credit they gave comes off what goes back, a free service is deleted and
 a code not used stops working; the question lists each one («هدیه‌های این سفارش») with what becomes of it, those that stay
@@ -551,6 +561,11 @@ refused — «این سرور پکیجی است؛ تمدید یا افزودنی
 
 A purchase on such a server is refunded as any: its service is deleted first.
 
+**A renewal that took a service from limited traffic to unlimited** is not refunded this way either while the service is
+on a server whose panel holds no traffic limit ([Servers](Servers.md#a-server-whose-panel-holds-no-traffic-limit)),
+since taking it back would bring the limit back: move the service to another server and refund again, or give the money
+back yourself.
+
 What "taken back" means, in detail:
 
 - **A reset gave only the difference.** A renewal that reset the time or the traffic gave only what it added to what it
@@ -577,8 +592,9 @@ What "taken back" means, in detail:
 - **Once.** What it gave is taken back once: a refund refused after it (decided meanwhile) takes nothing more the next
   time. A service support switched off stays off; one its panel switched off as it ran out runs again when what the
   refund gives back — what a reset had replaced — leaves it time and traffic.
-- **Nothing given, nothing taken.** One never delivered (its delivery failed) gave nothing, and nothing is taken back; a
-  service gone already has nothing to take back either.
+- **Nothing given, nothing taken.** One never delivered (its delivery failed) gave nothing, and nothing is taken back —
+  while its panel has it all the same, it is delivered first ([above](#refunds)); a service gone already has nothing to
+  take back either.
 
 **A service handed to another customer since** ([a transfer](Services.md#handing-a-service-to-another-customer)). A
 purchase, a renewal or an extra of it is refused, with nothing refunded or taken: it is someone else's now (a renewal a

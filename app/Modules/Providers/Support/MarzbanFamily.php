@@ -15,6 +15,7 @@ use App\Modules\Providers\Exceptions\UnexpectedResponseException;
  * What Marzban and its descendants — PasarGuard, Rebecca, Zagros — share: a user's shape in their answers (`username`,
  * `status`, `on_hold_expire_duration` …) and what the shop makes of it. Where one of them words a thing its own way — its
  * deadline, Rebecca's term and note, Zagros's term that never waits — its connector does, and hands it in.
+ * Marzneshin, a fork whose users are shaped otherwise, shares the rest: the note, a write's answer, a refusal's words.
  */
 final class MarzbanFamily
 {

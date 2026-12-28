@@ -20,7 +20,7 @@ final class Vars
     private const DAY = 86400;
 
     /** The traffic placeholders and the bytes each is counted in. */
-    private const TRAFFIC = ['traffic_bytes' => 1, 'traffic_kb' => 1024, 'traffic_mb' => 1024 ** 2, 'traffic_gb' => 1024 ** 3];
+    public const TRAFFIC = ['traffic_bytes' => 1, 'traffic_kb' => 1024, 'traffic_mb' => 1024 ** 2, 'traffic_gb' => 1024 ** 3];
 
     private const EXPIRE = ['expire_unix', 'expire_unix_ms', 'expire_iso', 'expire_date', 'expire_days'];
 

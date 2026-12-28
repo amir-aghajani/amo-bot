@@ -10,6 +10,7 @@ import type { AgentRow, ServersResponse } from '@/lib/api-types'
 import { useAppInfo } from '@/lib/app-info'
 import { RequireAuth } from '@/lib/auth'
 import { lazyPage } from '@/lib/lazy-page'
+import { noQuota } from '@/lib/quota'
 import {
   BotSettingsPage,
   BotTextsPage,
@@ -111,6 +112,7 @@ const ownerServers: ServerChoices = () =>
       unsellable_reason: server.unsellable_reason,
       active: server.counts.active_subscriptions,
       packages: server.capabilities.packages === true,
+      noQuota: noQuota(server.capabilities),
     })),
   )
 

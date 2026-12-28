@@ -22,12 +22,14 @@ use App\Modules\Auth\StaffGrant;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Exceptions\SellingSuspendedException;
 use App\Modules\Catalog\Exceptions\NoServerAvailableException;
+use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Metering\Enums\MeterState;
 use App\Modules\Metering\MeteredGates;
 use App\Modules\Metering\Services\MeteringSettings;
 use App\Modules\Metering\Services\UsageRollup;
 use App\Modules\Notifications\Services\CustomerNotifier;
+use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Exceptions\ServiceChangedHandsException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Providers\DTO\Capabilities;
@@ -37,6 +39,7 @@ use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
+use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Subscriptions\DTO\Gift;
 use App\Modules\Subscriptions\DTO\RefundQuote;
 use App\Modules\Subscriptions\Enums\SubscriptionAction;
@@ -124,6 +127,15 @@ final class SubscriptionActions
     public const PACKAGE_DAYS = 'این سرور پکیجی است؛ زمان به سرویس‌هایش اضافه نمی‌شود.';
     public const PACKAGE_EXTEND = 'این سرور پکیجی است؛ زمان و حجم به سرویس‌هایش اضافه نمی‌شود.';
 
+    /**
+     * Traffic for the services of a server whose panel holds no client to a limit (Capabilities::$quota), here, in a
+     * server's grant and on the bot's form of one. The panels' copy (lib/quota.ts) is held to it.
+     */
+    public const NO_QUOTA_TRAFFIC = 'پنل این سرور حجم را محدود نمی‌کند؛ حجم به سرویس‌هایش اضافه نمی‌شود.';
+
+    /** A move to such a server while a renewal by a plan with a traffic limit is not finished with (limitedRenewals()): the order's number. */
+    public const NO_QUOTA_OPEN_RENEWAL = "پنل این سرور حجم را محدود نمی‌کند و تمدید این سرویس با پلن حجم‌دار هنوز تمام نشده است (سفارش \u{200E}#%d)؛ اول آن سفارش را تمام یا لغو کنید، بعد سرویس را منتقل کنید.";
+
     /** After a panel's failure, when the switch or the delete it was asked for may have been made: either is safe to ask again. */
     public const MAYBE_DONE = 'معلوم نیست این کار روی پنل انجام شده باشد؛ چند دقیقه دیگر دوباره امتحان کنید تا وضعیتش مشخص شود.';
 
@@ -155,6 +167,7 @@ final class SubscriptionActions
         private readonly RefundQuotes $quotes,
         private readonly RateLimiter $limiter,
         private readonly ProviderRegistry $providers,
+        private readonly ServerReadiness $readiness,
         private readonly MeteringSettings $metering,
         private readonly UsageRollup $rollup,
         private readonly KeyedRequests $requests,
@@ -304,10 +317,13 @@ final class SubscriptionActions
     /**
      * Move the service to another server with what is left of it (ProvisioningService::move()); the customer gets what the
      * target hands over (its link, its configs). A refusal under `server_id` is about the target (no service can go
-     * there, so a batch stops); one under `status` is about this service alone (a batch moves on) — except LEAVE_REFUSED,
-     * which is about the previous server. Neither server may sell fixed packages: a package is the panel's to make, never
-     * carried over. The service's own server is a target only after a move cut short that cannot be finished: its client is
-     * made anew there (`$leavePrevious`), whoever keeps that server from the shop.
+     * there, so a batch stops), one under `leave_previous` about the previous server (LEAVE_REFUSED: it answers, so no
+     * service on it leaves its client there; a batch stops too), one under `status` about this service alone (a batch
+     * moves on). Neither server may sell fixed packages: a package is the panel's to make, never carried over. What the
+     * target cannot take of this service is the service's own refusal: a traffic limit it has, or an open renewal brings
+     * (unheld()), where the panel holds none; a meter where the panel does not switch clients; a plan with nothing to
+     * sell there (aboutTarget()). The service's own server is a target only after a move cut short that cannot be
+     * finished: its client is made anew there (`$leavePrevious`), whoever keeps that server from the shop.
      *
      * @param bool $leavePrevious do not contact the previous server (out of reach): its client stays there, written down
      *                            to be removed once that panel answers (ProvisioningService::move()) — the server a move
@@ -320,20 +336,28 @@ final class SubscriptionActions
         self::notTheirOwn($subscription, $actor);
         $this->allow($subscription, SubscriptionAction::Move);
         if ($leavePrevious && !ProvisioningService::waitsForSilentServer($subscription)) {
-            $this->mayLeave($subscription, $actor);
+            $this->mayLeave($subscription, $actor, 'leave_previous');
         }
-        $target = Server::query()->find($serverId ?? 0) ?? throw ValidationException::on('server_id', 'سرور مقصد را انتخاب کنید.');
+        $target = Server::query()->find($serverId ?? 0);
+        // A server the owner keeps from the service's shop takes none of its staff's moves, and answers them as one that
+        // does not exist, before anything else about it: its name is not theirs to read. The owner's own may go there.
+        $hidden = $target !== null && !$actor->isOwner() && $target->id !== $subscription->server_id && $subscription->shop()->hidesServer($target->id);
+        if ($target === null || $hidden) {
+            throw ValidationException::on('server_id', 'سرور مقصد را انتخاب کنید.');
+        }
         if ($this->providers->sellsPackages($target)) {
             throw ValidationException::on('server_id', sprintf('«%s»: %s', $target->name, self::PACKAGE_MOVE_TO));
         }
-        // A server the owner keeps from the service's shop takes none of its staff's moves; the owner's own may go there.
-        if (!$actor->isOwner() && $target->id !== $subscription->server_id && $subscription->shop()->hidesServer($target->id)) {
-            throw ValidationException::on('server_id', sprintf('«%s»: %s', $target->name, ServerSelector::HIDDEN_SERVER));
+        $unheld = $this->unheld($subscription, $target);
+        if ($unheld !== null) {
+            throw ValidationException::on('status', sprintf('«%s»: %s', $target->name, $unheld));
         }
 
         $this->panelWork($subscription, $actor);
         try {
             $this->provisioning->move($subscription, $target, $leavePrevious, tells: true);
+        } catch (NoServerAvailableException $e) {
+            throw $this->aboutTarget($target) ? $e : ValidationException::on('status', $e->getMessage());
         } catch (MoveException $e) {
             throw $e->worded(static fn(ProviderException $panel): string => self::panelWords($actor, $panel));
         }
@@ -402,7 +426,7 @@ final class SubscriptionActions
             throw $refusal;
         }
         if ($leavePanel) {
-            $this->mayLeave($subscription, $actor);
+            $this->mayLeave($subscription, $actor, 'status');
         }
         $this->panelWork($subscription, $actor);
         $running = $subscription->isActive();
@@ -729,6 +753,66 @@ final class SubscriptionActions
     }
 
     /**
+     * Whether a move the target refused was refused for the target as it stands now, so for every service: deleted,
+     * selling fixed packages, not ready (ServerReadiness), or with no inbound left on (one on but not marked for sale
+     * may still be some plan's own: PlanServer::sellableInbounds()). Else it was for what the service itself needs.
+     */
+    private function aboutTarget(Server $target): bool
+    {
+        $now = Server::query()->find($target->id);
+
+        return $now === null
+            || $this->providers->sellsPackages($now)
+            || $this->readiness->problem($now) !== null
+            || ($this->providers->capabilities($now)->inbounds && !$now->inbounds()->where('enabled', true)->exists());
+    }
+
+    /**
+     * The orders not finished with (Order::OPEN) that renew a service by a package with a traffic limit, any shop's: once
+     * delivered — a receipt approved, a failed one tried again — each puts a limit on its service, so meanwhile the
+     * service goes to no server whose panel holds none (move(), ServerMigrations). One a previous owner left is not among
+     * them: it is never delivered while the service is another's (Order::serviceChangedHands()).
+     *
+     * @return Builder<Order>
+     */
+    public static function limitedRenewals(): Builder
+    {
+        return Order::query()->withoutGlobalScope(CurrentBot::SCOPE)
+            ->where('type', OrderType::Renewal->value)
+            ->whereIn('status', Order::OPEN)
+            ->whereHas('subscription', static fn(Builder $service) => $service->withoutGlobalScope(CurrentBot::SCOPE)->whereColumn('subscriptions.user_id', 'orders.user_id'))
+            ->where(static fn(Builder $gives) => $gives
+                ->whereIn('plan_id', Plan::query()->withoutGlobalScope(CurrentBot::SCOPE)->where('traffic_gb', '>', 0)->select('id'))
+                ->orWhere(static fn(Builder $built) => $built->whereNull('plan_id')->where('traffic_bytes', '>', 0)));
+    }
+
+    /**
+     * Why the service does not go to `$target` for a traffic limit its panel would not hold it to (Capabilities::$quota):
+     * limitRefusal(); null when it may — always on the server it is on already, where a move cut short makes it anew.
+     */
+    public function unheld(Subscription $subscription, Server $target): ?string
+    {
+        return $target->id === (int) $subscription->server_id || $this->providers->holdsQuota($target) ? null : self::limitRefusal($subscription);
+    }
+
+    /**
+     * Why the service lives on no server whose panel holds no traffic limit: it has one, or an order of it brings one
+     * (limitedRenewals()), by its number; null when neither — a metered one never has.
+     */
+    public static function limitRefusal(Subscription $subscription): ?string
+    {
+        if ($subscription->isMetered()) {
+            return null;
+        }
+        if ($subscription->traffic_limit_bytes > 0) {
+            return ServerSelector::NO_QUOTA_MOVE;
+        }
+        $order = self::limitedRenewals()->where('subscription_id', $subscription->id)->min('id');
+
+        return $order === null ? null : sprintf(self::NO_QUOTA_OPEN_RENEWAL, (int) $order);
+    }
+
+    /**
      * The number of the service's first order (by id) in `$statuses`, `$except` aside — one that holds the service from
      * being removed (delete(), a refund's removal: RefundedDeliveries) —; null for none.
      *
@@ -780,6 +864,8 @@ final class SubscriptionActions
             $errors['traffic_gb'][] = self::PACKAGE_TRAFFIC;
         } elseif ($gift->bytes > 0 && $subscription->traffic_limit_bytes === 0) {
             $errors['traffic_gb'][] = 'حجم این سرویس نامحدود است؛ نمی‌شود به آن حجم اضافه کرد.';
+        } elseif ($gift->bytes > 0 && !$panel->quota) {
+            $errors['traffic_gb'][] = self::NO_QUOTA_TRAFFIC;
         }
         ValidationException::ifAny($errors);
     }
@@ -789,15 +875,17 @@ final class SubscriptionActions
      * in the main shop; otherwise only while that panel is in backoff (the screen's first, failed try records that). A
      * client left on a panel that answers would be a second working service nobody paid for.
      *
-     * @throws ValidationException 422 on `status`
+     * @param 'leave_previous'|'status' $field where the refusal is said: a move's under its own field, since it holds for
+     *                                         every service of that server (move()); a delete's with the service's state
+     * @throws ValidationException 422 on `$field`
      */
-    private function mayLeave(Subscription $subscription, Actor $actor): void
+    private function mayLeave(Subscription $subscription, Actor $actor, string $field): void
     {
         if (self::ownersOwnShop($subscription, $actor) || $subscription->server->isBackingOff()) {
             return;
         }
 
-        throw ValidationException::on('status', sprintf(self::LEAVE_REFUSED, $subscription->server->name));
+        throw ValidationException::on($field, sprintf(self::LEAVE_REFUSED, $subscription->server->name));
     }
 
     /**

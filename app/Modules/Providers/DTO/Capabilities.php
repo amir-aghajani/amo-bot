@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\DTO;
 
+use App\Modules\Providers\Enums\Delivery;
+
 /**
  * What a driver's panel can do beyond the contract's minimum, so the shop adapts instead of assuming. A driver claims
  * each one itself: what it does not say it can, the shop does not offer.
@@ -19,11 +21,11 @@ final class Capabilities
         public readonly bool $ipLimit = false,
         /** What the panel takes as a client's name; by default any name. */
         public readonly ClientNameRule $names = new ClientNameRule(),
-        /** A client lives in one inbound only (Rebecca's services): a server sells from one at a time. */
+        /** A client lives in one inbound only (Rebecca's services, WGDashboard's tunnels, IBSng's groups): a server sells from one at a time. */
         public readonly bool $oneInbound = false,
         /**
-         * The panel keeps a term in whole days, rounded up (Hiddify): a deadline
-         * comes back up to a day later than sent, a term waiting for the first connection up to a day longer.
+         * The panel keeps a term in whole days, rounded up (Hiddify, Eylandoo, X-Panel): a deadline comes back up to a day
+         * later than sent, a term waiting for the first connection up to a day longer.
          */
         public readonly bool $wholeDays = false,
         /**
@@ -57,13 +59,47 @@ final class Capabilities
          * «پرداخت به ازای مصرف» plan may be sold on it: its service is switched off while the wallet cannot pay.
          */
         public readonly bool $switches = false,
+        /**
+         * What a new server on this panel hands its customers until the owner chooses otherwise («تحویل سرویس»): the
+         * subscription link — or, on a panel that has no such link at all (a WireGuard dashboard's files, an accounts
+         * panel's logins), its configs or the username and password, so that a server just added can sell.
+         */
+        public readonly Delivery $delivery = Delivery::Subscription,
+        /**
+         * The panel holds a client to a traffic limit (ClientSpec::$totalBytes). False for a panel that counts traffic but
+         * cuts no one off at any amount (wg-easy): the shop itself switches no ordinary service off, so only services of
+         * unlimited traffic are sold on it — a plan, an extra, a gift or a move that would put a limit there is refused
+         * before anyone pays.
+         */
+        public readonly bool $quota = true,
+        /**
+         * The panel keeps a quota in steps of so many bytes, rounded up (Eylandoo: a hundredth of a MB): a quota comes
+         * back less than one step above the one sent. 0 for a panel that keeps it to the byte.
+         */
+        public readonly int $quotaStep = 0,
+        /**
+         * The largest device limit the panel holds (ClientSpec::$ipLimit), where its own number for "no limit" stands
+         * just above it (Eylandoo: 99, IBSng: 254): a larger limit is no limit there — sent so, and read back as none. 0
+         * for a panel that holds any number.
+         */
+        public readonly int $mostDevices = 0,
     ) {}
 
     /**
+     * A device limit as this panel reads it back: none (0) for one above the most it holds ($mostDevices). Any other
+     * limit is itself: a smaller one is never the one sent.
+     */
+    public function devicesHeld(int $limit): int
+    {
+        return $this->mostDevices > 0 && $limit > $this->mostDevices ? 0 : $limit;
+    }
+
+    /**
      * What the connector's description says of them (Core\Drivers\Descriptor::$traits): `no_links` only for a panel that
-     * can serve none, `packages`, `add_days` and `credentials` only for one that can.
+     * can serve none, `packages`, `add_days` and `credentials` only for one that can, `no_quota` only for one that holds
+     * a client to no traffic limit ($quota).
      *
-     * @return array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true}
+     * @return array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true, no_quota?: true}
      */
     public function traits(): array
     {
@@ -71,6 +107,7 @@ final class Capabilities
             + ($this->noLinks !== null ? ['no_links' => $this->noLinks] : [])
             + ($this->packages ? ['packages' => true] : [])
             + ($this->addDays ? ['add_days' => true] : [])
-            + ($this->credentials ? ['credentials' => true] : []);
+            + ($this->credentials ? ['credentials' => true] : [])
+            + ($this->quota ? [] : ['no_quota' => true]);
     }
 }

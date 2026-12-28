@@ -12,8 +12,10 @@ use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Exceptions\ServiceChangedHandsException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Models\Payment;
+use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\Credentials;
 use App\Modules\Providers\ProviderRegistry;
+use App\Modules\Providers\Support\ConfigFile;
 use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Subscriptions\DTO\Deliverable;
@@ -51,8 +53,10 @@ use Psr\Log\LoggerInterface;
  * follows its server's «تحویل سرویس» (Subscription::deliverable()): deliver() is the one place a service goes out (a
  * delivery, a new link, a move, a test) — the link's card, its configs or its username and password in messages of their
  * own (never in a caption), or the card and them —; send() sends the card and show() puts it in place of a tapped
- * message. The card is used when the setting is on, GD can draw it and the text fits a caption; otherwise — or when
- * Telegram will not take the card — the text goes alone: a missing picture never costs the customer their link.
+ * message. A config that is a file (Providers\Support\ConfigFile) is named in those texts and sent as the file with the
+ * QR code of its text (sendFiles()), never as the line that carries it. The card is used when the setting is on, GD can
+ * draw it and the text fits a caption; otherwise — or when Telegram will not take the card — the text goes alone: a
+ * missing picture never costs the customer their link.
  */
 final class ServiceCard
 {
@@ -145,8 +149,9 @@ final class ServiceCard
      * — its QR card with `$text` (PaySuccess, LinkRotated, ServiceMoved, TestDelivered) —; the configs alone — `$text`'s
      * configs counterpart (configsText()) in its place —; or both: the card, then ConfigsFollowUp. Configs due but none
      * kept (never read, or the panel gave none) leave that text as it is, ConfigsUnavailable in their place (unavailable()).
-     * The username and password go the same way (credentialsDelivery()). Only the row is read: a delivery never waits on
-     * a panel.
+     * The username and password go the same way (credentialsDelivery()). Configs that are files are named among the
+     * others and go after the messages (ServiceDelivery::$files). Only the row is read: a delivery never waits on a
+     * panel.
      */
     public function delivery(Subscription $subscription, BotText $text): ServiceDelivery
     {
@@ -164,6 +169,8 @@ final class ServiceCard
         $own = $delivery->link() ? BotText::ConfigsFollowUp : self::configsText($text);
         $values = $own === BotText::ConfigsFollowUp ? ['client' => $subscription->remote_name] : $this->unlinkedValues($subscription);
         $configs = $deliverable->configs ?? [];
+        $files = array_values(array_filter($configs, ConfigFile::is(...)));
+        $links = count($configs) > count($files);
         if ($configs === []) {
             $words = $this->unavailable($own, $values);
             $messages = [$words];
@@ -172,11 +179,11 @@ final class ServiceCard
             $words = $this->whole($own, $values, $configs);
         }
         if (!$delivery->link()) {
-            return new ServiceDelivery(null, $messages, $configs !== [], $words);
+            return new ServiceDelivery(null, $messages, $links, $words, $files);
         }
         $caption = $this->text($subscription, $text);
 
-        return new ServiceDelivery($caption, $messages, $configs !== [], BotTexts::paragraphs($caption, $words));
+        return new ServiceDelivery($caption, $messages, $links, BotTexts::paragraphs($caption, $words), $files);
     }
 
     /**
@@ -200,9 +207,9 @@ final class ServiceCard
      * Send the service as delivery() makes it (`$delivery` a BotText: made now): the card first when there is one, with
      * `$options` (reply_markup, reply_parameters) as send() takes them, then its messages; messages alone take `$options`
      * too — the reply on the first, the buttons on the last. The last configs message carries «کد QR کانفیگ‌ها» while the
-     * QR card is on. A failure of what goes first is the caller's, as of any message; once it went, a message after it
-     * Telegram refuses is only logged — telling it again would send the first anew —, and the configs are on the
-     * service's screen.
+     * QR card is on. The configs that are files follow, whatever became of the messages (sendFiles()). A failure of
+     * what goes first is the caller's, as of any message; once it went, a message after it Telegram refuses is only
+     * logged — telling it again would send the first anew —, and the configs are on the service's screen.
      *
      * @param array<string, mixed> $options
      * @return array<string, mixed> The first message sent
@@ -217,6 +224,7 @@ final class ServiceCard
         if ($delivery->caption !== null) {
             $sent = $this->send($chatId, $subscription, $delivery->caption, $options);
             $this->sendAfter($chatId, $subscription, $messages, self::withRow([], $qr));
+            $this->sendFiles($chatId, $subscription, $delivery->files);
 
             return $sent;
         }
@@ -225,6 +233,7 @@ final class ServiceCard
         $last = array_intersect_key(self::withRow($options, $qr), ['reply_markup' => true]);
         $sent = $this->api->sendMessage($chatId, $first, ($messages === [] ? $last : []) + array_diff_key($options, ['reply_markup' => true]) + BotApi::NO_LINK_PREVIEW);
         $this->sendAfter($chatId, $subscription, $messages, $last);
+        $this->sendFiles($chatId, $subscription, $delivery->files);
 
         return $sent;
     }
@@ -264,10 +273,11 @@ final class ServiceCard
      * One config of the list in place of the tapped message: its QR card (the shop's card, as the service's link has)
      * with ConfigShown as caption — its link in `<code>`, one tap copies it — while the QR card is on, the code can be
      * drawn and the caption fits; else the words alone, with «🖼️ کد QR» (ConfigQrButton) when only the caption was too
-     * long — or, past what one message holds, the config alone as `%configs%` shows it (block()). Under it «بعدی» and
-     * «قبلی» to the configs beside it, each only where there is one (as a list's pages go: Buttons::paged()), «📄 همه
-     * کانفیگ‌ها» back to the list as kept, and `$keyboard`'s rows. A card Telegram refuses goes as show()'s: the words in
-     * its place.
+     * long — or, past what one message holds, the config alone under its name (coded()). One that is a file is shown
+     * the same by its text — which is what its code holds and what is copied —, and the file itself sent under the
+     * screen, with its code where the screen could not carry it (sendFiles()). Under it «بعدی» and «قبلی» to the
+     * configs beside it, each only where there is one (as a list's pages go: Buttons::paged()), «📄 همه کانفیگ‌ها» back
+     * to the list as kept, and `$keyboard`'s rows. A card Telegram refuses goes as show()'s: the words in its place.
      *
      * @param non-empty-list<string> $configs
      * @param array{inline_keyboard: list<list<array<string, mixed>>>} $keyboard
@@ -276,13 +286,21 @@ final class ServiceCard
     {
         $id = $subscription->id;
         $config = $configs[$index];
+        $isFile = ConfigFile::is($config);
+        $contents = self::contents($config);
+        if ($contents === null) {
+            // A file's line that carries no whole file: nothing to hand over, and the line itself is no one's to read.
+            $ctx->edit($this->texts->get(BotText::ConfigsUnavailable), ['reply_markup' => $keyboard]);
+
+            return;
+        }
         $caption = $this->texts->render(BotText::ConfigShown, [
             'config_name' => $this->nameOf($config, $index),
             'place' => Persian::digits($index + 1),
             'count' => Persian::digits(count($configs)),
-            'config' => $config,
+            'config' => rtrim($contents, "\n"),
         ]);
-        $card = $this->qrOffered() ? $this->qr->render($config) : null;
+        $card = $this->qrOffered() ? $this->codeOf($config) : null;
         $fits = TelegramHtml::visibleLength($caption) <= Limits::CAPTION;
 
         $beside = [];
@@ -293,7 +311,7 @@ final class ServiceCard
             $beside[] = InlineKeyboard::callback($this->texts->get(BotText::PagePrev), SubscriptionHandler::configCallback($id, SubscriptionHandler::CONFIG, $index - 1, $configs[$index - 1]));
         }
         $buttons = InlineKeyboard::make()
-            ->row(...$card !== null && !$fits ? [InlineKeyboard::callback($this->texts->get(BotText::ConfigQrButton), SubscriptionHandler::configCallback($id, SubscriptionHandler::CONFIG_QR, $index, $config))] : [])
+            ->row(...$card !== null && !$fits && !$isFile ? [InlineKeyboard::callback($this->texts->get(BotText::ConfigQrButton), SubscriptionHandler::configCallback($id, SubscriptionHandler::CONFIG_QR, $index, $config))] : [])
             ->row(...$beside)
             ->row(InlineKeyboard::callback($this->texts->get(BotText::ConfigsBackButton), SubscriptionHandler::serviceCallback($id, SubscriptionHandler::CONFIG_LIST)));
         foreach ($keyboard['inline_keyboard'] as $row) {
@@ -303,7 +321,8 @@ final class ServiceCard
         if ($card === null || !$fits) {
             // Past one message (a config near its longest, the shop's longer wording): the config alone — words Telegram
             // refuses would leave the chat without the screen, a card it was tapped on deleted already.
-            $ctx->edit(TelegramHtml::visibleLength($caption) <= Limits::MESSAGE ? $caption : self::block($config), $options + BotApi::NO_LINK_PREVIEW);
+            $ctx->edit(TelegramHtml::visibleLength($caption) <= Limits::MESSAGE ? $caption : self::coded($config, rtrim($contents, "\n")), $options + BotApi::NO_LINK_PREVIEW);
+            $this->sendFiles($ctx->chatId(), $subscription, $isFile ? [$config] : []);
 
             return;
         }
@@ -314,13 +333,16 @@ final class ServiceCard
             $this->cardRefused($e, $subscription);
             $ctx->replace($caption, $options + BotApi::NO_LINK_PREVIEW);
         }
+        // The code is on the screen: the file alone under it.
+        $this->sendFiles($ctx->chatId(), $subscription, $isFile ? [$config] : [], codes: false);
     }
 
     /**
      * Every config in place of the tapped message (ConfigsRequested: «📋 همه لینک‌ها»), split as delivery() splits them,
      * with «کد QR کانفیگ‌ها» while qrAll() offers it and `$keyboard`'s rows under the last message. A failure of the
      * first is the caller's; once it is shown, a message after it Telegram refuses is logged and the rest left, the
-     * buttons put under the last that went — never configs without the way back.
+     * buttons put under the last that went — never configs without the way back. All shown, the ones that are files
+     * follow (sendFiles()).
      *
      * @param non-empty-list<string> $configs
      * @param array{inline_keyboard: list<list<array<string, mixed>>>} $keyboard
@@ -343,6 +365,71 @@ final class ServiceCard
                 return;
             }
         }
+        $this->sendFiles($ctx->chatId(), $subscription, array_values(array_filter($configs, ConfigFile::is(...))));
+    }
+
+    /**
+     * Each config that is a file, as a document under its own name and, right after it, the QR code of its text while
+     * the QR card is on (`$codes`: false where the code is shown already) — one whose text is too long for a code goes
+     * as its file alone. What the message naming them said stands, so nothing is thrown: a file Telegram refuses is
+     * logged and the next one tried — Telegram out of reach or asking to wait a second time, the rest are left. Then the
+     * customer is told once that they are to be had on the service's screen later (ConfigsUnavailable, true of a
+     * purchase, a free test and a new link alike): at once, or — Telegram taking nothing just now — once it does
+     * (OwedMessages), never with a file's text.
+     *
+     * @param list<string> $files Configs that ConfigFile::is() says are files
+     */
+    private function sendFiles(int|string $chatId, Subscription $subscription, array $files, bool $codes = true): void
+    {
+        $lost = false;
+        // One that certainly did not go is told of once Telegram answers again, not into the same outage.
+        $later = false;
+        $outages = 0;
+        foreach ($files as $config) {
+            $file = ConfigFile::read($config);
+            if ($file === null) {
+                $this->logger->warning('A config of subscription {id} is no whole file and was not sent.', ['id' => $subscription->id]);
+                $lost = true;
+
+                continue;
+            }
+            try {
+                $this->api->sendDocument($chatId, $file->text, $file->name);
+            } catch (TelegramApiException $e) {
+                $this->logger->warning('The config file {file} of subscription {id} was not sent: {message}', ['file' => $file->name, 'id' => $subscription->id, 'message' => $e->getMessage()]);
+                $lost = true;
+                $later = $later || $e->didNothing();
+                if ($e->refusal()->isTransient() && ++$outages === 2) {
+                    break;
+                }
+
+                continue;
+            }
+            if (!$codes || !$this->qrOffered()) {
+                continue;
+            }
+            try {
+                $this->sendConfigQrs($chatId, $subscription, [$config]);
+            } catch (TelegramApiException $e) {
+                // The file went: its code is one tap away on the service's screen.
+                $this->logger->warning('Sent the config file {file} of subscription {id} but not its QR code: {message}', ['file' => $file->name, 'id' => $subscription->id, 'message' => $e->getMessage()]);
+            }
+        }
+        if (!$lost) {
+            return;
+        }
+        $words = $this->texts->get(BotText::ConfigsUnavailable);
+        if (!$later) {
+            try {
+                $this->api->sendMessage($chatId, $words);
+            } catch (TelegramApiException $e) {
+                $this->logger->warning('Nor was the customer of subscription {id} told of the config files not sent: {message}', ['id' => $subscription->id, 'message' => $e->getMessage()]);
+                $later = $e->didNothing();
+            }
+        }
+        if ($later) {
+            $this->owed()->owe($subscription->user, OwedMessage::words($words));
+        }
     }
 
     /**
@@ -355,10 +442,11 @@ final class ServiceCard
     }
 
     /**
-     * «کد QR کانفیگ‌ها»: a QR card of each config, QR_MOST at most, its name (configName()) as caption — one too long for
-     * a code, or GD cannot draw, skipped —, all in one album (one card alone as a photo: an album takes two at the
-     * least), so a tap is one call and the cards go all together or none. Refused for anything but being out of reach or
-     * asking to wait, it is logged and none went. Returns how many went.
+     * «کد QR کانفیگ‌ها»: a QR card of each config — a file's text, for one that is a file (codeOf()) —, QR_MOST at
+     * most, its name (configName()) as caption — one too long for a code, or GD cannot draw, skipped —, all in one
+     * album (one card alone as a photo: an album takes two at the least), so a tap is one call and the cards go all
+     * together or none. Refused for anything but being out of reach or asking to wait, it is logged and none went.
+     * Returns how many went.
      *
      * @param list<string> $configs
      * @throws TelegramApiException when Telegram is out of reach or asks to wait
@@ -371,7 +459,7 @@ final class ServiceCard
             if (count($media) === self::QR_MOST) {
                 break;
             }
-            $card = $this->qr->render($config);
+            $card = $this->codeOf($config);
             if ($card === null) {
                 continue;
             }
@@ -510,6 +598,14 @@ final class ServiceCard
     public function resumeNeed(Subscription $subscription): string
     {
         return $this->prices->messages()->format($this->meter()->resumeNeed($subscription));
+    }
+
+    /** What chats are owed (OwedMessages), resolved when needed: it sends its services through this card. */
+    private function owed(): OwedMessages
+    {
+        $owed = $this->container->get(OwedMessages::class);
+
+        return $owed instanceof OwedMessages ? $owed : throw new \LogicException('The container gave no owed messages.');
     }
 
     /** The meter (Metering\Services\Meter), resolved when needed: its notices are worded through this card. */
@@ -857,15 +953,17 @@ final class ServiceCard
     }
 
     /**
-     * `$text` with every config, as the website keeps it — as many as its column holds (WORDS_MOST): the rest are on the
-     * service's page.
+     * `$text` with every config, as the website keeps it and an email sends it (kept()), as many as its column holds
+     * (WORDS_MOST): the rest are on the service's page. What is said of several alike — an account's links, one a port —
+     * is said once, and a wording the admin emptied leaves its line out.
      *
      * @param array<string, string|Html|PremiumText> $values
      * @param non-empty-list<string> $configs
      */
     private function whole(BotText $text, array $values, array $configs): string
     {
-        $blocks = array_map(self::block(...), $configs);
+        $blocks = array_map($this->kept(...), $configs, array_keys($configs));
+        $blocks = array_values(array_unique(array_filter($blocks, static fn(string $block): bool => $block !== '')));
         $words = $this->withConfigs($text, $values, $blocks);
         while (count($blocks) > 1 && strlen($words) > self::WORDS_MOST) {
             array_pop($blocks);
@@ -897,7 +995,7 @@ final class ServiceCard
      */
     private function nameOf(string $config, int $index): PremiumText
     {
-        $remark = ConfigLinks::name($config);
+        $remark = self::remark($config);
         $name = $remark ?? TelegramHtml::visible($this->texts->part(BotText::ConfigUnnamed, ['place' => Persian::digits($index + 1)])->html);
         do {
             $tagged = $name;
@@ -914,21 +1012,72 @@ final class ServiceCard
      */
     public static function configName(string $config): ?string
     {
-        $name = ConfigLinks::name($config);
+        $name = self::remark($config);
 
         return $name === null ? null : Limits::fit($name, self::NAME_MOST);
     }
 
+    /** The name in the config itself — of one that is a file, the name it is sent under —; null for none. */
+    private static function remark(string $config): ?string
+    {
+        return ConfigFile::read($config)->name ?? ConfigLinks::name($config);
+    }
+
     /**
      * A config as `%configs%` shows it: what it calls itself (configName()) on the line over it, and the config in
-     * `<code>` — one tap copies it —, both escaped.
+     * `<code>` — one tap copies it —, both escaped; one that is a file as its name alone, the file sent on its own
+     * (sendFiles()).
      */
     private static function block(string $config): string
     {
+        return ConfigFile::is($config) ? '📎 <b>' . htmlspecialchars(self::configName($config) ?? '') . '</b>' : self::coded($config, $config);
+    }
+
+    /** What a config calls itself (configName()) on the line over `$contents` in `<code>`, both escaped. */
+    private static function coded(string $config, string $contents): string
+    {
         $name = self::configName($config);
-        $code = '<code>' . htmlspecialchars($config) . '</code>';
+        $code = '<code>' . htmlspecialchars($contents) . '</code>';
 
         return $name === null ? $code : htmlspecialchars($name) . "\n" . $code;
+    }
+
+    /**
+     * The config at `$index` as the website keeps it and an email sends it: as block() shows it, but for what is never
+     * kept in the clear — a file, whose text holds the customer's private key, is its name and where it is to be had
+     * (ConfigFileKeptElsewhere); an account's link (ClientLink::isAccount()) its name over CredentialsKeptElsewhere, as
+     * the username and password themselves are kept (credentialsDelivery()).
+     */
+    private function kept(string $config, int $index): string
+    {
+        if (ConfigFile::is($config)) {
+            return $this->texts->part(BotText::ConfigFileKeptElsewhere, ['config_name' => $this->nameOf($config, $index)])->html;
+        }
+        if (ClientLink::isAccount($config)) {
+            return trim(htmlspecialchars(self::configName($config) ?? '') . "\n" . $this->texts->part(BotText::CredentialsKeptElsewhere)->html);
+        }
+
+        return self::block($config);
+    }
+
+    /**
+     * The QR card of a config: of its link, or of a file's text — null too when that is too long to scan
+     * (QrCard::FILE_TEXT_MOST), or it holds no whole file.
+     */
+    private function codeOf(string $config): ?string
+    {
+        if (!ConfigFile::is($config)) {
+            return $this->qr->render($config);
+        }
+        $file = ConfigFile::read($config);
+
+        return $file === null ? null : $this->qr->renderFile($file->text);
+    }
+
+    /** What a config's customer copies: the link, or the file's text; null for no whole file. */
+    private static function contents(string $config): ?string
+    {
+        return ConfigFile::is($config) ? ConfigFile::read($config)?->text : $config;
     }
 
     /**

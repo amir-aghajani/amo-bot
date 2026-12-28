@@ -45,7 +45,20 @@ trait LinePanels
     private const TESTS_ON = 'ONTestAccount';
     private const NOT_ON_HOLD = '0';
 
+    /**
+     * Kinds without a connector to add them through (DRIVERS null) though the shop has one for that panel: its import does
+     * not read what these bots kept of it. A kind is here by name, since one alone does not tell: Faoxima's `guard` is not
+     * the Guard the shop's connector speaks to.
+     */
+    public const NOT_BROUGHT = ['marzneshin', 'WGDashboard', 'ibsng'];
+
+    /** The services of the panels no server is added for (hasConnector() false), among what an import leaves behind. */
+    public const STRANDED = 'سرویس‌های پنل‌هایی که انتقال هنوز آن‌ها را نمی‌آورد';
+
+    // Why a panel is not brought; the screens say after it that its services are not either.
     private const NO_CONNECTOR = 'این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.';
+    private const NOT_YET = 'انتقال هنوز این نوع پنل را نمی‌آورد؛ برای فروش روی آن، خودتان سرورش را در «سرورها» اضافه کنید.';
+
     private const FOR_SOME = 'پنل %s در ربات قبلی فقط به بخشی از مشتری‌ها (کاربران عادی یا یکی از سطح‌های نمایندگی) نشان داده می‌شد؛ اینجا پلن‌های روی آن به همه فروخته می‌شوند، پس پیش از روشن کردنشان بررسی کنید.';
     private const HIDDEN_FROM = 'پنل %s در ربات قبلی از چند مشتری انتخاب‌شده پنهان بود؛ اینجا از کسی پنهان نمی‌ماند.';
     private const UNFIT_TESTS = 'پنل %s در ربات قبلی اکانت تست با حجم یا زمان نامحدود، یا بیش از ۳۰ روز یا ۱۰۰ گیگ می‌داد که اینجا ممکن نیست؛ سرور تازه‌اش با حجم و زمان پیش‌فرض اکانت تست اضافه می‌شود: پیش از روشن کردن اکانت تستش، حجم و زمانش را خودتان تعیین کنید.';
@@ -77,7 +90,7 @@ trait LinePanels
         return $name !== null && trim((string) ($this->rows[$name]['type'] ?? '')) === self::MANUAL;
     }
 
-    /** Whether one of this shop's connectors speaks to the panel `$name`. */
+    /** Whether the panel `$name` comes: one of this shop's connectors is given for its kind (DRIVERS). */
     public function hasConnector(string $name): bool
     {
         return $this->driver($name) !== null;
@@ -292,7 +305,11 @@ trait LinePanels
                 type: trim((string) ($row['type'] ?? '')),
                 url: self::address($row),
                 driver: $driver,
-                unsupported: $driver === null ? self::NO_CONNECTOR : null,
+                unsupported: match (true) {
+                    $driver !== null => null,
+                    in_array(trim((string) ($row['type'] ?? '')), self::NOT_BROUGHT, true) => self::NOT_YET,
+                    default => self::NO_CONNECTOR,
+                },
                 connection: $driver === null ? [] : $this->connection($driver, $row),
                 services: $services[$name] ?? 0,
                 active: self::open($row),
@@ -375,7 +392,7 @@ trait LinePanels
 
     /**
      * The connector a panel is added through (PanelDriver::key(), by its kind in the class's DRIVERS); null for a kind
-     * none speaks to yet.
+     * that does not come: none speaks to it, or it is NOT_BROUGHT.
      *
      * @param array<string, ?string> $row
      */

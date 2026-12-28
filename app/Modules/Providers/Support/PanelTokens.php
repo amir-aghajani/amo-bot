@@ -10,10 +10,10 @@ use App\Core\Support\Files;
 /**
  * What a panel's sign-in gave the shop, kept across requests — a file each under the container's `panel.tokens`
  * (storage/cache/panel-tokens) — so a panel, which may report every sign-in to its Telegram admins, is not signed in to
- * by every PHP request: the bot's steps, a sync, an import. PanelSignIn keeps Marzban's and Zagros's bearer tokens here,
- * VPN-UI's session cookie and the header a Guard sign-in gives; «پنل سفارشی» its token or a session's cookies
- * (Drivers\Custom\CustomClient), in a line that names its own end — the recipe's minutes, or its JWT's when sooner —,
- * which CustomClient holds it to. A token is kept encrypted with APP_KEY, in a file named by a keyed hash
+ * by every PHP request: the bot's steps, a sync, an import. PanelSignIn keeps Marzban's, Zagros's and Marzneshin's bearer
+ * tokens here, VPN-UI's session cookie and the header a Guard sign-in gives; «پنل سفارشی» its token or a session's
+ * cookies (Drivers\Custom\CustomClient), in a line that names its own end — the recipe's minutes, or its JWT's when
+ * sooner —, which CustomClient holds it to. A token is kept encrypted with APP_KEY, in a file named by a keyed hash
  * (Encrypter::mac()) of everything it was issued for (issuedFor(); CustomClient adds the recipe's sign-in) —, so a
  * changed one never reuses it and the name gives none of it away; until shortly before the end its JWT names (`exp`),
  * else for a day (until()). An unwritable folder, an unreadable file or no APP_KEY keeps nothing, never an error: the

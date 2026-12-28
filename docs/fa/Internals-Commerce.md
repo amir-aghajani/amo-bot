@@ -1279,7 +1279,8 @@ refund ───── GiftRefunds::takeBack() / left()                       ta
 - متد <code dir="ltr">ServerSelector::choicesAmong()</code> ورودی روی سرور پنهان را رد می‌کند (`HIDDEN_SERVER`؛ پلنی که ورودی‌ای برایش نماند
   `NO_CHOICE`)، ولی نه برای تحویل سفارش پرداخت‌شده (<code dir="ltr">resolve(paid: true)</code>،
   <code dir="ltr">ProvisioningService::provision()</code>)؛
-- متد <code dir="ltr">SubscriptionActions::move()</code> (برای همه جز مالک)، `ManualOrders` و <code dir="ltr">PlanService::validateServers()</code>
+- متد <code dir="ltr">SubscriptionActions::move()</code> (برای همه جز مالک) به سرور پنهان همان جوابی را می‌دهد که به سروری که
+  وجود ندارد، بی‌آنکه نامش را بگوید؛ `ManualOrders` و <code dir="ltr">PlanService::validateServers()</code>
   (سروری که پلن از قبل رویش نبوده) با متن `HIDDEN_SERVER` رد می‌کنند. <code dir="ltr">moveTarget()</code> رد نمی‌کند، پس `ServerMigrations`
   و انتقال‌های تکی مالک سرویس‌های نماینده را هم می‌برند؛
 - فهرست‌های انتخاب <code dir="ltr">Server::shown()</code> را می‌خوانند، یعنی سرورهای فروشگاه فعلی بدون پنهان‌ها:

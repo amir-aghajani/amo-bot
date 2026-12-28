@@ -748,7 +748,7 @@ final class PackageServersTest extends DatabaseTestCase
     private function builtOnRefusal(): string
     {
         try {
-            $this->service(ServerSelector::class)->builtOn($this->server);
+            $this->service(ServerSelector::class)->builtOn($this->server, 15 * self::GIB);
         } catch (\Throwable $e) {
             return str_replace('«Reseller»: ', '', $e->getMessage());
         }

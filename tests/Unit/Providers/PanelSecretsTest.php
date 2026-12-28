@@ -25,6 +25,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\NullLogger;
 use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 use Tests\TestCase;
 
 /**
@@ -47,14 +48,14 @@ final class PanelSecretsTest extends TestCase
     /** @return iterable<string, array{string, array<string, string>}> Every connector, by each secret its form keeps */
     public static function connectors(): iterable
     {
-        foreach (['3x-ui', 'pasarguard', 'hmpanel', 'rebecca', 'remnawave', 'nxpanel', 'hiddify', 's-ui', 'guard', 'f-ui', 'w-ui', 'custom'] as $key) {
+        foreach (['3x-ui', 'pasarguard', 'hmpanel', 'rebecca', 'remnawave', 'nxpanel', 'hiddify', 's-ui', 'guard', 'f-ui', 'w-ui', 'eylandoo', 'wgdashboard', 'x-panel', 'custom'] as $key) {
             yield "{$key}, a token" => [$key, ['api_token' => self::SECRET]];
             yield "{$key}, its proxy's password" => [$key, ['api_token' => 'eyJ.a.b', 'proxy_password' => self::SECRET]];
         }
-        foreach (['3x-ui', 'pasarguard', 'marzban', 's-ui', 'guard', 'zagros', 'f-ui', 'vpn-ui', 'custom'] as $key) {
+        foreach (['3x-ui', 'pasarguard', 'marzban', 's-ui', 'guard', 'zagros', 'f-ui', 'vpn-ui', 'marzneshin', 'wg-easy', 'ibsng', 'custom'] as $key) {
             yield "{$key}, a password" => [$key, ['username' => 'root', 'password' => self::SECRET]];
         }
-        foreach (['marzban', 'zagros', 'vpn-ui'] as $key) {
+        foreach (['marzban', 'zagros', 'vpn-ui', 'marzneshin', 'wg-easy', 'ibsng'] as $key) {
             yield "{$key}, its proxy's password" => [$key, ['username' => 'root', 'password' => 'the password', 'proxy_password' => self::SECRET]];
         }
         yield 'remnawave, its gate key' => ['remnawave', ['api_token' => 'eyJ.a.b', 'password' => self::SECRET]];
@@ -68,16 +69,19 @@ final class PanelSecretsTest extends TestCase
     {
         // The secret the panel repeats: the one this case keeps on its server.
         $secret = in_array(self::TOTP, $way, true) ? self::TOTP : self::SECRET;
+        $name = $this->driver($key)->capabilities()->names->fit('amir_1');
         foreach (self::sayings($secret) as $case => $answer) {
             foreach ([
                 'the connection test' => static fn(ProviderInterface $p) => $p->testConnection(),
-                'a client' => static fn(ProviderInterface $p) => $p->findClient('amir_1'),
-                'a write' => static fn(ProviderInterface $p) => $p->createClient(['1'], new ClientSpec('amir_1')),
+                'a client' => static fn(ProviderInterface $p) => $p->findClient($name),
+                'a write' => static fn(ProviderInterface $p) => $p->createClient(['1'], new ClientSpec($name)),
             ] as $call => $do) {
                 $panel = new FakePanel();
                 $panel->raw(...array_fill(0, 6, $answer));
 
-                self::assertHidden(self::failure(fn() => $do($this->provider($key, $way, $panel))), "{$case}: {$call}", $secret);
+                $failure = self::failure(fn() => $do($this->provider($key, $way, $panel)));
+                self::assertNotSame([], $panel->calls(), "{$case}: {$call}: the panel was asked");
+                self::assertHidden($failure, "{$case}: {$call}", $secret);
             }
         }
     }
@@ -85,7 +89,7 @@ final class PanelSecretsTest extends TestCase
     /** A sign-in's token is on no server: what the request carried is masked too. */
     public function testATokenASignInGaveIsHiddenAsTheServersOwnIs(): void
     {
-        foreach (['marzban', 'pasarguard', 'guard', 'zagros'] as $key) {
+        foreach (['marzban', 'pasarguard', 'guard', 'zagros', 'marzneshin'] as $key) {
             $panel = new FakePanel();
             $panel->raw(new Response(200, ['Content-Type' => 'application/json'], (string) json_encode(['access_token' => self::SESSION, 'token' => self::SESSION])), new Response(400, ['Content-Type' => 'application/json'], (string) json_encode(['detail' => 'bad ' . self::SESSION, 'message' => 'bad ' . self::SESSION])));
 
@@ -104,6 +108,60 @@ final class PanelSecretsTest extends TestCase
         $failure = self::failure(fn() => $this->provider('vpn-ui', ['username' => 'admin', 'password' => self::SECRET], $panel)->testConnection());
         self::assertStringNotContainsString(self::SESSION, self::said($failure), 'vpn-ui');
         self::assertStringContainsString(PanelSecrets::MASK, self::said($failure), 'vpn-ui: its words stay but for the cookie');
+    }
+
+    /** X-Panel's token is a part of the path of what is asked: a failure that names the address asked names it without. */
+    public function testATokenInTheAddressAskedIsHidden(): void
+    {
+        $path = '/' . self::PATH . '/api/' . rawurlencode(self::SECRET) . '/user/amir_1';
+        $page = static fn(int $status, string $said): Response => new Response($status, ['Content-Type' => 'text/html'], "<h1>{$said}</h1>");
+        $answers = [
+            'a server that names the address' => $page(404, "The requested URL {$path} was not found"),
+            'one that names it decoded' => $page(500, 'GET ' . rawurldecode($path) . ' failed'),
+            'an error in JSON' => new Response(500, ['Content-Type' => 'application/json'], (string) json_encode(['message' => "The route {$path} could not be found."])),
+            'a redirect that keeps the path' => new Response(301, ['Location' => "https://de-1.example{$path}"]),
+            'the transport\'s own words' => PanelFailures::curl(PanelFailures::TIMEOUT . " for https://de-1.example{$path}"),
+        ];
+        foreach ($answers as $case => $answer) {
+            $panel = new FakePanel();
+            PanelFailures::queue($panel, $answer);
+
+            $failure = self::failure(fn() => $this->provider('x-panel', ['api_token' => self::SECRET], $panel)->findClient('amir_1'));
+
+            self::assertStringContainsString(rawurlencode(self::SECRET), $panel->request(0)->getUri()->getPath(), "{$case}: the token was in the path");
+            self::assertHidden($failure, $case);
+        }
+    }
+
+    /**
+     * IBSng's calls carry the admin's password in their body, as XML writes it: a page that prints the request, whole or
+     * escaped, and a fault whose words quote it — the body, or the password it read — name it without.
+     */
+    public function testAPasswordInTheBodySentIsHidden(): void
+    {
+        $way = ['username' => 'root', 'password' => self::SECRET];
+        $sent = new FakePanel();
+        $sent->raw(new Response(500));
+        self::failure(fn() => $this->provider('ibsng', $way, $sent)->findClient('amir_1'));
+        $body = (string) $sent->request(0)->getBody();
+        self::assertStringContainsString('<name>auth_pass</name><value><string>' . htmlspecialchars(self::SECRET, ENT_XML1 | ENT_NOQUOTES), $body, 'the password was in the body');
+        $sentPart = substr($body, (int) strpos($body, '<name>auth_pass'), 120);
+
+        $page = static fn(string $said): Response => new Response(500, ['Content-Type' => 'text/html'], $said);
+        $fault = static fn(string $said): Response => new Response(200, ['Content-Type' => 'text/xml'], '<?xml version="1.0"?><methodResponse><fault><value><struct><member><name>faultCode</name><value><int>1</int></value></member><member><name>faultString</name><value><string>' . htmlspecialchars($said, ENT_XML1 | ENT_NOQUOTES) . '</string></value></member></struct></value></fault></methodResponse>');
+        $answers = [
+            'a page that prints the request' => $page($sentPart),
+            'one that prints it escaped' => $page('<pre>' . htmlspecialchars($sentPart) . '</pre>'),
+            'a fault that quotes the request' => $fault("bad call: {$sentPart}"),
+            'a fault that quotes the password' => $fault("INCORRECT_PASSWORD|Wrong password '" . self::SECRET . "'"),
+            'a fault of its code' => $fault("KeyError: {'auth_pass': '" . self::SECRET . "'}"),
+        ];
+        foreach ($answers as $case => $answer) {
+            $panel = new FakePanel();
+            $panel->raw($answer);
+
+            self::assertHidden(self::failure(fn() => $this->provider('ibsng', $way, $panel)->findClient('amir_1')), $case);
+        }
     }
 
     /** A page's start is cut after it is masked: a cut through a secret would leave a part no mask finds. */
@@ -320,15 +378,22 @@ final class PanelSecretsTest extends TestCase
     /** @param array<string, string> $way */
     private function provider(string $key, array $way, FakePanel $panel): ProviderInterface
     {
+        // A custom panel whose recipe signs in the way its server is given: with a token, or with a username and password.
+        $example = isset($way['api_token']) ? 'package' : 'marzban';
+        $recipe = $key === 'custom' ? ['recipe' => json_decode((string) file_get_contents(dirname(__DIR__, 2) . "/Fixtures/custom-panel-{$example}.json"), true)] : [];
+        $driver = $this->driver($key); // boots the app: the encrypter the Server's casts need
+        $server = new Server(['name' => 'P', 'driver' => $key, 'base_url' => 'https://de-1.example/' . self::PATH, 'meta' => $recipe] + $way);
+
+        return $driver->connect($server, new PanelHttp($panel->client(), new NullLogger()));
+    }
+
+    private function driver(string $key): PanelDriver
+    {
         $drivers = $this->app()->container()->get('panel.drivers');
         self::assertInstanceOf(Registry::class, $drivers);
         $driver = $drivers->get($key);
         self::assertInstanceOf(PanelDriver::class, $driver);
-        // A custom panel whose recipe signs in the way its server is given: with a token, or with a username and password.
-        $example = isset($way['api_token']) ? 'package' : 'marzban';
-        $recipe = $key === 'custom' ? ['recipe' => json_decode((string) file_get_contents(dirname(__DIR__, 2) . "/Fixtures/custom-panel-{$example}.json"), true)] : [];
-        $server = new Server(['name' => 'P', 'driver' => $key, 'base_url' => 'https://de-1.example/' . self::PATH, 'meta' => $recipe] + $way);
 
-        return $driver->connect($server, new PanelHttp($panel->client(), new NullLogger()));
+        return $driver;
     }
 }

@@ -1221,8 +1221,9 @@ It lives on the `Bot` model, which every module may name:
 is no global scope on `Server` — existing services, the sync, deliveries and grants need every server. The filters are
 where something new is sold: `ServerSelector::choicesAmong()` skips an entry on a hidden server (a plan left without one
 is `NO_CHOICE`, the entry `HIDDEN_SERVER`) — but not for a paid order's delivery (`resolve(paid: true)`,
-`ProvisioningService::provision()`) —; `SubscriptionActions::move()` (anyone's but the owner's), `ManualOrders` and
-`PlanService::validateServers()` (a server the plan was not on already) refuse one, all in `HIDDEN_SERVER`'s words —
+`ProvisioningService::provision()`) —; `SubscriptionActions::move()` (anyone's but the owner's) refuses one as it does a
+server that does not exist, its name unsaid; `ManualOrders` and `PlanService::validateServers()` (a server the plan was
+not on already) refuse one in `HIDDEN_SERVER`'s words —
 `moveTarget()` does not, so the owner's `ServerMigrations` and single moves carry an agent's services too —; and the
 lists of choices read `Server::shown()`, the current shop's servers but its hidden ones: `TestServers::choices()`,
 `TestAccountDirectory::servers()`, `StoreCatalog::status()`, `PlanService::options()` and `DiscountCodes`' servers.

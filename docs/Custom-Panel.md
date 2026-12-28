@@ -212,20 +212,21 @@ what it gives, then fill in the rest.
 
 ## The recipe editor
 
-«دستورهای پنل» is edited in seven tabs, in this order — on a phone, a «بخش» pick of the same seven. Each tab counts the problems it sees in its part — a hint: the
-server's own check, when the form is saved or a test run starts, is the one that counts, and its refusal stands over the
-tabs, every problem at once, naming the request and the field. Beside the problems stand notes, which no tab counts:
-what the shop will not do with the recipe as it is — no link, configs or username and password to hand over, a
-password read from nowhere (no place for it, and no request sending `{{secret}}`), a new link's password that no read
-says ([usernames and passwords](#usernames-and-passwords)), no device limit kept, an update
-that leaves a key out ([values](#values)) —, and a credential written into the recipe itself, which would travel with
-its file: a literal value of a header such as `Authorization`, or of a parameter, a form field or a JSON key named
-`key`, `token`, `api_key`, `secret`, `password` and the like, and a sign-in request that does not send `{{password}}`.
-Beside the tabs, «ساخت خودکار» ([building the recipe automatically](#building-the-recipe-automatically)), «خواندن از
-فایل» and «ذخیره در فایل» ([the recipe as a file](#the-recipe-as-a-file)). A new recipe
-starts as a common REST panel's — a bearer token, a user at `/api/user/{{username}}`, its values at the answer's top, no
-such user a 404 whose `detail` holds `user not found` — for you to change to your panel's own. A package panel's recipe
-starts from the same, turned by «پنل پکیج می‌فروشد» ([requests](#requests)).
+«دستورهای پنل» is edited in seven tabs, in this order — on a phone, a «بخش» pick of the same seven. Each tab counts the
+problems it sees in its part — a hint: the server's own check, when the form is saved or a test run starts, is the one
+that counts, and its refusal stands over the tabs, every problem at once, naming the request and the field. Beside the
+problems stand notes, which no tab counts: what the shop will not do with the recipe as it is — no link, configs or
+username and password to hand over, a password read from nowhere (no place for it, and no request sending
+`{{secret}}`), a new link's password that no read says ([usernames and passwords](#usernames-and-passwords)), no
+traffic limit sent ([below](#a-traffic-limit-on-the-panel)), no device limit kept, an update that leaves a key out
+([values](#values)) —, and a credential written into the recipe itself, which would travel with its file: a literal
+value of a header such as `Authorization`, or of a parameter, a form field or a JSON key named `key`, `token`,
+`api_key`, `secret`, `password` and the like, and a sign-in request that does not send `{{password}}`. Beside the tabs,
+«ساخت خودکار» ([building the recipe automatically](#building-the-recipe-automatically)), «خواندن از فایل» and «ذخیره در
+فایل» ([the recipe as a file](#the-recipe-as-a-file)). A new recipe starts as a common REST panel's — a bearer token, a
+user at `/api/user/{{username}}`, its values at the answer's top, no such user a 404 whose `detail` holds
+`user not found` — for you to change to your panel's own. A package panel's recipe starts from the same, turned by «پنل
+پکیج می‌فروشد» ([requests](#requests)).
 
 ### Signing in
 
@@ -657,6 +658,7 @@ its packages** ([package panels](#package-panels)). The rest follows the recipe:
 | The shop offers | When the recipe has |
 |---|---|
 | «تغییر لینک» | The «تغییر لینک» request |
+| Plans, free tests, extra traffic and «سرویس دلخواه» with a traffic limit | A terms panel's: a traffic placeholder in «ساخت کاربر», «ویرایش کاربر» and their on-hold forms ([below](#a-traffic-limit-on-the-panel)). A package panel's packages set their own |
 | A device limit kept on the panel, and «کاربر اضافه» | A terms panel's: «تعداد کاربر هم‌زمان» read, and `{{ip_limit}}` sent by «ساخت کاربر» and «ویرایش کاربر» — and by their on-hold forms when the recipe has them —, since «کاربر اضافه» goes by an update |
 | «تحویل سرویس» with configs, and [the configs inside the link](Servers.md#the-configs-inside-the-link) | «کانفیگ‌ها» read from «خواندن کاربر», or the «خواندن کانفیگ‌ها» request |
 | «تحویل سرویس» with the subscription link | «لینک اشتراک» read |
@@ -671,6 +673,27 @@ its packages** ([package panels](#package-panels)). The rest follows the recipe:
 | The sync reading every user at once | The «لیست کاربرها» request |
 | Who is online | «آنلاین بودن» read |
 
+### A traffic limit on the panel
+
+The shop switches no ordinary service off for its traffic itself: the panel has to. So a terms panel's server counts as
+holding a traffic limit only when **every request that sets a user's terms sends it** — «ساخت کاربر», «ویرایش کاربر»,
+and «ساخت کاربر با شروع از اولین اتصال» and «ویرایش کاربر با شروع از اولین اتصال» when the recipe has them —, each with
+`{{traffic_bytes}}`, `{{traffic_kb}}`, `{{traffic_mb}}` or `{{traffic_gb}}`, in its path, a query or header row, or the
+body. One request without it is enough to break the limit: a «ساخت کاربر» without it makes a user with none, and a
+«ویرایش کاربر» without it leaves the old one, whatever was renewed or added. Such a recipe is no error: it is saved, and
+the server carries **only services of unlimited traffic**, as any [server whose panel holds no traffic
+limit](Servers.md#a-server-whose-panel-holds-no-traffic-limit) — plans with a limit are not sold on it, and each place
+that refuses one says why. The editor's note names the requests that do not send it («این درخواست‌ها سقف حجم را به پنل
+نمی‌فرستند: …») and the placeholders to put there. The full test run, which gives its test user 1 GB, then 2 GB, and
+reads each back, does not pass while «ساخت کاربر» or «ویرایش کاربر» lacks it: such a server is sold with [«بدون آزمایش
+کامل بفروش»](#selling-without-the-full-test). The run does not try the on-hold forms: check those yourself.
+
+Services sold with a limit there before go on as they are; they take no extra traffic, and renew only on a plan of
+unlimited traffic. Where it is «ویرایش کاربر» that lacks the placeholder, even that renewal leaves the old limit on the
+panel, and the service stops when it is used up: put the placeholder there first. If the panel can limit traffic, put
+the placeholder in the requests that lack it and save: the server sells every plan again once [it can
+sell](#when-it-can-sell).
+
 ### Plans paid as they are used
 
 A «پرداخت به ازای مصرف» plan ([Pay as you go](Pay-As-You-Go.md)) lives by the switch: the shop turns the client off when the
@@ -682,10 +705,11 @@ such a plan only when its recipe does one of these:
   body. A JSON value that mixes it with a comment, Telegram id or device limit does not count: a switch leaves that
   value out.
 
-Without either, the plan's form refuses the server («پنل این سرور سرویس را خاموش و روشن نمی‌کند؛ …»). And while such
-services are on the server, a save whose recipe could no longer switch them is refused, in the panel and in the bot: put
-the requests back, or delete or move those services first. A package panel's server never carries one: it sells its
-packages. The full test run tries the switch both ways, so run it before selling such a plan.
+Without either, the plan's form refuses the server («پنل این سرور سرویس را آن‌طور که «پرداخت به ازای مصرف» نیاز دارد
+خاموش و روشن نمی‌کند؛ …»). And while such services are on the server, a save whose recipe could no longer switch them is
+refused, in the panel and in the bot: put the requests back, or delete or move those services first. A package panel's
+server never carries one: it sells its packages. The full test run tries the switch both ways, so run it before selling
+such a plan.
 
 ## When it can sell
 
@@ -839,10 +863,10 @@ server's pass, and its choice to sell without one. A server sold without a full 
   one, and one built from a reseller's published API description —; no account panel or package panel has been tried on
   a live account. «ساخت خودکار» is checked on descriptions written for the tests — a package panel's in YAML, a terms
   panel's in OpenAPI 3.1 and again in Swagger 2.0 —, each recipe it builds passing, its items confirmed, a full test run
-  on its fake panel; and it reads the descriptions of nine panels the shop has connectors for — six as the panels
-  publish them, three written from the panels' code —, naming each one's connector. Run the whole round on yours — a
-  sale, a renewal, «تغییر لینک», a switch off and on, a delete — before customers buy on it, above all on a server sold
-  without a full test.
+  on its fake panel; and it reads the descriptions of fourteen panels the shop has connectors for — six as the panels
+  publish them, eight written from the panels' code or API reference —, naming each one's connector. Run the whole round
+  on yours — a sale, a renewal, «تغییر لینک», a switch off and on, a delete — before customers buy on it, above all on a
+  server sold without a full test.
 - **What only a live account on the example's panel tells**: whether the `subscription_link` it shows works in the
   usual VPN apps; what it shows of a user right after a renewal it queued behind the package in use; whether a create
   past the credit is refused with a 403, as a renewal is; and what deleting a user gives back — its description says a
@@ -853,7 +877,7 @@ server's pass, and its choice to sell without one. A server sold without a full 
 ## A worked example
 
 A recipe for a panel with a Marzban-like API, shortened from the one the shop's tests use — that one passed a full test
-run against a local fake panel. A real Marzban panel belongs on its own connector ([Servers](Servers.md#the-connectors)):
+run against a local fake panel. A real Marzban panel belongs on its own connector ([Servers](Servers.md#marzban)):
 this shows only how a recipe reads. Saved as a file, «خواندن از فایل» takes it as it is.
 
 ```json

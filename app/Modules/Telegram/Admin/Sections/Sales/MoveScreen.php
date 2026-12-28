@@ -22,7 +22,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * them to (those every ticked service is on already, or that cannot take one now, not offered), asked first. The move
  * goes one request a service, a few a tap so each is seen to go or fail: a previous server that does not answer pauses
  * it on the question whether to carry on without it (the rest on that server following the answer) or cancel; a target
- * that refuses one stops it, the next would fail the same way.
+ * that takes no service, and a previous server that answers when it was to be left out, stop it: the next would fail the
+ * same way. One the target cannot take for itself alone does not.
  *
  * Actions: `t` (id), `pa` (the page), `pn` (none), `pick` (servers; page), `to` (server: asks), `go` (server, about the
  * services ticked: starts — a move kept, until `end`, shown as it stands), `run` (on), `yes` / `nope` (the question's
@@ -381,11 +382,11 @@ final class MoveScreen extends ListScreen
                 return $run;
             }
             // The target refusing it refuses the next one too, as the limit on panel work does (429), and a refusal to
-            // leave the previous server's client (on `status`) refuses the rest of that server's: the move stops there.
-            // Anything else is this service's own.
-            $refused = $refusal->field('server_id') ?? $refusal->field('target');
+            // leave the previous server's client (`leave_previous`) refuses the rest of that server's: the move stops
+            // there. Anything else — what is under `status` — is this service's own.
+            $refused = $refusal->field('server_id') ?? $refusal->field('target') ?? $refusal->field('leave_previous');
             $run['done'][$id] = ['fail', $refused ?? $previous ?? $refusal->lines()];
-            if ($refused !== null || $refusal->status === 429 || ($leave && $refusal->field('status') !== null)) {
+            if ($refused !== null || $refusal->status === 429) {
                 $run['stopped'] = $id;
             }
         }

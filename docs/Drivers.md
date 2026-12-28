@@ -10,7 +10,7 @@ description, with no code of their own but where a family says so below.
 
 | Family | The interface | Registry (`bootstrap/container.php`) | Lives in | Today | Panel code for a new one |
 |---|---|---|---|---|---|
-| VPN panels | `Providers\Contracts\PanelDriver` (and its client, `ProviderInterface`) | `panel.drivers` | `app/Modules/Providers/Drivers/<Name>/` | `3x-ui`, `pasarguard`, `hmpanel`, `marzban`, `rebecca`, `remnawave`, `nxpanel`, `hiddify`, `s-ui`, `guard`, `zagros`, `f-ui`, `w-ui`, `vpn-ui`, `custom` | none |
+| VPN panels | `Providers\Contracts\PanelDriver` (and its client, `ProviderInterface`) | `panel.drivers` | `app/Modules/Providers/Drivers/<Name>/` | `3x-ui`, `pasarguard`, `hmpanel`, `marzban`, `rebecca`, `remnawave`, `nxpanel`, `hiddify`, `s-ui`, `guard`, `zagros`, `f-ui`, `w-ui`, `vpn-ui`, `marzneshin`, `eylandoo`, `wgdashboard`, `wg-easy`, `x-panel`, `ibsng`, `custom` | none |
 | Payment gateways | `Payments\Contracts\GatewayDriver` (and its gateway, `GatewayInterface`) | `payment.drivers` | `app/Modules/Payments/Drivers/<Name>/` | `wallet`, `outside` (paid outside the shop), `manual` (card to card), `cubepay`, `zarinpal`, `atlaspay`, `abangateway`, `aqayepardakht`, `variza`, `bluepal`, `rialit`, `rikhtam`, `nowpayments`, `zibal`, `nextpay`, `bitpayir`, `vandar`, `payping` | an icon |
 | Databases | `Core\Database\Drivers\DatabaseDriver` | `database.drivers` | `app/Core/Database/Drivers/` | `mysql`, `sqlite` | none |
 | Mail | `Core\Mail\MailDriver` | `mail.drivers` | `app/Core/Mail/Drivers/` | `smtp`, `native`, `resend` | none |
@@ -90,17 +90,17 @@ folder but its registration and its request shape.
      the panel's own pages your connector names — 3X-UI's `/panel`, PasarGuard's `/dashboard`), then
      `...Support\PanelCredentials::fields(token, tokenHint, tokenPattern, tokenMismatch, loginHint)` (an API token, or
      an admin's username and password — a `loginHint` of `null` offers the token alone, as W-UI's, and
-     `PanelCredentials::loginAlone(loginHint)` the username and password alone, as Marzban's, Zagros's and VPN-UI's),
-     then fields of its own — one for the password way only takes
+     `PanelCredentials::loginAlone(loginHint)` the username and password alone, as Marzban's, Zagros's, VPN-UI's,
+     Marzneshin's, wg-easy's and IBSng's), then fields of its own — one for the password way only takes
      `when: PanelCredentials::WITH_PASSWORD`, a secret `boundTo: PanelConnection::bound()` (the panel's address by its
      origin, the proxy's host and port, and the TLS check; a proxy switched off changes nothing) with `moved` starting
-     `PanelConnection::MOVED` —, then
-     `...PanelConnection::options(subscriptionHint, subscriptionPlaceholder)` (TLS, the timeout, another address for
-     subscription links, and the SOCKS5 proxy the panel may be reached through, under «تنظیمات پیشرفته»). A field is kept
-     under its key: a column of `servers` (`api_token`, `username`, `password`, `totp_secret`, `proxy_*` …), or
-     `meta.<name>` for one that has none — a connector needs no column of its own. The server's own fields (its name,
-     what its customers get — «تحویل سرویس», `meta.delivery` —, capacity, notes and switch) are `ServerService`'s,
-     around yours;
+     `PanelConnection::MOVED` —, then `...PanelConnection::options(subscriptionHint, subscriptionPlaceholder)` (TLS, the
+     timeout, another address for subscription links, and the SOCKS5 proxy the panel may be reached through, under
+     «تنظیمات پیشرفته»); a connector whose panel has no such links passes a null hint, `PanelConnection::options(null)`,
+     and the form then has no `subscription_url` (WGDashboard's, wg-easy's, X-Panel's, IBSng's). A field is kept under
+     its key: a column of `servers` (`api_token`, `username`, `password`, `totp_secret`, `proxy_*` …), or `meta.<name>`
+     for one that has none — a connector needs no column of its own. The server's own fields (its name, what its
+     customers get — «تحویل سرویس», `meta.delivery` —, capacity, notes and switch) are `ServerService`'s, around yours;
    - `capabilities()` — a `DTO\Capabilities`: what the panel can do beyond the contract's minimum
      ([below](#what-a-connector-claims));
    - `connect(Server, PanelHttp)` — the client of one server's panel, built on `PanelConnection::of($server)` and
@@ -133,7 +133,8 @@ folder but its registration and its request shape.
      met it may have been done; and a success without what was asked for, which is a failure too;
    - a feature test through the servers API and a sale (as `PasarGuardConnectorTest`);
    - `DriverFormsTest` then holds your request shapes to your form by itself, and `PanelSecretsTest` asks for a case of
-     each secret your form keeps.
+     each secret your form keeps; `AnswerNotUnderstoodTest`, `ReadBeforeWriteTest`, `WriteMaybeDoneTest` and
+     `PanelNotUnderstoodTest` fail until each has your connector's line, or says by name why it has none.
 8. **Try it** on a real panel from a shell: `php bin/console panel:probe <key> <url> -t <token>`
    ([Console commands](Console-Commands.md)).
 
@@ -145,17 +146,21 @@ the connector says otherwise:
 | Claim | The panel | The shop then |
 |---|---|---|
 | `inbounds` | seats clients on inbounds the owner picks | sells from those; without it a server is sold whole |
-| `oneInbound` | keeps a client in one inbound only (Rebecca's services) | sells from one at a time |
-| `names` | takes these lengths, characters and separators in a client's name (a `DTO\ClientNameRule`) | makes its own names fit, and refuses a typed one that does not |
+| `oneInbound` | keeps a client in one inbound only (Rebecca's services, WGDashboard's configurations, IBSng's groups) | sells from one at a time |
+| `names` | takes these lengths, characters and separators in a client's name (a `DTO\ClientNameRule`) | makes its own names fit, and refuses a typed one that does not ([a name's rule](#clients-in-and-out)) |
 | `ipLimit` | holds a client to `ClientSpec::$ipLimit` | sells «کاربر اضافه» |
 | `linkRotation` | renews a client's credentials, and so its link | offers «تغییر لینک» |
-| `noLinks` | may serve no subscription links (`servesSubscriptions()` false; 3X-UI, W-UI and VPN-UI with that service off): one sentence, why and what the owner does then | says it wherever it says so: the server's reason, a refused sale, a check, the bot |
-| `configs` | gives a client's config links (`configsOf()`) | lets a server deliver configs ([what customers get](Servers.md#what-customers-get)); else `ServerReadiness::NO_CONFIGS` |
-| `credentials` | gives a client's username and password (`ClientInfo::$credentials`, either part null when unknown) | lets a server hand them over (`Enums\Delivery`), else `ServerService::NO_CREDENTIALS`; keeps the last read, encrypted (`ServiceCredentials::keep()`: a read without a password keeps the one kept) |
+| `noLinks` | may serve no subscription links (`servesSubscriptions()` false; 3X-UI, W-UI and VPN-UI with that service off; WGDashboard, wg-easy, X-Panel and IBSng always): one sentence, why and what the owner does then | says it wherever it says so: the server's reason, a refused sale, a check, the bot |
+| `configs` | gives a client's config links (`configsOf()`) | lets a server deliver configs ([what customers get](Servers.md#what-customers-get)); else `ServerReadiness::noConfigs()` says what to deliver instead: the link, or on a panel without links what it does give |
+| `credentials` | gives a client's username and password (`ClientInfo::$credentials`, either part null when unknown) | lets a server hand them over (`Enums\Delivery`), else `ServerReadiness::noCredentials()` says what to deliver instead; keeps the last read, encrypted (`ServiceCredentials::keep()`: a read without a password keeps the one kept) |
 | `switches` | switches a client off and on again and keeps it so (`setClientEnabled()`) | sells a «پرداخت به ازای مصرف» plan on it, or moves such a service there ([the meter](Internals-Commerce.md#pay-as-you-go)) |
 | `wholeDayTerms` | keeps a term waiting for the first connection in whole days, rounded up (S-UI, F-UI, W-UI) | allows for that day as it looks for an update whose answer never came (`ProvisioningService::tookTerm()`) |
-| `wholeDays` | keeps deadlines in whole days too (Hiddify); implies `wholeDayTerms` | allows a deadline less than a day later as well |
+| `wholeDays` | keeps deadlines in whole days too (Hiddify, Eylandoo, X-Panel); implies `wholeDayTerms` | allows a deadline less than a day later as well |
 | `packages`, `addDays` | sells fixed packages (a reseller's plans); adds whole days to a term | below |
+| `delivery` | is best handed over so (a `Delivery`; the subscription link unless said): `Configs` on WGDashboard and wg-easy, `Credentials` on X-Panel and IBSng, whose panels have no link | starts a new server's «تحویل سرویس» on it, so that a server just added can sell; the owner may choose another, and a server saved before keeps its own |
+| `quota` | holds a client to `ClientSpec::$totalBytes`; true unless a connector says false: wg-easy, whose panel counts traffic and cuts nobody off, and a «پنل سفارشی» whose recipe does not send the limit in every request that sets a user's terms ([Custom panel](Custom-Panel.md#a-traffic-limit-on-the-panel)) | where it is false, sells, renews, gives and moves there only services of unlimited traffic, and refuses the rest before anyone pays ([on a panel that holds no traffic limit](Internals-Services.md#on-a-panel-that-holds-no-traffic-limit)). wg-easy's connector refuses a limit before it writes all the same, as the last line; a custom panel's does not |
+| `quotaStep` | keeps a quota in steps of so many bytes, rounded up, so it reads back less than one step above the one sent (Eylandoo, a hundredth of a MB); 0, unless a connector says otherwise, is to the byte | takes such a quota for the one it sent as it looks for a sale or an update whose answer never came |
+| `mostDevices` | holds a device limit up to this one, a larger one being no limit there: sent so, and read back as none (Eylandoo 99, IBSng 254); 0, unless a connector says otherwise, is any number | takes "none" for a larger limit it sent, as it looks for a sale or an update whose answer never came, and sells no «کاربر اضافه» for a service past it (`devicesHeld()`) |
 
 **A package panel**'s client implements `Contracts\PackagePanel` beside `ProviderInterface`:
 
@@ -182,28 +187,48 @@ More contracts, each only where the panel calls for it:
   settings — `capabilities()` stays the most any can, for the add-server picker —, and `problemOf(Server)`, why it cannot
   sell yet in the owner's words, or null. Hiddify Manager is one (its configs come from under where its users' links
   start: only once the shop knows where), Guard (its revoke renews the link, not the key its configs carry: no rotation
-  on a server delivering configs) and «پنل سفارشی» (what its recipe says). So ask `ProviderRegistry::capabilities($server)`
-  wherever you have the server; a key alone (`capabilities('3x-ui')`) answers the connector's most.
+  on a server delivering configs), Eylandoo (whether its revoke renews what the configs carry is not documented: the
+  same) and «پنل سفارشی» (what its recipe says). So ask `ProviderRegistry::capabilities($server)` wherever you have the
+  server; a key alone (`capabilities('3x-ui')`) answers the connector's most. Read the server's own attributes alone in
+  `capabilitiesOf()`, never a clock, a shop setting or another row: the registry keeps its answer while those attributes
+  stay as they are.
 
 ### Clients in and out
 
 - **`ClientSpec`**: the name, quota, an `Expiry` — counted from the first connection, fixed, or never —, an IP limit, the
   Telegram id or none, a comment, and `enabled`. Both `createClient()` and `updateClient()` leave the client on or off as
   `enabled` says: a service moved while switched off is made switched off on its new server. A panel that makes users
-  switched on only, as PasarGuard does, switches the new one off at once, and takes it back if that is refused.
+  switched on only, as PasarGuard does, switches the new one off at once, and takes it back if that is refused. A panel
+  with no term from the first connection starts one at once: `Expiry::endFrom($now)` is its end.
 - **`ClientInfo`**: the name, whether it is on, counters, quota, expiry, the subscription link, presence, the IP limit the
   panel keeps or none (the sync copies it onto the service), and the username and password where claimed.
+- **A name's rule** (`Capabilities::$names`, a `ClientNameRule`): its lengths, its characters, whether two separators
+  may stand side by side, and lower case alone (`$lowercase`). Two parts are for a panel that makes an account of its
+  server out of the name (X-Panel): `$prefix`, what every name the shop makes there begins with — in the panel's own
+  characters and case —, and `$without`, words no name may hold, in any case. `fit()` makes the shop's own names so, and
+  `problem()` refuses one that is not; `led()` puts a name under the prefix, `bare()` is a name without it, and `room()`
+  how many characters are left for the shop or the buyer to fill. `ClientNaming` renders the shop's names to `room()`,
+  so the prefix never costs one its number. A name a buyer types is lowered and put under the prefix (`asTyped()`: "ali"
+  is "xp_ali"), but what is judged a name of their own is what they typed, without the prefix, and the lengths a refusal
+  says are of that too. A client the panel has already keeps the name it has.
 - **What a panel cannot answer** is a `null` there, or an `UnsupportedOperationException`: `status()`, `listClients()` (the
   sync then asks client by client), `rotateClientCredentials()`, `configsOf()`.
 - **`findClientByLink()`** says whose a `DTO\ClientLink` is — a subscription link's tokens, or a config's credentials —
-  for a customer claiming a client made by hand ([Services added by their link](Service-Claims.md)). Match whatever your
-  panel's links carry, and never trust a token you cannot verify: PasarGuard signs its tokens, so its connector asks the
-  panel's own subscription route (`…/{token}/info`, found with `Support\SubscriptionPath`) whose user a token is. A
-  claim that met the panel's limit of calls throws its failure `->quiet()`: a customer's try puts no server in backoff.
-- **`configsOf()`** gives the client's config links as its panel gives them now, one per inbound or host it reaches, in any
-  scheme; the shop builds none itself, and asks only for a running service, never by the sync (`ServiceConfigs`).
-  - Ask an admin route, never the customer's public subscription address, which counts a device, records the read or
-    changes its answer by the app asking.
+  for a customer claiming a client made by hand ([Services added by their link](Service-Claims.md)). A link's last two
+  path parts are kept together too, in the link's order (`ClientLink::$pairs`), for a panel whose link names its client
+  beside the token (Marzneshin's `/sub/{username}/{key}`, Eylandoo's `/sub/{token}/{username}`): there the name may be
+  short, and one of the two must be long enough to be a token. An `ssh://` link gives its username and password, whole
+  and each alone. Match whatever your panel's links carry, and never trust a token you cannot verify: PasarGuard signs
+  its tokens, so its connector asks the panel's own subscription route (`…/{token}/info`, found with
+  `Support\SubscriptionPath`) whose user a token is. A claim that met the panel's limit of calls throws its failure
+  `->quiet()`: a customer's try puts no server in backoff.
+- **`configsOf()`** gives the client's config links as its panel gives them now, one per inbound or host it has, in any
+  scheme, or the line of a config that is a file ([below](#configs-that-are-files)). The shop makes up none of its own
+  (X-Panel's `ssh://` links, whose parts alone its API gives, are written as its own page does), and asks only for a
+  running service, never by the sync (`ServiceConfigs`).
+  - Ask an admin route, or where the panel has none for them a route of the user's beside it (Hiddify's, Marzneshin's; a
+    custom panel's is its recipe's) — never the address the customer's own app reads, which counts a device, records the
+    read or changes its answer by the app asking.
   - Pass what it gives through `Support\ConfigLinks::clean()` — `fromBody()` for a subscription's body, base64 or plain
     lines —: it drops what is no config (a web address, a link that only installs a subscription in an app, a remark-only
     pseudo-config, a duplicate) and keeps `MOST` (30) of at most `MAX_LENGTH` (4000) characters each.
@@ -212,6 +237,46 @@ More contracts, each only where the panel calls for it:
   - A client the panel answers with placeholders (ended, limited) has an empty list; one it does not have is a
     `NotFoundException`; a release of the panel without the route, an `UnsupportedOperationException`.
   - A panel draws random parts on every read (Reality's sni and short id, host pools): never compare whole links.
+
+### Configs that are files
+
+A WireGuard panel gives a `.conf`, not a link. `Support\ConfigFile` carries such a file as one line among a client's
+configs: `conf://<the text in URL-safe base64>#<the file's name>`. Everything that keeps, counts and refreshes configs
+treats it as any other line, so a connector that has one gives `ConfigFile::line($name, $text)` from `configsOf()`
+(WGDashboard's and wg-easy's) and claims `configs`, with `delivery: Delivery::Configs` where the panel has no link at
+all.
+
+- **`line()` is null for a text it will not carry**: an empty one, one that is no UTF-8 text or holds a NUL, one over
+  `TEXT_MOST` (2800 bytes, so that its line stays within `ConfigLinks::MAX_LENGTH`). Fail then, saying so: half a file
+  is never handed over. The text is the panel's own; the name always ends in `.conf` (`update.bat` is
+  `update.bat.conf`), cut before it to the 15 characters WireGuard's apps take, its start and its end kept.
+- **Only `line()` makes such a line**: `ConfigLinks::clean()` drops a `conf://` line a panel lists among its links, or a
+  hijacked panel could have the shop's bot send its customers a file of its own.
+- **`is()` says that a line is a file's**, by its scheme in either case; **`read()` gives its name and text**, null for
+  a line that holds no whole file, which is said to be unavailable wherever it would be shown. **The line itself is
+  never shown to anyone**: only what shows a config to a person tells a file apart.
+- **The customer's bot** (`ServiceCard`): `block()` puts the file's name in `%configs%`, `delivery()` lists the files in
+  `ServiceDelivery::$files`, and `deliver()` sends them after the messages (`sendFiles()`): a document, then the QR card
+  of its text. Nothing thrown there reaches the caller, since the first message has gone: a file Telegram refuses is
+  logged, the next is tried, and the customer is told once (`ConfigsUnavailable`). After a second outage or flood wait
+  the rest are left. When a file certainly did not go (`TelegramApiException::didNothing()`), nothing is said into the
+  outage: the same `ConfigsUnavailable` is owed through `OwedMessages`, never with the file's text. `showConfig()` shows
+  the text and its code and sends the document under them; a service whose only config is a file opens straight on it
+  (`SubscriptionHandler::configs()`).
+- **`QrCard::renderFile()`** draws a file's text at 8 pixels a module or more, and none longer than `FILE_TEXT_MOST`
+  (450 bytes): Telegram shows a photo at most 1280 pixels a side, the plate is 0.57 of that, and a code of 81 modules,
+  the largest that fits so, holds 450 bytes at level M. Its card is the middle square of the shop's background, 1280 a
+  side at most, so nothing is scaled down. The bot and the Store API's `qr?config=N`
+  (`CustomerSubscriptions::qrCard()`) both use it.
+- **What is kept of a delivery** (`ServiceDelivery::$words`: the website's notice, and the email) has the file's name
+  and where to get it (`ConfigFileKeptElsewhere`), never its text, which holds the customer's private key. An `ssh://`
+  link, which holds the password, is kept so too (`ClientLink::isAccount()`, `CredentialsKeptElsewhere`).
+- **Staff's bot** (`SubscriptionScreen`): the name, and a button (`cf`) that sends the file, marked with the config and
+  the customer it was drawn for: nothing is sent once either changed or the service is gone.
+- **The panels and the mini app** read the line in `lib/config-links.ts` — `isConfigFile()`, and `configFile()`, which
+  gives the name and the text exactly as `ConfigFile::read()` does: change the two together —, and `configsText()`
+  leaves files out of «کپی همه». `ConfigFileRow` is the panels' row, with no QR code; `KeepFile` the mini app's way to
+  save one.
 
 ### Reading an answer
 
@@ -299,7 +364,8 @@ before it does anything again; false, and it takes the write for one never made.
 
 What it cannot know, your connector marks:
 
-- `->afterWrite()` — the panel took the write and a later step failed: the read of the client that follows it, say.
+- `->afterWrite()` — the panel took the write and a later step failed: the read of the client that follows it, say (wrap
+  that rest in `ProviderException::afterwards()`).
 - `->beforeWrite()` — nothing of the write is on the panel: a read made before it failed (a name check, the client looked
   up: wrap it in `ProviderException::readBefore()`), or the connector took the write back (a client made and deleted
   again). Otherwise a client of that name already there would be taken for the shop's.
@@ -311,7 +377,7 @@ second and, thrown on, `afterWrite()` for the change.
 
 ### The connectors
 
-What each panel does its own way, and what its connector does about it: fourteen for a panel of their own, and
+What each panel does its own way, and what its connector does about it: twenty for a panel of their own, and
 [«پنل سفارشی»](#the-custom-panel) for any other.
 
 - **3X-UI** (`Drivers/ThreeXui`) targets the v3 panel API: `ThreeXuiClient` (an API token as a bearer, or a cookie
@@ -418,12 +484,12 @@ What each panel does its own way, and what its connector does about it: fourteen
   token, `Support\PanelSignIn`) and `MarzbanProvider`.
 
   The token outlives a request: `Support\PanelTokens` keeps it in `storage/cache/panel-tokens` (the container's
-  `panel.tokens`), encrypted with `APP_KEY`, in a file named by a keyed hash (`Encrypter::mac()`) of everything it was issued for — the saved server, the panel's
-  address, the proxy and the TLS check, the username and password —, until a margin before the `exp` its JWT names: 10
-  minutes, or a tenth of its life when that is shorter (a day's life when it names none); a 401 drops it and signs in
-  once again. Marzban reports every sign-in to its Telegram admins, so the shop signs in seldom; a server being tried
-  before it is saved keeps its token for the client's life alone. The same store keeps Guard's, Zagros's
-  and VPN-UI's sign-ins (below).
+  `panel.tokens`), encrypted with `APP_KEY`, in a file named by a keyed hash (`Encrypter::mac()`) of everything it was
+  issued for — the saved server, the panel's address, the proxy and the TLS check, the username and password —, until a
+  margin before the `exp` its JWT names: 10 minutes, or a tenth of its life when that is shorter (a day's life when it
+  names none); a 401 drops it and signs in once again. Marzban reports every sign-in to its Telegram admins, so the shop
+  signs in seldom; a server being tried before it is saved keeps its token for the client's life alone. The same store
+  keeps Guard's, Zagros's, VPN-UI's and Marzneshin's sign-ins (below).
 
   Inbounds are the Xray config's, keyed by their tag (`GET /api/inbounds` lists them by protocol): a user is made with a proxy of each protocol its inbounds speak, its
   settings left for the panel to mint, and the tags by protocol (which Marzban keeps as the inbounds of those protocols
@@ -1111,6 +1177,446 @@ What each panel does its own way, and what its connector does about it: fourteen
 
   The panel's client writes read an inbound's whole settings and save them back without a lock: two at once on one
   inbound can lose one's entry.
+
+- **Marzneshin** (`Drivers/Marzneshin`, 0.6.0+, Marzban's fork with users in *services* on separate nodes; written from
+  v0.7.4 and master, not tried on a live panel): `MarzneshinClient` (an admin's username and password, the one way in,
+  so `PanelCredentials::loginAlone()`, traded as a form at `POST /api/admins/token` through `Support\PanelSignIn`, kept
+  in `PanelTokens` under a kind of its own; a token refused right after its sign-in is an admin switched off, said so)
+  and `MarzneshinProvider`. Marzban's routes are not here (all are plural: `/api/users/{username}`), nor its `status`,
+  `on_hold_expire_duration` and `links`: of `Support\MarzbanFamily` it uses `held()`, `written()`, `switchedOff()`,
+  `note()` and `detail()`, and reads a user's shape itself.
+
+  The connection test reads `/api/users` first: Guard answers at `/api/admins/token`, `/api/admins/current` and
+  `/api/services` too, but not there. The panel says "0.1.0" for a version in every release, so the floor is a field:
+  `sub_revoked_at`, of a user or — on a panel without any — of `UserResponse` in its public `/openapi.json`. Before
+  0.6.0 a change of term leaves the earlier one's fields behind.
+
+  The inbounds are the services (`GET /api/services`, keyed by id, several to a user; one without an inbound disabled).
+  The panel drops an unknown or forbidden `service_ids` entry and makes the user without it, so a new user's answer is
+  held to the services, quota and term sent (`reaches()`, `keeps()`), and one that differs is deleted again
+  (`takenBack()`). An update sends no `service_ids`, which keeps them, so none can be dropped there; its answer is held
+  to the quota and term (`notKept()`, after the write).
+
+  A term from the first connection is the panel's `start_on_first_use` with `usage_duration`: such a user counts as
+  active, is on its nodes and can connect; the panel's review starts the term at the first traffic since the user's last
+  edit. A deadline is `fixed_date` with `expire_date`, a moment without a zone, in UTC. Every PUT carries `username` and
+  the whole term, unused parts null: 0.6.0 to 0.6.2 require the strategy, and on master `usage_duration` left out is a
+  tuple. An `activation_deadline` an earlier term left is hidden while the user has a fixed end, shows again once it
+  waits, and would start the new term; null does not clear it, so a second PUT moves it to 9999 (`activates()`). A
+  strategy that is not understood is a failure, never "no end".
+
+  The panel's review picks ended users in SQL (`func.now()`) and everything else goes by `utcnow()`: with its database
+  off UTC, a user may be `is_active` and yet not `activated`, off its nodes, where no PUT sends it back. So an update
+  that is to leave a user running reads it first and makes it so before the PUT (`running()`): one switched off is
+  switched on, one off its nodes switched off and on (`served()`: the switch on asked for whatever became of the switch
+  off, three tries over three seconds). What fails there is `beforeWrite()`: the terms were not sent, so an order's
+  retry sends them once. A create, a reset and a switch on end in `served()` too, and so does the PUT of a user that is
+  to run, for a review that came between the read and it: should every switch on fail there, an extra's update and a
+  renewal's alike fail as `afterWrite()`, the terms on the panel and the user off. Each such switch is logged as a
+  warning, being proof of the clock; a user left off, as an error.
+
+  `/enable` and `/disable` answer a 409 when the user is so already: done (`alreadySo()`). A PUT leaves the switch
+  alone, so `updateClient()` switches a user off after it when it is wanted off. `createClient()` refuses the name
+  `expired` with a 409 of its own before anything is sent: `DELETE /api/users/expired` is another route.
+
+  A non-sudo admin gets one 403 for a user that is gone and for another admin's (`get_user()`): always
+  `hidesAnothersClient()`, never a `NotFoundException`. The one exception is a new user the client itself made and
+  deleted again (`withdraw()`): known to be gone, so a sale taken back is not made anew under ten names. Its panel is
+  not listed at once. A sudo admin's is, 100 users a page (the most the panel takes), 500 pages; a page the panel fails
+  at with its plain 500 — one user its answer model refuses is enough — is an `UnsupportedOperationException`, logged,
+  so the sync asks one by one and the server stays in use. That 500 has the same words for one user and for a database
+  that is gone, so after one the client asks `/api/admins/current`, which is about no user (`answers()`): answered, the
+  crash is a `MarzneshinApiException` about the one thing asked (`isCrash()`); not answered, it is an
+  `UnexpectedResponseException` and the server backs off, as for a proxy's own error page. A user the answer model refuses
+  also stops, once ended, the panel's review for everyone after it (`User.model_validate()` raises in
+  `marznode/operations.py` before the row is saved), so the connection test refuses such a panel (`listable()`): it
+  reads a full page and, on a panel with more, asks for names with `-`, `.` and `@`.
+
+  The link is `/sub/{username}/{key}`, built by `linkOf()`: `PanelConnection::subscriptionLink()` keeps a link's last
+  part alone. Rotation is `revoke_sub`, a new key, from which the panel makes the ids and passwords too: a pasted config
+  is matched by `hash('xxh128', $key)` or, for `AUTH_GENERATION_ALGORITHM=plain`, the key itself; a link by the user it
+  names (`ClientLink::$pairs`), only when the link's key is that user's, else by its key among all. `configsOf()` reads
+  `GET /sub/{username}/{key}/v2ray` on the panel's own address, the exception to asking an admin route: no admin route
+  has them, and this handler records nothing (`update_user_sub()` is called by the bare link's alone). An address that
+  does not serve it is a `MarzneshinApiException` that does not put the server out of use. No device limit; `status()`
+  is unsupported.
+
+- **Eylandoo** (`Drivers/Eylandoo`; EylanPanel, OVPN Manager: a closed panel of OpenVPN, L2TP, Cisco, WireGuard and
+  sing-box): `EylandooClient` (`/api/v1` at the panel's root, an API key in `X-API-KEY`, the one way in) and
+  `EylandooProvider`, with `EylandooTerm` and `EylandooQuota` for how the panel keeps an end and a quota. Written from
+  the API reference (eylandoo.github.io, commit `3c3cb944`, and its revisions `53f4cb40` and `bdcd0c2d`, the only ones
+  that show refusals) and the maker's bot (`eylandoo/eylanpanel-bot`, `449479ab`), never tried live;
+  `tests/Fixtures/eylandoo-openapi.json` says what came from where.
+
+  Every answer is an envelope whose `success` decides. The reference names no HTTP status for a refusal, so one is
+  classed by its status alone and by the few sentences the reference shows, matched whole: the key's two, the main
+  admin's, and "User not found or permission denied", a `NotFoundException` — for another account's user too, which no
+  answer tells apart, nor whose a key is: the card warns not to replace the key with another account's. A 404 with any
+  other wording is a missing user only once the panel's list, whole, says so (`user()`, `isUnlisted()`). A create
+  refused is never guessed to be a name taken: the shop looks for the name.
+
+  A row without its `username`, `id` or name (`listed()`, `byId()`), a list with something else in it (`rows()`), an
+  empty list beside `total_users` and a number out of range are an `UnexpectedResponseException`, never left out or read
+  as none: left out, they would say that a user or an inbound is gone. The days of a waiting term must be told; null is
+  not 0 (`EylandooTerm::isTold()`).
+
+  The floor is `GET users/stats` answering `allowed_resources`: what the key may give (`allowed()`). An older panel
+  reads "stats" as a username. The inbounds are `openvpn`, `l2tp` and `cisco`, always listed, then `wg:<id>` and
+  `sb:<id>`; a create turns the ids into the names the panel takes, sends every switch (`enable_openvpn` is on when left
+  out) and every node. To a reseller's key a name taken is a success under another name: `created_users` is held to the
+  name sent, the other user deleted, and the failure a 409 (`taken()`), or, when that delete fails, one after the write
+  whose hint names the user left (`stray()`; a sale's own `maybeLeft()` is about the name it asked for). A user named
+  `stats` or `list_all` could not be read: refused as taken.
+
+  **A write is not taken for done on the panel's yes**: the user is read after a create or an update and held to its
+  quota, device limit, end and switch (`differs()`), and a new one to the protocols asked for (`withheld()`); otherwise
+  it is deleted again, or the update fails after the write. After a reset its traffic must be less than before, after a
+  revoke its link another; a delete alone is not looked at after. `max_clients` takes no 0 and the panel does not say its
+  most: no limit is 100, and 100 or more is read as none. A device limit above 99 (`mostDevices`) is therefore no limit
+  there: sent as 100 (`devicesOf()`), the panel's own "none", and read back as none, rather than refused. A fixed end is
+  a date: the first midnight at or after the deadline in `meta.panel_timezone`, read back as that midnight
+  (`wholeDays`). A term that waits again needs `reset_activation` once the user has connected, which empties its
+  traffic: sent only where none was used, and otherwise the term is written as a deadline that many days from now
+  (`EylandooTerm::startedNow()`), which `tookTerm()` takes for a waiting term on a `wholeDays` panel. An end with an
+  hour of its own is read with it. A quota that is no whole number of GB is MB rounded up to a hundredth, so an odd byte
+  count reads back a little larger: `Capabilities::$quotaStep` (`EylandooQuota::STEP`) says by how much at most, and the
+  shop recognises a sale or an update whose answer was lost by it.
+
+  An update sends `is_disabled` only where the spec's switch is another than the user read with, so `relabel()`, which
+  sends a run-out user back as read, never turns the panel's cut into a hand's. An end written 23:59 is the next
+  midnight, and the date before one is sent back to such a user (`namesDayEnds()`).
+
+  What a write did not send is held too: protocols, instances, inbounds and nodes against the read before it
+  (`reachChanged()`), and for a switch, sent alone, the limits as well. A new user's nodes are held to those sent, an
+  empty list being every node, as the maker's bot shows it.
+
+  **`is_disabled` is documented only as a field that is sent.** Without it in an answer, `ClientInfo::$enabled` is
+  `is_active`: true for a user on; false for one switched off by hand; and for one used up or ended whatever `is_active`
+  says, so false wherever the panel stops it. **Whether such a user was switched off by hand as well cannot be told**:
+  it reads as off, never as on. The shop's own status keeps what support did (`onAfter()`); a hand's switch on the panel
+  alone is lost on a renewal or an extra, which send it on. `switchOf()` keeps the difference (null) for the checks
+  after a write.
+
+  The link has a route of its own: `findClient()` is two calls; the list and an update carry none (null keeps the
+  shop's). `list_all` is read in its three shapes; a row that does not say a user's limits, or a list larger than the
+  host reads, makes `listClients()` unsupported. A subscription link is `/sub/<token>/<username>` (`ClientLink::$pairs`):
+  a claim asks for the named user's link and compares the whole token; a link with its token in the query, or a folder
+  where the token stands, claims nothing. In another panel's link the last part may be its customer's secret: a name the
+  panel could not take, a UUID, or one that looks drawn beside a token that does not is not asked about (`mayBeOwn()`),
+  and what is asked is masked in a failure (`CARRIES`). A config is looked for by the `singbox_uuid` and
+  `singbox_password` of the list; one that says neither of anyone makes that claim unsupported, not "not found".
+  `configsOf()` is the sing-box `share_link`s. Whether a revoke renews what configs carry is not documented, so a server
+  delivering them renews no link (`ShapedPerServer`). `testConnection()` reads the key's first user, limits, term and
+  link, so a changed API fails there.
+
+- **WGDashboard** (`Drivers/WgDashboard`, key `wgdashboard`, 4.3.5+, the Python dashboard of one host's WireGuard
+  tunnels): `WgDashboardClient` (its API under `/api`; an API key in the `wg-dashboard-apikey` header, the one way in,
+  so `PanelCredentials::fields()` has no `loginHint`) and `WgDashboardProvider`, with `Peer` (a peer as listed),
+  `PeerJob`, `PeerRecord`, `PanelClock` and `Unsellable`. Written from the source of v4.3.5 (7e550c9e7a), not tried on a
+  live panel. Its floor is a security fix: before it, a panel that takes keys could hand a stranger an admin's session
+  (`tooOld()`, `unavailable()`).
+
+  The envelope is `{status, message, data}`, and most refusals are an HTTP 200 with `status` false. A 401 is a wrong key
+  («API Key does not exist») or a panel that takes none («Unauthorized access.»), each with its own hint. Flask's own
+  500 page is a fault of the panel's code, so a `WgDashboardApiException` and no wrong address. A write the panel calls
+  an «Internal server error» `mayHaveBeenDone()`: it writes its row, then the tunnel, and undoes neither.
+
+  The inbounds are the configurations, keyed by name; a client is one peer in one of them (`oneInbound`). One nothing
+  can be sold on is listed off with the reason in its remark (`Unsellable`), and `testConnection()` refuses only a panel
+  that has no other: an AmneziaWG one, one whose files would carry an inside address (a name is never judged), one whose
+  peers the panel makes and then refuses to change (an MTU over 1460, empty *Endpoint Allowed IPs*). `createClient()`
+  asks the same again before a sale. **AmneziaWG is never read for clients either**: `AmneziaConfiguration.getPeers()`
+  empties the list and fills it again every ten seconds, while `PeerJobs.runJob()` counts each peer it misses against
+  its job for good (`getFailingJobs()`: past ten it is dropped) and `getAvailableIP()` picks a new peer's address from
+  the same list. **No route takes a name, nor tells of one peer**: every read is `getWireguardConfigurationInfo` of a
+  whole configuration, and `named()` remembers where a client was found. Names are not unique: `createClient()` throws
+  the 409 itself, and of several by one name the client is the one with the shop's record (`shops()`); two of those, or
+  none, is `twoByName()`. One alone is taken without a record too.
+
+  **"Gone" is read from a whole list alone** (`gone()`), and three things hide a peer that is there:
+
+  - The panel lists a configuration only once it loaded its file. So the provider is told which tunnels the shop knows
+    (`WgDashboardDriver::knownTunnels()`, from `server_inbounds`), and a name that is not found while one of them is
+    missing is `notLoaded()`, naming it. A panel that lists none at all is `noneLoaded()`, `unavailable()`, to
+    `listInbounds()` too. **A tunnel once known is never let go of**: no route tells one that was deleted from one that
+    was not loaded — each looks the name up in the list in memory and answers the same 404 —, and how often the shop read
+    the inbounds proves neither. The price is that no name counts as gone on that server while one is missing. Its owner
+    ends that with an empty configuration by the old name, which says that the peers are not there.
+  - The panel empties its list of restricted peers and fills it again while others read it, so a missing peer is asked for
+    again, half a second later, until two reads running list the same peers — four at most, then `notWhole()`.
+  - It keeps its list of the others for up to ten seconds, one an error of its database cut short too, and two reads then
+    agree. So the configurations' own files (`getWireguardConfigurationRawFile`, read from the disk at each call) may name
+    no peer that the list lacks. What that does not catch is a peer missing from both, as after an old file was put back
+    by hand.
+
+  **A read of this connector writes** (`mend()`, from `listClients()` and `findClient()`), as no other's does — but one
+  for a customer's screen (`$presence`), which neither writes nor waits: a peer it does not see is `notSeen()`, for the
+  sync to look at twice. A configuration that does not load for some 33 minutes loses every job of its peers, for each
+  run that misses a peer counts against its job and past ten the job is dropped (`getFailingJobs()`); nothing then ends
+  them, and only a read can notice. A peer that is in, has a finished record (`on` or `off`) and lacks a job of it is
+  given it back, and the shop's jobs the record does not name are deleted once they are older than any change at work (a
+  job's id begins with the time it was made). **Until its jobs are back it is no client to any reader**
+  (`limitsLost()`, about that peer alone; left out of `listClients()`): told as used up or ended, its service would no
+  longer be active, a server without an active service is not synced, and nothing would ever end the peer. A job put back
+  names the one it stands for (`shop-<mark>-<time>-<sum>-<random>`), so the notes are not touched: the panel keeps the
+  row of a job it dropped and takes no other by its id. An end put back before the panel's clock was measured is first
+  written under an id of its own (`putEndBack()`), so a repair that breaks off leaves no late end in the lost one's
+  place. A change lets a peer in a moment before it makes its jobs, so the peers are looked at again two seconds later,
+  and only those that are still as they were are touched. That is shorter than the panel keeps a list, and one it built
+  while its jobs were being read shows peers without theirs for up to ten seconds: such a peer gets a second set of the
+  same jobs and a needless warning, and a later read deletes the extra ones.
+
+  **The sync's read holds no service, so a renewal may run beside it.** The panel's word on a peer is at most a second
+  old as it is mended (only the whole configuration's list says it), and every look, the last after everything, holds the
+  peers mended before it to the record they were mended by (`undo()`): where that has changed, the jobs put back are
+  deleted by their ids — but for one the record names now, as a renewal of the same quota keeps the job it finds —, and a
+  peer they shut out already is let in first. A renewal whose record comes after that look reads its peer back later
+  still, and deletes every job but its own. The repair goes on for ten seconds (`MEND_SECONDS`: less than the fifteen a
+  turn of the scheduler begins with), those past their end or traffic first, the rest shuffled so that one that keeps
+  failing starves nobody, and stops at a call that found no panel. A repair that fails is logged, and fails the read of
+  that peer alone. A process killed between a repair and the last look is the one gap left. Peers without a record are
+  listed by what holds them now and never mended; a list logs how many there are.
+
+  **Quota and end are jobs** (`PeerJob`: `total_data` in GiB, `date` by the host's clock, both `lgt` … `restrict`), run
+  by the panel's thread every 180 seconds and gone once they ran; a restricted peer's are dropped after half an hour. So
+  the same is kept in the peer's notes (`PeerRecord`): `[shop:1 quota=… end=… until=… jobs=…,… state=on|off|new]`, on
+  one line, since the panel's field for notes joins several. `sold()` reads both: a job the record names wins where it
+  says otherwise — only the panel's owner can have changed it —, and where that job is gone the record stands, so a
+  used-up service never reads as unlimited. A record that is broken, and a peer without one that is restricted or has a
+  date job, are failures about that peer alone, left out of `listClients()`; the next `updateClient()` writes it anew.
+
+  **A job's value is checked before it is sent** (`PeerJob::checked()`): the panel checks none, and one its `float()` or
+  `strptime()` cannot read stops every job on the panel.
+
+  **The clock** (`PanelClock`): a new job's answer has its `CreationDate` in the host's local time, which against the
+  answer's `Date` header gives the offset. A date job is written by the clock last measured, and put right with a `PUT`
+  when its own answer measures another. For an end past today the largest offset is taken that any zone with today's
+  offset has by then, an hour more at most: never early, up to an hour late. A host whose `Date` is over three minutes
+  ahead of the shop's clock has its ends written that much later; one behind is left, and ends late, either said in the
+  log: a correction the other way would cut services short once somebody sets the clock right. The record keeps the end
+  as sold beside the local time written, so an end reads back exactly and a renewal does not drift; the lateness is not
+  in it.
+
+  **A change is several writes** (`settle()`): the peer let in if it is restricted, its new jobs, the notes, the old
+  jobs deleted, then the peer read back and held to what was sent (`keeps()`). One that is not to run — switched off, or
+  over by its numbers — gets no new jobs: its notes are written and it is restricted, and its old jobs are left alone,
+  for the panel to drop as it does a restricted peer's. A change that broke off before the notes reads as not made, the
+  old jobs still holding it, and is made again whole. An old job still listed is deleted once more, then a failure after
+  the write: the panel says «Job does not exist» of a live one while another thread fills its list. The old jobs are in
+  force until then, and one that is due may shut the peer out in the middle of its renewal: such a peer is let in and
+  settled once more (`shutOutMeanwhile()`). A peer let in for a change that fails is shut out again. No write begins
+  past seven of the server's timeouts (`tooSlow()`). A new peer's notes say `state=new`, which reads as
+  switched off, so one whose making was cut off is never taken for a sale; any failure after `addPeers` takes the peer
+  back. One the panel broke off itself is in its database but in no list for up to ten seconds, so it is looked for over
+  twelve, by its name and its notes (`swept()`). After it, `alone()` looks for a peer of the same name or address: the
+  panel picks the address before it writes the row, two requests at a time, and the later peer takes it from the
+  earlier. The panel gives no order of the two, so each that sees it gives way: `addressClash()`, `beforeWrite()`, no
+  409.
+
+  **A restricted peer is known to no route but `allowAccessPeers`** (`deletePeers` answers a 500 and deletes nothing),
+  so it is let in first for a change, a reset and a delete. One ended by its numbers stays `enabled`; one the shop
+  switched off says so in its record. Switching off works whatever the record says, and though the panel refuses the
+  notes (`switchOff()`). A reset lets a peer that had only used up its traffic run again.
+
+  `configsOf()` is `downloadPeer`'s text as a `Support\ConfigFile`; none for a restricted peer or one without its
+  private key, `fileNotCarried()` for one too long. `servesSubscriptions()` is false (`noLinks`, `delivery: Configs`),
+  and no share link is made: on a MySQL dashboard one that is active looks to keep its peer from being deleted. No
+  rotation, no device limit; `findClientByLink()` asks nothing. Its tests run against a panel played from its source
+  (`FakeDashboard`), and its contract test holds every request, and each of that panel's answers, to
+  `tests/Fixtures/wgdashboard-openapi.json`.
+
+- **wg-easy** (`Drivers/WgEasy`, key `wg-easy`, 15.2.0+, a Nuxt panel of one WireGuard interface): `WgEasyClient` (its
+  server routes under `/api`; HTTP Basic with an admin's username and password on every call, so its form is
+  `PanelCredentials::loginAlone()` and it signs in to nothing) and `WgEasyProvider`. Written from the source of v15.5.0,
+  held against v15.2.0–v15.4.0 and the unreleased master, not tried on a live panel. The panel publishes no description
+  of its API: `tests/Fixtures/wg-easy-openapi.json` was written from its code.
+
+  **A server is sold whole**, and a client is a key pair with an end date. No traffic limit: `quota: false`, by which
+  the shop refuses one before anyone pays, and as the last line a `ClientSpec` with one is
+  `WgEasyApiException::noQuota()` before anything is sent, a new client's and an update's. No subscription link
+  (`noLinks`; a new server hands over configs, `delivery`; the form leaves out `subscription_url`), and no device limit
+  (`ipLimit` reads null).
+
+  **The panel's row is not WireGuard's word.** Every write is saved in SQLite and then handed over by `saveConfig()`;
+  when that fails (one client's bad `serverAllowedIps` fails `wg syncconf` for all) the answer is a 500 and the row
+  stays. The list fills `transferRx` from `wg show dump` alone, so null is a client WireGuard has not and a number one
+  it has: that is `ClientInfo::$enabled` (`connected()`), and `keeps()` wants the row and WireGuard both as sent
+  (`notApplied()` otherwise). `setClientEnabled()` skips a switch only when both agree. An update of a client that is on
+  in the row and not in WireGuard keeps it on, though the shop, which read it as off, asks for off. A client ended while
+  `cronJob()` failed to sync reads as on. A deleted row could show nothing, so `deleteClient()` switches a client
+  WireGuard has off first, reads it back, and deletes it only once it is gone from there; one without a peer is deleted
+  at once. A switch that fails, a delete's too, stays in the row and would take effect with the next change that gets
+  through, after the shop said that nothing changed: `switchTo()` reads the list whatever the panel answered, and puts
+  the row back as it was, once, where the switch was not made (never on a client that ended); a client that is not back
+  then, in its row and in WireGuard both, is logged as an error. `findClient()` and `listClients()` log a warning naming
+  the clients whose row and peer disagree.
+
+  **A name is not unique, and no route takes one**, as W-UI's: `byName()` asks the list with `?filter=` (a SQL LIKE over
+  names and addresses, Latin case folded — a name in another script is looked for among them all) and holds every row to
+  the name asked. `createClient()` looks first and throws the 409 itself (`taken()`), refuses the three names the panel
+  takes for none (`RESERVED`), counts the clients against the interface's networks (`withRoom()`: v15 answers a full one
+  with a bare 500; a list too large for this host's memory is not counted, and stops no sale) and `alone()` looks again
+  after: of two made at once the lower id keeps the name. Two by one name are `twoByName()`, and `listClients()` leaves
+  them out.
+
+  **A write's answer proves nothing.** It is `{"success": true}` alone, and on v15 an admin gets it for an id that does
+  not exist too (the permission is a plain `true`, and nothing looks for the row). So every write is made on a client
+  just read; a create, an update and a switch are then read back from the list (`readBack()`) and held to the end and
+  switch sent (`keeps()`). Gone by then is a `NotFoundException`. A delete is read after only when it failed and may have
+  been done (`drop()`): v15 deletes the row and then answers a 500 while WireGuard takes no change, so a client gone from
+  the list was deleted.
+
+  **An update is the whole client** (`POST /api/client/{id}`, 31 required fields on v15.5.0, a set that grew in 15.2,
+  15.3 and 15.5): `GET /api/client/{id}`, `expiresAt` and `enabled` changed, and all of it back, unknown fields included
+  — the panel drops what it does not name. `privateKey` and `preSharedKey`, which that route still shows on 15.2 and
+  15.3, are taken out.
+
+  **The term** is `expiresAt`, a text; a term from the first connection is written as the deadline that far from now.
+  The panel's own job switches a client that ended off within a minute (`enabled: false`, never deleted), so a client
+  read off past its end is as usual, and an update sends `enabled` itself. From 15.3 the panel refuses to switch on one
+  that ended: `setClientEnabled(true)` sends nothing there. Master refuses an update that has one on past its end, so it
+  is sent off, and a new client's deadline gone by is put two minutes ahead.
+
+  **Its count is the kernel's** (`wg show … dump`), in the list alone, kept nowhere: back to zero with the container,
+  the interface or a switch-off, null for a client that is off. Hence no `switches`: pay as you go could not be billed.
+  `resetClientTraffic()` reads the client and does nothing else: the panel has no route for it, the count holds nobody
+  to anything, and off-and-on would cut the customer off. It must not refuse, since a renewal of an ended service
+  resets.
+
+  `configsOf()` is `GET …/configuration`, a file, as `ConfigFile::line()`. A file without a private key (master's
+  template for a key made on the device) and one too long to carry (AmneziaWG's I1–I5) are failures, each with its hint.
+
+  `testConnection()` reads `GET /api/admin/interface`: only wg-easy answers so, and only its admin may ask. `jC` in it
+  came with 15.2.0, which is how the floor is held: the version is told by `/api/information` alone, a 500 on v15 while
+  the panel cannot reach GitHub, so the test does not depend on it. It asks for the list with a filter no client matches:
+  v15 gives every match, whatever page is asked. It ends with `GET /api/admin/userconfig`: defaults that make each file
+  longer than `ConfigFile::TEXT_MOST` are refused there (`fileLength()`), not at every sale; only when they are too long
+  is `/api/information` asked whether the panel runs plain WireGuard (`isAwg`): there AmneziaWG's values (I1–I5 among
+  them) go into no file and are not counted; on an AmneziaWG panel, or when that route gives no answer, they are.
+  wg-easy 14 is known by its 401 with `error` alone (`tooOld()`). A 401 is a wrong password or a two-factor sign-in,
+  which the panel does not tell apart. A 5xx to a write is `mayHaveBeenDone()`: the database has the client before
+  WireGuard does. So is a 422 to a write but «Client is expired…»: master says 422 of an interface that is down, once it
+  has saved the client.
+
+  **Master's changes are taken already**: the list in pages (`{clients, total, page, pageSize}`, 100 at most; `page`,
+  `pageSize` and `sortBy` go always, dropped by v15), its refusals' `status`/`statusText`, and `Origin` on every write,
+  which it holds to the panel's own address where `TRUSTED_PROXIES` is set and later everywhere (v15 reads no `Origin`;
+  a mismatch is `wrongOrigin()`, the server out of use). Its `POST /api/client/{id}/rotateKeyPair` is the route to build
+  `rotateClientCredentials()` on once it is released.
+
+- **X-Panel** (`Drivers/XPanel`, 3.9.7+; xpanel-cp's XPanel, SSH accounts, no longer maintained — its makers' X-NET is
+  another product with another API): `XPanelClient` (an API token, the one way in, so `PanelCredentials::fields()` has
+  no `loginHint`: in the path of a GET, `/api/{token}/…`, and in the form of a POST; messages name the route with
+  `{token}` in its place) and `XPanelProvider`. Read at `master` of 2026-12-28 (`version.json` 400), the API the same
+  since tag `v3-9-7`; not tried on a live panel.
+
+  **It says nearly everything with a 200.** A write is done on its handler's one message alone (`User Updated` …);
+  `Not Exist User` is a `NotFoundException`, `User Exist` a 409, a page headed «Limit Access» a refused token or
+  address; other words are `afterWrite()`. An empty 200 is its delete of a user that is not active: read again.
+
+  **Names go into its root shell unescaped**, so `XPanelNames` holds every call that carries one before it is sent:
+  `[a-z][a-z0-9_-]{0,31}`, none of the server's known accounts and groups. **Makes** only under `XPanelNames::PREFIX`
+  (`xp_`, the rule's `prefix`): `add_user()` looks in its own table alone, then runs `passwd` on whatever account has
+  the name, and the service's end `userdel -r`. Either refusal is a 422 with `hidesAnothersClient()`, nothing sent. A
+  user already there needs no prefix.
+
+  No inbounds, no subscription link (`noLinks`), no host statistics. `credentials` are the user's own, what a new server
+  hands over (`delivery`); `configs` are the `ssh://` links of the panel's page, rebuilt from its template
+  (`users/home.blade.php`, lines 427 to 439) and the API's ports, the host being `meta.customer_host` (`CustomerHost`)
+  or the address's: the one place a connector writes a link, as the panel does and its API does not. A pasted one names
+  its user, read by that name and proved by its password.
+
+  An edit replaces the whole user, a missing `expdate` being no end: `put()` reads, sends all, and reads again, held to
+  what was sent (`kept()`), as the answer is one sentence. What an edit cannot do goes by `/renewal`: starting the clock
+  of a waiting user first (its first connection would overwrite the end), and an end gone by.
+
+  `XPanelTerm`: `end_date` is a date the user ends at the start of, on Tehran's calendar or UTC's, unsaid; the shop
+  writes and reads Tehran's midnight (`wholeDays`). A wait is sent a day longer than sold, as the day of the connection
+  counts whole, and read a day shorter. A name with `root` in it is never seen connected (`grep -v root`): none is made
+  so (the rule's `without`), and one there does not wait.
+
+  The quota is MB as text, sent with its fraction, so bytes come back exact. Usage is whole MB, sampled. A reset leaves
+  a user stopped for its traffic stopped: it is read after, and switched on. A rotation is a new password, then
+  `/kill/user/…` (`inPart()` when that fails).
+
+  Its commands' results are never looked at. `delete_user()` of an active user ends its sessions and runs `userdel`
+  once; of any other it runs none, so a `/deactive` before it is no second try. So `deleteClient()` first edits in a
+  password nobody knows (`lockOut()`; not for a user the panel stopped, whose account it saw go), and a switch-off is
+  sent twice: `deactive_user()` runs `userdel` each time. `killall -u` does not reach Dropbear's processes, which are
+  root's.
+
+  An edit of a waiting user sends no end; a first connection between the read and the edit has its end emptied by it,
+  and the panel writes none again: `withItsEnd()` writes it, from `start_date`. Only for a user that waited as it was
+  read: the panel never clears `date_one_connect`, so one renewed without an end looks the same after.
+
+  A user stopped by the panel (`expired`, `traffic`) whose numbers do not say why is off, and `/active` is sent for any
+  status but `active`. A user whose end is no date, or with a number that is none or past counting (`XPanelNumber`), is
+  refused by name and left out of `listClients()`, with a warning, as are two by one name.
+
+- **IBSng** (`Drivers/Ibsng`, key `ibsng`, the free A1.24, ParsPooyesh's RADIUS accounting system; written from the
+  public mirror github.com/AfazTech/IBSng at commit `3a3d56c`, not tried on a live panel): `IbsngClient` (XML-RPC, every
+  call a POST of one struct to the address itself, an admin's username and password in each — no session, no key, so no
+  `PanelSignIn`; its form is `PanelCredentials::loginAlone()` with the factory sign-in refused, and the shared options
+  without `subscription_url`), `Method` (the thirteen methods it can call, an enum, since a GOD admin may do anything
+  there; a test holds the list), `XmlRpc` (the protocol by hand: no extension the project requires reads XML) and
+  `IbsngProvider`. `IbsngClient::call()` is all that knows the transport: a JSON-RPC dialect for the commercial versions
+  would stand beside it.
+
+  **Reading.** `XmlRpc::answer()` knows the protocol's own elements and nothing more of XML: a document type, a comment,
+  an attribute or any entity but XML's five and characters by number refuses the whole answer, so nothing is expanded or
+  fetched. An answer cut short is never quoted: it holds passwords. IBSng answers every refusal with HTTP 200 and fault
+  code 1; the words begin with a key (`NORMAL_USERNAME_EXISTS|…`), by which `IbsngApiException::refused()` makes a 409,
+  a 403 or a 422. A fault **without** a key is Python's or the database's, which may come after the change was kept
+  (IBSng reloads running sessions after its transaction): a 500, `mayHaveBeenDone()` to a write. "Handler … has not
+  method …" is a 404, since the method is looked up first — by which `testConnection()` tells the free IBSng: it alone
+  has no `util.version`.
+
+  **A client** is a user, asked for by `normal_username` and changed by its number. `createClient()` reads the group,
+  its charge's rules and the name, then sends two writes: `addNewUsers` (nameless, 1 credit) and one `updateUserAttrs`
+  with everything, `lock` included when it is wanted off. A refusal of the second deletes the user again
+  (`beforeWrite()`). Every change is one `updateUserAttrs`, which is one transaction, read back and held to what was
+  sent (`settled()`).
+
+  - Quota: `traffic_periodic_accounting_daily` (days) and `…_limit` (bytes, as text: XML-RPC's integers are 32-bit).
+    3650 days make it once for all; unlimited is 1 PiB, so usage is still counted. A limit of 0 or less lets nobody in
+    there, so it is read as one byte, never as the contract's 0 (`quotaOf()`). A changed number of days makes IBSng
+    drop the usage, that of a session under way too: `resetClientTraffic()` writes 3650 or 3651, whichever the user has
+    not (writing `…_usage` *adds*). For a connected user the reset takes two writes: IBSng deletes only the rows it has
+    in memory, which a session that ended beside another did not put there, so what the user has is written first,
+    unchanged, to have it read from the table. Left there, the old usage would come back, and the next session could not
+    end (`insert` on a key that exists). `updateClient()` sends back the number the user has.
+  - Deadline: `abs_exp_date`, read in the server's own zone, which no call tells. The first is sent as `minutes` from
+    now; the answer gives the end both locally and as an epoch, so the zone is learnt (`learnZone()`), and an end not
+    exact is written again (`endingAt()`). Kept to the second whatever the panel's zone or clock — but in the hour
+    a clock set back goes through twice: there one local time names two moments, IBSng takes the one its system picks,
+    and an end meant for the other may come an hour later. Past 2^31 it is refused.
+  - From the first connection: sent as a deadline from now, always. IBSng's own (`rel_exp_date`) loses its `first_login`
+    when a second session begins before the first ends (`rel_exp.py`: each login clears the mark that has it written),
+    and then waits for ever. One set by hand is read as waiting, and dropped at the shop's first change.
+  - Devices: `multi_login`; missing it means the group's or 1 (so null when read), no limit is 255, the most the
+    panel takes (`mostDevices` 254: a larger limit is sent as 255 and read back as none), and 0, which lets nobody in,
+    is read as 1.
+  - A number or a date no IBSng could keep is an `IbsngApiException::unreadable()` of that user alone, never a 0.
+  - Cutting (`cut()`): `report.getOnlineUsers`, then `user.killUser` for each session. Best effort, logged: the lock or
+    the new password holds at the next sign-in. `deleteClient()` also strikes the session off the panel's list
+    (`kill: false`), since IBSng refuses to delete who is online; a failure after the lock is `afterWrite()`.
+
+  **Inbounds** are the groups, keyed by name; `judged()` says why one is off, and gives its charge's `assumed_kps`,
+  shown beside the name (under `LEAST_SPEED`, 12800, or unsaid, it is off: without one IBSng's sum fails, and a time
+  left of 0 is never to look again). `listClients()` pages numbers by 3000, each page starting with the last number of
+  the one before, so that a user deleted meanwhile hides no other, then reads 100 users a call, one call after another.
+  A user IBSng answers HTTP 500 for (an epoch past 2^31: Python's writer refuses the number; an empty 500 is IBSng's
+  own, `IbsngApiException::brokeDown()`, no `unavailable()`) fails its whole batch: the batch is halved until it stands
+  alone, and it is left out and logged, as one with an unreadable number is — up to ten; past that
+  `UnsupportedOperationException`, by which the shop reads one by one. The shop then asks for it by name, and takes that
+  answer for no "gone". One listing's calls are bounded whatever the panel answers: a page shorter than asked that does
+  not end the list fails it. It is `UnsupportedOperationException` at the 201st call beyond one a page
+  (`MOST_ASKED_AGAIN`: many users deleted meanwhile, too), for an admin no longer GOD (it may be shown its own users
+  alone, silently) and past 50,000. No status, links, configs or claims; a new server's delivery is
+  `Delivery::Credentials`.
+
+  There is **no contract test**: A1.24 has no description of its API. `IbsngPanel`, the tests' panel, keeps state by the
+  rules of IBSng's own code instead, and `XmlRpcTest`'s answers are laid out as Python's `xmlrpclib` lays them out.
 
 ### The custom panel
 

@@ -1,0 +1,1978 @@
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title": "EylanPanel API",
+        "version": "2026-08-23",
+        "x-source": "Written by hand: the panel publishes no description file, and its code is closed. From its API reference (https://eylandoo.github.io/, github.com/eylandoo/eylandoo.github.io, commit 3c3cb944 of 2026-08-23), trimmed to the operations the connector calls. What that page leaves out of an answer comes from elsewhere: the fields of a user and the refusals from its earlier revisions 53f4cb40 (2025-12) and bdcd0c2d (2026-01); is_expired, is_data_limited, enable_openvpn, the null that clears a quota or an end, and the main_admin_users list from its maker's bot (github.com/eylandoo/eylanpanel-bot, commit 449479ab: bot/panel_api.py, bot/account_info.py, bot/utils.py, bot/handlers/admin/orders.py and menu.py). The reference names no HTTP status for a refusal of these routes."
+    },
+    "paths": {
+        "/api/v1/users/stats": {
+            "get": {
+                "summary": "Lightweight User Stats",
+                "security": [
+                    {
+                        "ApiKey": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The envelope of a success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Stats"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "A refusal; the reference names no HTTP status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/users/list_all": {
+            "get": {
+                "summary": "List All Users",
+                "security": [
+                    {
+                        "ApiKey": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The envelope of a success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UserList"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "A refusal; the reference names no HTTP status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/users": {
+            "post": {
+                "summary": "Create User(s)",
+                "security": [
+                    {
+                        "ApiKey": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/UserCreate"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "The envelope of a success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "success": {
+                                            "type": "boolean"
+                                        },
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "created_users": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "required": [
+                                        "success",
+                                        "created_users"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "A refusal; the reference names no HTTP status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/users/{username}": {
+            "get": {
+                "summary": "Get Single User Info",
+                "security": [
+                    {
+                        "ApiKey": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "username",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 80,
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The envelope of a success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UserAnswer"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "A refusal; the reference names no HTTP status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "summary": "Edit User",
+                "security": [
+                    {
+                        "ApiKey": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "username",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 80,
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/UserEdit"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "The envelope of a success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "success": {
+                                            "type": "boolean"
+                                        },
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "user": {
+                                            "$ref": "#/components/schemas/User"
+                                        }
+                                    },
+                                    "required": [
+                                        "success"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "A refusal; the reference names no HTTP status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "summary": "Delete User",
+                "security": [
+                    {
+                        "ApiKey": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "username",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 80,
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The envelope of a success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "success": {
+                                            "type": "boolean"
+                                        },
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "success"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "A refusal; the reference names no HTTP status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/users/{username}/reset_traffic": {
+            "post": {
+                "summary": "Reset Traffic",
+                "security": [
+                    {
+                        "ApiKey": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "username",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 80,
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The envelope of a success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "success": {
+                                            "type": "boolean"
+                                        },
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "user_re_enabled": {
+                                            "type": "boolean"
+                                        }
+                                    },
+                                    "required": [
+                                        "success"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "A refusal; the reference names no HTTP status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/users/{username}/revoke": {
+            "post": {
+                "summary": "Revoke User",
+                "security": [
+                    {
+                        "ApiKey": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "username",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 80,
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The envelope of a success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "success": {
+                                            "type": "boolean"
+                                        },
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "new_subscription_url": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "success"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "A refusal; the reference names no HTTP status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/users/{username}/sub": {
+            "get": {
+                "summary": "Get Subscription Link",
+                "security": [
+                    {
+                        "ApiKey": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "username",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 80,
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The envelope of a success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "success": {
+                                            "type": "boolean"
+                                        },
+                                        "sub_url": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "success",
+                                        "sub_url"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "A refusal; the reference names no HTTP status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/users/{username}/all_ovpn_links": {
+            "get": {
+                "summary": "Get All Configs & Links",
+                "security": [
+                    {
+                        "ApiKey": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "username",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 80,
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The envelope of a success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Configs"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "A refusal; the reference names no HTTP status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "securitySchemes": {
+            "ApiKey": {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-API-KEY"
+            }
+        },
+        "schemas": {
+            "Refusal": {
+                "type": "object",
+                "properties": {
+                    "success": {
+                        "type": "boolean"
+                    },
+                    "message": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "success",
+                    "message"
+                ]
+            },
+            "UserCreate": {
+                "type": "object",
+                "properties": {
+                    "username": {
+                        "type": "string",
+                        "maxLength": 80,
+                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                    },
+                    "max_clients": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "data_limit": {
+                        "type": [
+                            "number",
+                            "null"
+                        ],
+                        "minimum": 0
+                    },
+                    "data_limit_unit": {
+                        "type": "string",
+                        "enum": [
+                            "GB",
+                            "MB"
+                        ]
+                    },
+                    "activation_type": {
+                        "type": "string",
+                        "enum": [
+                            "fixed_date",
+                            "flexible_days"
+                        ]
+                    },
+                    "expiry_date_str": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                    },
+                    "pending_activation_days": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "enable_openvpn": {
+                        "type": "boolean"
+                    },
+                    "enable_l2tp": {
+                        "type": "boolean"
+                    },
+                    "enable_cisco": {
+                        "type": "boolean"
+                    },
+                    "enable_wg1": {
+                        "type": "boolean"
+                    },
+                    "enable_singbox": {
+                        "type": "boolean"
+                    },
+                    "wg_instances": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "pattern": "^wg([2-9]|[1-9][0-9]+)$"
+                        }
+                    },
+                    "singbox_inbounds": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 2,
+                            "maxLength": 50
+                        }
+                    },
+                    "l2tp_password": {
+                        "type": "string"
+                    },
+                    "cisco_password": {
+                        "type": "string"
+                    },
+                    "nodes": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    },
+                    "notes": {
+                        "type": "string"
+                    },
+                    "bulk_count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 300
+                    },
+                    "bulk_prefix": {
+                        "type": "string"
+                    },
+                    "expiry_days": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "sub_admin_id": {
+                        "type": "integer"
+                    }
+                }
+            },
+            "UserEdit": {
+                "type": "object",
+                "properties": {
+                    "max_clients": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "data_limit": {
+                        "type": [
+                            "number",
+                            "null"
+                        ],
+                        "minimum": 0
+                    },
+                    "data_limit_unit": {
+                        "type": "string",
+                        "enum": [
+                            "GB",
+                            "MB"
+                        ]
+                    },
+                    "activation_type": {
+                        "type": "string",
+                        "enum": [
+                            "fixed_date",
+                            "flexible_days"
+                        ]
+                    },
+                    "expiry_date_str": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                    },
+                    "pending_activation_days": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "enable_openvpn": {
+                        "type": "boolean"
+                    },
+                    "enable_l2tp": {
+                        "type": "boolean"
+                    },
+                    "enable_cisco": {
+                        "type": "boolean"
+                    },
+                    "enable_wg1": {
+                        "type": "boolean"
+                    },
+                    "enable_singbox": {
+                        "type": "boolean"
+                    },
+                    "wg_instances": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "pattern": "^wg([2-9]|[1-9][0-9]+)$"
+                        }
+                    },
+                    "singbox_inbounds": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 2,
+                            "maxLength": 50
+                        }
+                    },
+                    "l2tp_password": {
+                        "type": "string"
+                    },
+                    "cisco_password": {
+                        "type": "string"
+                    },
+                    "nodes": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    },
+                    "notes": {
+                        "type": "string"
+                    },
+                    "expiry_date": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                    },
+                    "reset_activation": {
+                        "type": "boolean"
+                    },
+                    "is_disabled": {
+                        "type": "boolean"
+                    }
+                },
+                "minProperties": 1
+            },
+            "User": {
+                "type": "object",
+                "properties": {
+                    "username": {
+                        "type": "string",
+                        "maxLength": 80,
+                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                    },
+                    "is_active": {
+                        "type": "boolean"
+                    },
+                    "is_online": {
+                        "type": "boolean"
+                    },
+                    "active_connections": {
+                        "type": "integer"
+                    },
+                    "max_clients": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "data_limit": {
+                        "type": [
+                            "number",
+                            "null"
+                        ],
+                        "minimum": 0
+                    },
+                    "data_limit_unit": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "enum": [
+                            "GB",
+                            "MB",
+                            null
+                        ]
+                    },
+                    "download_bytes": {
+                        "type": "integer"
+                    },
+                    "upload_bytes": {
+                        "type": "integer"
+                    },
+                    "total_traffic_bytes": {
+                        "type": "integer"
+                    },
+                    "activation_type": {
+                        "type": "string",
+                        "enum": [
+                            "fixed_date",
+                            "flexible_days"
+                        ]
+                    },
+                    "pending_activation_days": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "expiry_date_display": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "expiry_date_actual_iso": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "remaining_days": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "first_connection_at_iso": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "is_expired": {
+                        "type": "boolean"
+                    },
+                    "is_data_limited": {
+                        "type": "boolean"
+                    },
+                    "notes": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "allowed_nodes": {
+                        "type": "array",
+                        "items": {
+                            "type": [
+                                "string",
+                                "integer"
+                            ]
+                        }
+                    },
+                    "enable_openvpn": {
+                        "type": "boolean"
+                    },
+                    "openvpn_servers": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {
+                                    "type": "string"
+                                },
+                                "address": {
+                                    "type": "string"
+                                },
+                                "server_type": {
+                                    "type": "string"
+                                },
+                                "endpoint_id": {
+                                    "type": "string"
+                                },
+                                "is_tunnel": {
+                                    "type": "boolean"
+                                },
+                                "is_main": {
+                                    "type": "boolean"
+                                },
+                                "share_link": {
+                                    "type": "string"
+                                },
+                                "download_url": {
+                                    "type": "string"
+                                },
+                                "filename": {
+                                    "type": "string"
+                                },
+                                "full_config_text": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "enable_l2tp": {
+                        "type": "boolean"
+                    },
+                    "l2tp_password": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "enable_cisco": {
+                        "type": "boolean"
+                    },
+                    "cisco_password": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "enable_wg1": {
+                        "type": "boolean"
+                    },
+                    "wg1_ip": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "wg1_public_key": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "wg1_servers": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {
+                                    "type": "string"
+                                },
+                                "address": {
+                                    "type": "string"
+                                },
+                                "server_type": {
+                                    "type": "string"
+                                },
+                                "endpoint_id": {
+                                    "type": "string"
+                                },
+                                "is_tunnel": {
+                                    "type": "boolean"
+                                },
+                                "is_main": {
+                                    "type": "boolean"
+                                },
+                                "share_link": {
+                                    "type": "string"
+                                },
+                                "download_url": {
+                                    "type": "string"
+                                },
+                                "filename": {
+                                    "type": "string"
+                                },
+                                "full_config_text": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "allowed_wg_instances": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "wg_instances": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "instance": {
+                                    "type": "string"
+                                },
+                                "servers": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {
+                                                "type": "string"
+                                            },
+                                            "address": {
+                                                "type": "string"
+                                            },
+                                            "server_type": {
+                                                "type": "string"
+                                            },
+                                            "endpoint_id": {
+                                                "type": "string"
+                                            },
+                                            "is_tunnel": {
+                                                "type": "boolean"
+                                            },
+                                            "is_main": {
+                                                "type": "boolean"
+                                            },
+                                            "share_link": {
+                                                "type": "string"
+                                            },
+                                            "download_url": {
+                                                "type": "string"
+                                            },
+                                            "filename": {
+                                                "type": "string"
+                                            },
+                                            "full_config_text": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "enable_singbox": {
+                        "type": "boolean"
+                    },
+                    "singbox_uuid": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "singbox_password": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "allowed_singbox_inbounds": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "singbox_inbounds": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "tag": {
+                                    "type": "string"
+                                },
+                                "type": {
+                                    "type": "string"
+                                },
+                                "display_name": {
+                                    "type": "string"
+                                },
+                                "servers": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {
+                                                "type": "string"
+                                            },
+                                            "address": {
+                                                "type": "string"
+                                            },
+                                            "server_type": {
+                                                "type": "string"
+                                            },
+                                            "endpoint_id": {
+                                                "type": "string"
+                                            },
+                                            "is_tunnel": {
+                                                "type": "boolean"
+                                            },
+                                            "is_main": {
+                                                "type": "boolean"
+                                            },
+                                            "share_link": {
+                                                "type": "string"
+                                            },
+                                            "download_url": {
+                                                "type": "string"
+                                            },
+                                            "filename": {
+                                                "type": "string"
+                                            },
+                                            "full_config_text": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "required": [
+                    "username",
+                    "is_active"
+                ]
+            },
+            "UserAnswer": {
+                "type": "object",
+                "properties": {
+                    "success": {
+                        "type": "boolean"
+                    },
+                    "username": {
+                        "type": "string",
+                        "maxLength": 80,
+                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                    },
+                    "is_active": {
+                        "type": "boolean"
+                    },
+                    "is_online": {
+                        "type": "boolean"
+                    },
+                    "active_connections": {
+                        "type": "integer"
+                    },
+                    "max_clients": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "data_limit": {
+                        "type": [
+                            "number",
+                            "null"
+                        ],
+                        "minimum": 0
+                    },
+                    "data_limit_unit": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "enum": [
+                            "GB",
+                            "MB",
+                            null
+                        ]
+                    },
+                    "download_bytes": {
+                        "type": "integer"
+                    },
+                    "upload_bytes": {
+                        "type": "integer"
+                    },
+                    "total_traffic_bytes": {
+                        "type": "integer"
+                    },
+                    "activation_type": {
+                        "type": "string",
+                        "enum": [
+                            "fixed_date",
+                            "flexible_days"
+                        ]
+                    },
+                    "pending_activation_days": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "expiry_date_display": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "expiry_date_actual_iso": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "remaining_days": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "first_connection_at_iso": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "is_expired": {
+                        "type": "boolean"
+                    },
+                    "is_data_limited": {
+                        "type": "boolean"
+                    },
+                    "notes": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "allowed_nodes": {
+                        "type": "array",
+                        "items": {
+                            "type": [
+                                "string",
+                                "integer"
+                            ]
+                        }
+                    },
+                    "enable_openvpn": {
+                        "type": "boolean"
+                    },
+                    "openvpn_servers": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {
+                                    "type": "string"
+                                },
+                                "address": {
+                                    "type": "string"
+                                },
+                                "server_type": {
+                                    "type": "string"
+                                },
+                                "endpoint_id": {
+                                    "type": "string"
+                                },
+                                "is_tunnel": {
+                                    "type": "boolean"
+                                },
+                                "is_main": {
+                                    "type": "boolean"
+                                },
+                                "share_link": {
+                                    "type": "string"
+                                },
+                                "download_url": {
+                                    "type": "string"
+                                },
+                                "filename": {
+                                    "type": "string"
+                                },
+                                "full_config_text": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "enable_l2tp": {
+                        "type": "boolean"
+                    },
+                    "l2tp_password": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "enable_cisco": {
+                        "type": "boolean"
+                    },
+                    "cisco_password": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "enable_wg1": {
+                        "type": "boolean"
+                    },
+                    "wg1_ip": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "wg1_public_key": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "wg1_servers": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {
+                                    "type": "string"
+                                },
+                                "address": {
+                                    "type": "string"
+                                },
+                                "server_type": {
+                                    "type": "string"
+                                },
+                                "endpoint_id": {
+                                    "type": "string"
+                                },
+                                "is_tunnel": {
+                                    "type": "boolean"
+                                },
+                                "is_main": {
+                                    "type": "boolean"
+                                },
+                                "share_link": {
+                                    "type": "string"
+                                },
+                                "download_url": {
+                                    "type": "string"
+                                },
+                                "filename": {
+                                    "type": "string"
+                                },
+                                "full_config_text": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "allowed_wg_instances": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "wg_instances": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "instance": {
+                                    "type": "string"
+                                },
+                                "servers": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {
+                                                "type": "string"
+                                            },
+                                            "address": {
+                                                "type": "string"
+                                            },
+                                            "server_type": {
+                                                "type": "string"
+                                            },
+                                            "endpoint_id": {
+                                                "type": "string"
+                                            },
+                                            "is_tunnel": {
+                                                "type": "boolean"
+                                            },
+                                            "is_main": {
+                                                "type": "boolean"
+                                            },
+                                            "share_link": {
+                                                "type": "string"
+                                            },
+                                            "download_url": {
+                                                "type": "string"
+                                            },
+                                            "filename": {
+                                                "type": "string"
+                                            },
+                                            "full_config_text": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "enable_singbox": {
+                        "type": "boolean"
+                    },
+                    "singbox_uuid": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "singbox_password": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "allowed_singbox_inbounds": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "singbox_inbounds": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "tag": {
+                                    "type": "string"
+                                },
+                                "type": {
+                                    "type": "string"
+                                },
+                                "display_name": {
+                                    "type": "string"
+                                },
+                                "servers": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {
+                                                "type": "string"
+                                            },
+                                            "address": {
+                                                "type": "string"
+                                            },
+                                            "server_type": {
+                                                "type": "string"
+                                            },
+                                            "endpoint_id": {
+                                                "type": "string"
+                                            },
+                                            "is_tunnel": {
+                                                "type": "boolean"
+                                            },
+                                            "is_main": {
+                                                "type": "boolean"
+                                            },
+                                            "share_link": {
+                                                "type": "string"
+                                            },
+                                            "download_url": {
+                                                "type": "string"
+                                            },
+                                            "filename": {
+                                                "type": "string"
+                                            },
+                                            "full_config_text": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "required": [
+                    "success",
+                    "username",
+                    "is_active"
+                ]
+            },
+            "Reseller": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "username": {
+                        "type": "string"
+                    },
+                    "users": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/User"
+                        }
+                    }
+                }
+            },
+            "UserList": {
+                "anyOf": [
+                    {
+                        "type": "object",
+                        "properties": {
+                            "success": {
+                                "type": "boolean"
+                            },
+                            "users": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        },
+                        "required": [
+                            "success",
+                            "users"
+                        ]
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "success": {
+                                "type": "boolean"
+                            },
+                            "main_admin_users": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            },
+                            "sub_admins": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/Reseller"
+                                }
+                            }
+                        },
+                        "required": [
+                            "success",
+                            "main_admin_users"
+                        ]
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "success": {
+                                "type": "boolean"
+                            },
+                            "main_admin": {
+                                "type": "object",
+                                "properties": {
+                                    "users": {
+                                        "type": "array",
+                                        "items": {
+                                            "$ref": "#/components/schemas/User"
+                                        }
+                                    }
+                                },
+                                "required": [
+                                    "users"
+                                ]
+                            },
+                            "sub_admins": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/Reseller"
+                                }
+                            }
+                        },
+                        "required": [
+                            "success",
+                            "main_admin"
+                        ]
+                    }
+                ]
+            },
+            "Stats": {
+                "type": "object",
+                "properties": {
+                    "success": {
+                        "type": "boolean"
+                    },
+                    "total_users": {
+                        "type": "integer"
+                    },
+                    "active_users": {
+                        "type": "integer"
+                    },
+                    "expired_users": {
+                        "type": "integer"
+                    },
+                    "data_limited_users": {
+                        "type": "integer"
+                    },
+                    "disabled_users": {
+                        "type": "integer"
+                    },
+                    "online_now": {
+                        "type": "integer"
+                    },
+                    "total_download_bytes": {
+                        "type": "integer"
+                    },
+                    "total_upload_bytes": {
+                        "type": "integer"
+                    },
+                    "total_traffic_bytes": {
+                        "type": "integer"
+                    },
+                    "protocols": {
+                        "type": "object",
+                        "properties": {
+                            "openvpn": {
+                                "type": "integer"
+                            },
+                            "l2tp": {
+                                "type": "integer"
+                            },
+                            "cisco": {
+                                "type": "integer"
+                            },
+                            "wireguard": {
+                                "type": "integer"
+                            },
+                            "singbox": {
+                                "type": "integer"
+                            }
+                        }
+                    },
+                    "allowed_resources": {
+                        "type": "object",
+                        "properties": {
+                            "nodes": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "integer"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "wg_instances": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "integer"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "display_name": {
+                                            "type": "string"
+                                        },
+                                        "port": {
+                                            "type": "integer"
+                                        },
+                                        "is_default": {
+                                            "type": "boolean"
+                                        }
+                                    }
+                                }
+                            },
+                            "singbox_inbounds": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "integer"
+                                        },
+                                        "tag": {
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "type": "string"
+                                        },
+                                        "display_name": {
+                                            "type": "string"
+                                        },
+                                        "listen_port": {
+                                            "type": "integer"
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "required": [
+                            "nodes",
+                            "wg_instances",
+                            "singbox_inbounds"
+                        ]
+                    }
+                },
+                "required": [
+                    "success",
+                    "total_users",
+                    "allowed_resources"
+                ]
+            },
+            "Configs": {
+                "type": "object",
+                "properties": {
+                    "success": {
+                        "type": "boolean"
+                    },
+                    "download_links": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {
+                                    "type": "string"
+                                },
+                                "server_name": {
+                                    "type": "string"
+                                },
+                                "protocol": {
+                                    "type": "string"
+                                },
+                                "port": {
+                                    "type": [
+                                        "string",
+                                        "integer"
+                                    ]
+                                },
+                                "url": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "l2tp_config": {
+                        "type": "object",
+                        "properties": {
+                            "enabled": {
+                                "type": "boolean"
+                            },
+                            "username": {
+                                "type": "string"
+                            },
+                            "password": {
+                                "type": "string"
+                            },
+                            "psk": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "cisco_config": {
+                        "type": "object",
+                        "properties": {
+                            "enabled": {
+                                "type": "boolean"
+                            },
+                            "username": {
+                                "type": "string"
+                            },
+                            "password": {
+                                "type": "string"
+                            },
+                            "servers": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "address": {
+                                            "type": "string"
+                                        },
+                                        "server_type": {
+                                            "type": "string"
+                                        },
+                                        "endpoint_id": {
+                                            "type": "string"
+                                        },
+                                        "is_tunnel": {
+                                            "type": "boolean"
+                                        },
+                                        "is_main": {
+                                            "type": "boolean"
+                                        },
+                                        "share_link": {
+                                            "type": "string"
+                                        },
+                                        "download_url": {
+                                            "type": "string"
+                                        },
+                                        "filename": {
+                                            "type": "string"
+                                        },
+                                        "full_config_text": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "wireguard_config": {
+                        "type": "object",
+                        "properties": {
+                            "enabled": {
+                                "type": "boolean"
+                            },
+                            "username": {
+                                "type": "string"
+                            },
+                            "private_key": {
+                                "type": "string"
+                            },
+                            "internal_ip": {
+                                "type": "string"
+                            },
+                            "servers": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "address": {
+                                            "type": "string"
+                                        },
+                                        "server_type": {
+                                            "type": "string"
+                                        },
+                                        "endpoint_id": {
+                                            "type": "string"
+                                        },
+                                        "is_tunnel": {
+                                            "type": "boolean"
+                                        },
+                                        "is_main": {
+                                            "type": "boolean"
+                                        },
+                                        "share_link": {
+                                            "type": "string"
+                                        },
+                                        "download_url": {
+                                            "type": "string"
+                                        },
+                                        "filename": {
+                                            "type": "string"
+                                        },
+                                        "full_config_text": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "wireguard_instances": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "instance": {
+                                    "type": "string"
+                                },
+                                "display_name": {
+                                    "type": "string"
+                                },
+                                "enabled": {
+                                    "type": "boolean"
+                                },
+                                "username": {
+                                    "type": "string"
+                                },
+                                "private_key": {
+                                    "type": "string"
+                                },
+                                "internal_ip": {
+                                    "type": "string"
+                                },
+                                "servers": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {
+                                                "type": "string"
+                                            },
+                                            "address": {
+                                                "type": "string"
+                                            },
+                                            "server_type": {
+                                                "type": "string"
+                                            },
+                                            "endpoint_id": {
+                                                "type": "string"
+                                            },
+                                            "is_tunnel": {
+                                                "type": "boolean"
+                                            },
+                                            "is_main": {
+                                                "type": "boolean"
+                                            },
+                                            "share_link": {
+                                                "type": "string"
+                                            },
+                                            "download_url": {
+                                                "type": "string"
+                                            },
+                                            "filename": {
+                                                "type": "string"
+                                            },
+                                            "full_config_text": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "singbox_inbounds": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "tag": {
+                                    "type": "string"
+                                },
+                                "type": {
+                                    "type": "string"
+                                },
+                                "display_name": {
+                                    "type": "string"
+                                },
+                                "servers": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {
+                                                "type": "string"
+                                            },
+                                            "address": {
+                                                "type": "string"
+                                            },
+                                            "server_type": {
+                                                "type": "string"
+                                            },
+                                            "endpoint_id": {
+                                                "type": "string"
+                                            },
+                                            "is_tunnel": {
+                                                "type": "boolean"
+                                            },
+                                            "is_main": {
+                                                "type": "boolean"
+                                            },
+                                            "share_link": {
+                                                "type": "string"
+                                            },
+                                            "download_url": {
+                                                "type": "string"
+                                            },
+                                            "filename": {
+                                                "type": "string"
+                                            },
+                                            "full_config_text": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "required": [
+                    "success",
+                    "singbox_inbounds"
+                ]
+            }
+        }
+    }
+}

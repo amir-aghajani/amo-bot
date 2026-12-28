@@ -70,6 +70,27 @@ final class PanelProbeCommandTest extends DatabaseTestCase
         self::assertMatchesRegularExpression('/Germany/', $probe->getDisplay(), 'its squads are the inbounds');
     }
 
+    /** A panel that has no links sells by what it has instead, and one without inbounds is sold whole: neither is told as a fault. */
+    public function testAPanelWithoutLinksOrInboundsIsSaidToSellByWhatItHas(): void
+    {
+        $this->panelHttp()->raw(self::json(['name' => 'wg0', 'publicKey' => 'pk', 'ipv4Cidr' => '10.8.0.0/24', 'jC' => 5]), self::json([]), self::json(['host' => 'vpn.example.com', 'defaultAllowedIps' => ['0.0.0.0/0'], 'defaultDns' => ['1.1.1.1']]));
+        $wgEasy = $this->probe(['driver' => 'wg-easy', 'url' => 'https://vpn.example.com', '--username' => 'admin', '--password' => 'pw']);
+
+        self::assertSame(Command::SUCCESS, $wgEasy->getStatusCode(), $wgEasy->getDisplay());
+        self::assertStringContainsString('None to pick from: a server on this panel is sold whole.', $wgEasy->getDisplay());
+        self::assertStringContainsString('This panel has none: customers get their configs.', $wgEasy->getDisplay());
+
+        $this->panelHttp()->raw(self::json(['message' => 'Not Exist User']), self::json([]));
+        $xPanel = $this->probe(['driver' => 'x-panel', 'url' => 'https://ssh.example.com:8082', '--token' => '1767000000ABCDEFGH1234567']);
+
+        self::assertSame(Command::SUCCESS, $xPanel->getStatusCode(), $xPanel->getDisplay());
+        self::assertStringContainsString('This panel has none: customers get a username and password.', $xPanel->getDisplay());
+        foreach ([$wgEasy, $xPanel] as $probe) {
+            self::assertStringNotContainsString('could not be sold', $probe->getDisplay());
+            self::assertStringNotContainsString('None on this panel yet', $probe->getDisplay());
+        }
+    }
+
     public function testAPanelIsProbedThroughASocks5Proxy(): void
     {
         $this->panelHttp()->healthyPanel();

@@ -11,10 +11,12 @@ use App\Modules\Catalog\Models\PlanCategory;
 use App\Modules\Catalog\Services\PlanCategoryService;
 use App\Modules\Catalog\Services\PlanRepricer;
 use App\Modules\Catalog\Services\PlanService;
+use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Imports\Enums\ProblemReason;
 use App\Modules\Imports\Links;
 use App\Modules\Imports\Records\ImportedPlan;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Subscriptions\Services\ServiceTerms;
 use App\Support\Money;
 use App\Support\Text;
@@ -28,7 +30,8 @@ use Illuminate\Database\ConnectionInterface;
  * A category an import made is switched on once a plan of it comes in switched on — while the other bot asked for a
  * category first (ImportedPlan::$categoryShown); else it stays off, its plans listed with the rest. A plan sells the
  * extras at the shop's prices, as one the owner makes. A plan none of whose panels came over is made all the same,
- * without a server, its own fields held to the form's bounds; the report names it. The plan, its category and their
+ * without a server, its own fields held to the form's bounds; the report names it. One with a traffic limit is left off
+ * the servers whose panel holds none (Capabilities::$quota), each named in the report. The plan, its category and their
  * links are written together, the category only once the plan's form took it.
  */
 final class PlanWriter
@@ -41,6 +44,7 @@ final class PlanWriter
         private readonly PlanCategoryService $categories,
         private readonly Links $links,
         private readonly ConnectionInterface $db,
+        private readonly ProviderRegistry $providers,
     ) {}
 
     public function write(Run $run, ImportedPlan $plan): void
@@ -55,7 +59,11 @@ final class PlanWriter
 
             return;
         }
-        $servers = array_map(static fn(Server $server): array => ['server_id' => $server->id, 'all_inbounds' => true], $run->servers($plan->panelKeys));
+        $traffic = is_numeric($plan->trafficGb) ? round(max(0.0, min((float) PlanService::MAX_GB, (float) $plan->trafficGb)), 2) : 0.0;
+        $mapped = $run->servers($plan->panelKeys);
+        // The plans' form would refuse the whole plan for one of them.
+        $unheld = $traffic > 0 ? array_filter($mapped, fn(Server $server): bool => !$this->providers->holdsQuota($server)) : [];
+        $servers = array_values(array_map(static fn(Server $server): array => ['server_id' => $server->id, 'all_inbounds' => true], array_diff_key($mapped, $unheld)));
         $price = self::price($plan->price);
         $agentPrice = $plan->agentPrice === null ? null : self::price($plan->agentPrice);
         $note = trim((string) $plan->note);
@@ -67,7 +75,7 @@ final class PlanWriter
             // An agent price is one below the price, or none.
             'agent_price' => $agentPrice !== null && Money::compare($agentPrice, $price) < 0 ? $agentPrice : null,
             'duration_days' => max(0, min(PlanService::MAX_DAYS, $plan->durationDays)),
-            'traffic_gb' => is_numeric($plan->trafficGb) ? round(max(0.0, min((float) PlanService::MAX_GB, (float) $plan->trafficGb)), 2) : 0.0,
+            'traffic_gb' => $traffic,
             'ip_limit' => max(0, min(PlanService::MAX_DEVICES, $plan->ipLimit)),
             'checkout_note' => $note === '' ? null : Text::fit($note, PlanService::CHECKOUT_NOTE_MAX),
             'is_active' => $active,
@@ -99,7 +107,10 @@ final class PlanWriter
         if ($category['refusal'] !== null) {
             $run->problem(self::CATEGORIES, (string) $plan->category, ProblemReason::Refused, $category['refusal']);
         }
-        if ($servers === []) {
+        foreach ($unheld as $server) {
+            $run->problem(self::KIND, $plan->key, ProblemReason::Refused, sprintf('%s — «%s»: %s', $name, $server->name, ServerSelector::NO_QUOTA));
+        }
+        if ($mapped === []) {
             $run->problem(self::KIND, $plan->key, ProblemReason::PlanWithoutServer, $name);
         }
         if ($plan->agentsOnly) {

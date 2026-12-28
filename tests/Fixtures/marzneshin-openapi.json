@@ -1,0 +1,457 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MarzneshinAPI",
+    "description": "Unified GUI Censorship Resistant Solution Powered by Xray",
+    "version": "0.1.0",
+    "x-source": "Marzneshin v0.7.4 (https://github.com/marzneshin/marzneshin/tree/v0.7.4, commit 447cae891e): app/routes/{admin,service,subscription,user}.py, app/models/{admin,service,user}.py, app/dependencies.py and app/marzneshin.py, written as its FastAPI and pydantic 2 would describe them; a running panel serves its own at /openapi.json. The project publishes no description file, and `version` is what the panel says of itself in every release. Its operations here: the admin's sign-in and own record, the services and one's inbounds (whose rows are not described), every operation on one user and the list of them, and the subscription route that names a format. The refusals (401, 403, 404, 409) are not declared by the panel's routes: they were written from the exceptions its handlers raise. A refused field answers 422 with `detail` an object of field to message, by the panel's own handler."
+  },
+  "paths": {
+    "/api/admins/token": {
+      "post": {
+        "tags": ["Admin"],
+        "summary": "Admin Token",
+        "operationId": "admin_token",
+        "requestBody": {"required": true, "content": {"application/x-www-form-urlencoded": {"schema": {"$ref": "#/components/schemas/Body_admin_token"}}}},
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Token"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        }
+      }
+    },
+    "/api/admins/current": {
+      "get": {
+        "tags": ["Admin"],
+        "summary": "Get Current Admin",
+        "operationId": "get_current_admin",
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Admin"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        },
+        "security": [{"OAuth2PasswordBearer": []}]
+      }
+    },
+    "/api/services": {
+      "get": {
+        "tags": ["Service"],
+        "summary": "Get Services",
+        "operationId": "get_services",
+        "parameters": [
+          {"name": "name", "in": "query", "required": false, "schema": {"type": "string"}},
+          {"name": "page", "in": "query", "required": false, "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "size", "in": "query", "required": false, "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}}
+        ],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Page_ServiceResponse_"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        },
+        "security": [{"OAuth2PasswordBearer": []}]
+      }
+    },
+    "/api/services/{id}/inbounds": {
+      "get": {
+        "tags": ["Service"],
+        "summary": "Get Service Inbounds",
+        "description": "Get service inbounds",
+        "operationId": "get_service_inbounds",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}},
+          {"name": "page", "in": "query", "required": false, "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "size", "in": "query", "required": false, "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}}
+        ],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "403": {"description": "Forbidden", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "404": {"description": "Not Found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        },
+        "security": [{"OAuth2PasswordBearer": []}]
+      }
+    },
+    "/api/users": {
+      "get": {
+        "tags": ["User"],
+        "summary": "Get Users",
+        "description": "Filters users based on the options",
+        "operationId": "get_users",
+        "parameters": [
+          {"name": "username", "in": "query", "required": false, "schema": {"type": "array", "items": {"type": "string"}}},
+          {"name": "order_by", "in": "query", "required": false, "schema": {"$ref": "#/components/schemas/UsersSortingOptions"}},
+          {"name": "descending", "in": "query", "required": false, "schema": {"type": "boolean"}},
+          {"name": "is_active", "in": "query", "required": false, "schema": {"type": "boolean"}},
+          {"name": "activated", "in": "query", "required": false, "schema": {"type": "boolean"}},
+          {"name": "expired", "in": "query", "required": false, "schema": {"type": "boolean"}},
+          {"name": "data_limit_reached", "in": "query", "required": false, "schema": {"type": "boolean"}},
+          {"name": "enabled", "in": "query", "required": false, "schema": {"type": "boolean"}},
+          {"name": "owner_username", "in": "query", "required": false, "schema": {"type": "string"}},
+          {"name": "page", "in": "query", "required": false, "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "size", "in": "query", "required": false, "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}}
+        ],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Page_UserResponse_"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "403": {"description": "Forbidden", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "404": {"description": "Not Found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        },
+        "security": [{"OAuth2PasswordBearer": []}]
+      },
+      "post": {
+        "tags": ["User"],
+        "summary": "Add User",
+        "description": "Add a new user\n\n- **username** must have 3 to 32 characters and is allowed to contain a-z, 0-9, and underscores in between\n- **expire_date** must be a datetime\n- **data_limit** must be in Bytes, e.g. 1073741824B = 1GB\n- **services** list of service ids",
+        "operationId": "add_user",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserCreate"}}}},
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserResponse"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "409": {"description": "Conflict", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        },
+        "security": [{"OAuth2PasswordBearer": []}]
+      }
+    },
+    "/api/users/{username}": {
+      "get": {
+        "tags": ["User"],
+        "summary": "Get User",
+        "description": "Get users information",
+        "operationId": "get_user",
+        "parameters": [{"name": "username", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserResponse"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "403": {"description": "Forbidden", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "404": {"description": "Not Found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        },
+        "security": [{"OAuth2PasswordBearer": []}]
+      },
+      "put": {
+        "tags": ["User"],
+        "summary": "Modify User",
+        "description": "Modify a user\n\n- set **data_limit** to 0 to make the user unlimited in data, null for no change",
+        "operationId": "modify_user",
+        "parameters": [{"name": "username", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserModify"}}}},
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserResponse"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "403": {"description": "Forbidden", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "404": {"description": "Not Found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        },
+        "security": [{"OAuth2PasswordBearer": []}]
+      },
+      "delete": {
+        "tags": ["User"],
+        "summary": "Remove User",
+        "description": "Remove a user",
+        "operationId": "remove_user",
+        "parameters": [{"name": "username", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "403": {"description": "Forbidden", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "404": {"description": "Not Found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        },
+        "security": [{"OAuth2PasswordBearer": []}]
+      }
+    },
+    "/api/users/{username}/reset": {
+      "post": {
+        "tags": ["User"],
+        "summary": "Reset User Data Usage",
+        "description": "Reset user data usage",
+        "operationId": "reset_user_data_usage",
+        "parameters": [{"name": "username", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserResponse"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "403": {"description": "Forbidden", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "404": {"description": "Not Found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        },
+        "security": [{"OAuth2PasswordBearer": []}]
+      }
+    },
+    "/api/users/{username}/enable": {
+      "post": {
+        "tags": ["User"],
+        "summary": "Enable User",
+        "description": "Enables a user",
+        "operationId": "enable_user",
+        "parameters": [{"name": "username", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserResponse"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "403": {"description": "Forbidden", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "404": {"description": "Not Found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "409": {"description": "Conflict", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        },
+        "security": [{"OAuth2PasswordBearer": []}]
+      }
+    },
+    "/api/users/{username}/disable": {
+      "post": {
+        "tags": ["User"],
+        "summary": "Disable User",
+        "description": "Disables a user",
+        "operationId": "disable_user",
+        "parameters": [{"name": "username", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserResponse"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "403": {"description": "Forbidden", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "404": {"description": "Not Found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "409": {"description": "Conflict", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        },
+        "security": [{"OAuth2PasswordBearer": []}]
+      }
+    },
+    "/api/users/{username}/revoke_sub": {
+      "post": {
+        "tags": ["User"],
+        "summary": "Revoke User Subscription",
+        "description": "Revoke users subscription (Subscription link and proxies)",
+        "operationId": "revoke_user_subscription",
+        "parameters": [{"name": "username", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserResponse"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "403": {"description": "Forbidden", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "404": {"description": "Not Found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        },
+        "security": [{"OAuth2PasswordBearer": []}]
+      }
+    },
+    "/api/users/{username}/set-owner": {
+      "put": {
+        "tags": ["User"],
+        "summary": "Set Owner",
+        "operationId": "set_owner",
+        "parameters": [
+          {"name": "username", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "admin_username", "in": "query", "required": false, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserResponse"}}}},
+          "401": {"description": "Unauthorized", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "403": {"description": "Forbidden", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "404": {"description": "Not Found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        },
+        "security": [{"OAuth2PasswordBearer": []}]
+      }
+    },
+    "/sub/{username}/{key}/{client_type}": {
+      "get": {
+        "tags": ["Subscription"],
+        "summary": "User Subscription With Client Type",
+        "description": "Subscription by client type; v2ray, xray, sing-box, clash and clash-meta formats supported",
+        "operationId": "user_subscription_with_client_type",
+        "parameters": [
+          {"name": "username", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "key", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[0-9a-f]+$"}},
+          {
+            "name": "client_type",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^(sing-box|clash-meta|clash|xray|v2ray|links|wireguard)$"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"text/plain": {"schema": {"type": "string"}}}},
+          "404": {"description": "Not Found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPException"}}}},
+          "422": {"description": "Validation Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}}
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Body_admin_token": {
+        "type": "object",
+        "title": "Body_admin_token",
+        "required": ["username", "password"],
+        "properties": {
+          "grant_type": {"anyOf": [{"type": "string", "pattern": "^password$"}, {"type": "null"}]},
+          "username": {"type": "string"},
+          "password": {"type": "string"},
+          "scope": {"type": "string", "default": ""},
+          "client_id": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "client_secret": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+        }
+      },
+      "Token": {
+        "type": "object",
+        "title": "Token",
+        "required": ["access_token", "is_sudo"],
+        "properties": {"access_token": {"type": "string"}, "is_sudo": {"type": "boolean"}, "token_type": {"type": "string", "default": "bearer"}}
+      },
+      "Admin": {
+        "type": "object",
+        "title": "Admin",
+        "required": ["username", "is_sudo"],
+        "properties": {
+          "id": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+          "username": {"type": "string"},
+          "is_sudo": {"type": "boolean"},
+          "enabled": {"type": "boolean", "default": true},
+          "all_services_access": {"type": "boolean", "default": false},
+          "modify_users_access": {"type": "boolean", "default": true},
+          "service_ids": {"type": "array", "items": {}, "default": []},
+          "subscription_url_prefix": {"type": "string", "default": ""}
+        }
+      },
+      "ServiceResponse": {
+        "type": "object",
+        "title": "ServiceResponse",
+        "required": ["inbound_ids", "user_ids"],
+        "properties": {
+          "id": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+          "name": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "inbound_ids": {"type": "array", "items": {"type": "integer"}},
+          "user_ids": {"type": "array", "items": {"type": "integer"}}
+        }
+      },
+      "UserExpireStrategy": {"type": "string", "enum": ["never", "fixed_date", "start_on_first_use"], "title": "UserExpireStrategy"},
+      "UserDataUsageResetStrategy": {"type": "string", "enum": ["no_reset", "day", "week", "month", "year"], "title": "UserDataUsageResetStrategy"},
+      "UsersSortingOptions": {"type": "string", "enum": ["username", "used_traffic", "data_limit", "expire_date", "created_at"], "title": "UsersSortingOptions"},
+      "UserCreate": {
+        "type": "object",
+        "title": "UserCreate",
+        "required": ["username", "expire_strategy"],
+        "properties": {
+          "id": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+          "username": {"type": "string", "pattern": "^\\w{3,32}$"},
+          "expire_strategy": {"$ref": "#/components/schemas/UserExpireStrategy"},
+          "expire_date": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "usage_duration": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+          "activation_deadline": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "key": {"type": "string"},
+          "data_limit": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}], "description": "data_limit can be 0 or greater"},
+          "data_limit_reset_strategy": {"$ref": "#/components/schemas/UserDataUsageResetStrategy"},
+          "note": {"anyOf": [{"type": "string", "maxLength": 500}, {"type": "null"}]},
+          "sub_updated_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "sub_last_user_agent": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "online_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "service_ids": {"type": "array", "items": {"type": "integer"}, "default": []}
+        }
+      },
+      "UserModify": {
+        "type": "object",
+        "title": "UserModify",
+        "required": ["username"],
+        "properties": {
+          "id": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+          "username": {"type": "string", "pattern": "^\\w{3,32}$"},
+          "expire_strategy": {"anyOf": [{"$ref": "#/components/schemas/UserExpireStrategy"}, {"type": "null"}]},
+          "expire_date": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "usage_duration": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+          "activation_deadline": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "key": {"type": "string"},
+          "data_limit": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}], "description": "data_limit can be 0 or greater"},
+          "data_limit_reset_strategy": {"anyOf": [{"$ref": "#/components/schemas/UserDataUsageResetStrategy"}, {"type": "null"}]},
+          "note": {"anyOf": [{"type": "string", "maxLength": 500}, {"type": "null"}]},
+          "sub_updated_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "sub_last_user_agent": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "online_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "service_ids": {"anyOf": [{"type": "array", "items": {"type": "integer"}}, {"type": "null"}]}
+        }
+      },
+      "UserResponse": {
+        "type": "object",
+        "title": "UserResponse",
+        "required": [
+          "username",
+          "expire_strategy",
+          "id",
+          "activated",
+          "is_active",
+          "expired",
+          "data_limit_reached",
+          "enabled",
+          "used_traffic",
+          "lifetime_used_traffic",
+          "sub_revoked_at",
+          "created_at",
+          "service_ids",
+          "subscription_url",
+          "owner_username",
+          "traffic_reset_at"
+        ],
+        "properties": {
+          "id": {"type": "integer"},
+          "username": {"type": "string", "pattern": "^\\w{3,32}$"},
+          "expire_strategy": {"$ref": "#/components/schemas/UserExpireStrategy"},
+          "expire_date": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "usage_duration": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+          "activation_deadline": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "key": {"type": "string"},
+          "data_limit": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}], "description": "data_limit can be 0 or greater"},
+          "data_limit_reset_strategy": {"$ref": "#/components/schemas/UserDataUsageResetStrategy"},
+          "note": {"anyOf": [{"type": "string", "maxLength": 500}, {"type": "null"}]},
+          "sub_updated_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "sub_last_user_agent": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "online_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "activated": {"type": "boolean"},
+          "is_active": {"type": "boolean"},
+          "expired": {"type": "boolean"},
+          "data_limit_reached": {"type": "boolean"},
+          "enabled": {"type": "boolean"},
+          "used_traffic": {"type": "integer"},
+          "lifetime_used_traffic": {"type": "integer"},
+          "sub_revoked_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "created_at": {"type": "string", "format": "date-time"},
+          "service_ids": {"type": "array", "items": {"type": "integer"}},
+          "subscription_url": {"type": "string"},
+          "owner_username": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "traffic_reset_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]}
+        }
+      },
+      "Page_ServiceResponse_": {
+        "type": "object",
+        "title": "Page[ServiceResponse]",
+        "required": ["items", "total", "page", "size"],
+        "properties": {
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/ServiceResponse"}},
+          "total": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+          "page": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]},
+          "size": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]},
+          "pages": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+        }
+      },
+      "Page_UserResponse_": {
+        "type": "object",
+        "title": "Page[UserResponse]",
+        "required": ["items", "total", "page", "size"],
+        "properties": {
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/UserResponse"}},
+          "total": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+          "page": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]},
+          "size": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]},
+          "pages": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+        }
+      },
+      "HTTPException": {"type": "object", "title": "HTTPException", "required": ["detail"], "properties": {"detail": {"type": "string"}}},
+      "HTTPValidationError": {
+        "type": "object",
+        "title": "HTTPValidationError",
+        "required": ["detail"],
+        "properties": {"detail": {"type": "object", "additionalProperties": {"type": "string"}}}
+      }
+    },
+    "securitySchemes": {
+      "OAuth2PasswordBearer": {"type": "oauth2", "flows": {"password": {"scopes": {}, "tokenUrl": "/api/admins/token"}}}
+    }
+  }
+}

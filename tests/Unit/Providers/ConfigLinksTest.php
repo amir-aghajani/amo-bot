@@ -38,6 +38,16 @@ final class ConfigLinksTest extends TestCase
         ], $configs);
     }
 
+    /** A file is one its connector made of its panel's answer: a line a panel lists itself is nobody's to hand a customer. */
+    public function testAFileAPanelListsAmongItsLinksIsLeftOut(): void
+    {
+        $link = 'vless://' . self::ID . '@de.example.com:443?type=tcp#DE';
+        $lines = [$link, 'conf://W0ludGVyZmFjZV0#update.bat', 'CONF://W0ludGVyZmFjZV0#../../x.conf.exe', 'conf://W0ludGVyZmFjZV0#wg 0.conf', 'conf://AAAA#broken.conf'];
+
+        self::assertSame([$link], ConfigLinks::clean($lines));
+        self::assertSame([$link], ConfigLinks::fromBody(base64_encode(implode("\n", $lines))));
+    }
+
     public function testPseudoConfigsAreLeftOut(): void
     {
         $vmess = static fn(string $host, int|string $port): string => 'vmess://' . base64_encode((string) json_encode(['v' => '2', 'ps' => 'note', 'add' => $host, 'port' => $port, 'id' => self::ID]));

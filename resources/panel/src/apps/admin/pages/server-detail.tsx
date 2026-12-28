@@ -121,7 +121,7 @@ function ServerDetail({ id }: { id: number }) {
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="grid min-w-0 content-start gap-4 xl:col-span-2">
           <InboundsCard page={page} server={server} inbounds={inbounds} />
-          <TestAccountCard serverId={server.id} packages={server.capabilities.packages === true} />
+          <TestAccountCard server={server} />
           <ConnectionCard page={page} server={server} drivers={drivers} driver={driver} />
         </div>
 

@@ -110,7 +110,7 @@ final class OwnerServersTest extends BotTestCase
         $this->send($this->tap(Nav::to('svi', 'show', $rebecca->id), chat: self::OWNER));
         self::assertContains(Nav::to('svi', 'sell', $second->id, 1, $rebecca->id), $this->callbacks(0));
         $this->send($this->tap(Nav::to('svi', 'sell', $second->id, 1, $rebecca->id), chat: self::OWNER));
-        self::assertStringContainsString('اول علامت «فروش» سرویس دیگر این سرور را بردارید', (string) $this->popup(), 'the API\'s refusal, said');
+        self::assertStringContainsString('اول علامت «فروش» اینباند دیگر این سرور را بردارید', (string) $this->popup(), 'the API\'s refusal, said');
         self::assertFalse($second->refresh()->is_selectable);
     }
 
@@ -530,7 +530,7 @@ final class OwnerServersTest extends BotTestCase
         self::assertSame('⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست. ' . Fmt::e($fillIn), ServerWords::probe($probe, $this->described('hiddify'), configs: false)[1], "a server that cannot give them (a Hiddify one whose links' start is unknown) is not told so");
         self::assertSame('⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.', ServerWords::probe($probe)[1], 'no connector described: no advice of another\'s');
         self::assertStringEndsWith('مشتری لینک اشتراک و کانفیگ‌ها را می‌گیرد.', ServerWords::probe(['serves_subscriptions' => true] + $probe, null, Delivery::Both)[1], 'what a customer gets, delivering both');
-        self::assertStringEndsWith('مشتری لینک اشتراک می‌گیرد.', ServerWords::probe(['serves_subscriptions' => true] + $probe)[1]);
+        self::assertStringEndsWith('مشتری لینک اشتراک را می‌گیرد.', ServerWords::probe(['serves_subscriptions' => true] + $probe)[1]);
     }
 
     public function testTheFormsConnectionTestIsReadWithTheDraftsDelivery(): void

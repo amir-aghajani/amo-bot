@@ -170,6 +170,8 @@ it is sent. A rule changed on one side is changed on the other in the same chang
 | `lib/limits` (bounds a form words) | The PHP class of the same name | Its test, against the PHP source |
 | `lib/statuses` | The enums' `label()` | `tests/Fixtures/labels.json`, and a type error until a new state is worded |
 | `lib/bot-texts` (a wording's problems, the emoji map) | `TelegramHtml`, `EmojiMap` | `tests/Fixtures/bot-texts.json` |
+| `lib/config-links` (`configFile()`: a config that is a file, its name and its text) | `Providers\Support\ConfigFile` | `lib/config-links.test.ts`, which reads the names of `ConfigFileTest` |
+| `lib/quota` (why a server without a traffic limit is refused one) | The `NO_QUOTA…` texts of `ServerSelector`, `CustomServices`, `SubscriptionActions` and `TestServers` | `lib/quota.test.ts`, against the PHP source |
 | `lib/settings-search` | The bot's copy, `Panel\Search\PanelSettings` | `pnpm settings:index`, `SettingsParityTest` |
 
 `lib/discount-window`, `lib/purchase-gifts`, `lib/packages`, `lib/subscriptions` and `lib/custom-panel` hold their area's

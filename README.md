@@ -79,7 +79,7 @@ the Jalali calendar. The code is English; the documentation is English and Persi
 **VPN panels** ([Servers](docs/Servers.md#the-connectors))
 
 - 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel, Hiddify Manager, S-UI, Guard, Zagros, F-UI,
-  W-UI and VPN-UI.
+  W-UI, VPN-UI, Marzneshin, Eylandoo, WGDashboard, wg-easy, X-Panel and IBSng.
 - Any other panel with an HTTP API, as a [«پنل سفارشی»](docs/Custom-Panel.md): its requests described in the web panel, or
   built from the panel's own OpenAPI file — a reseller's panel of fixed packages, and one that gives a username and
   password, among them.

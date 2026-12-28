@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { faultsOf, hintsAt, jsonProblem, pathProblem, recipeHints, type Hint } from '@/lib/custom-panel/check'
 import { newLogin, newRecipe, newRequest, newSecret, readRecipe, recipeToSend, withPackages, type Recipe, type RecipeRequest } from '@/lib/custom-panel/recipe'
-import { fixture } from '@/test/php'
+import { fixture, phpSource } from '@/test/php'
 
 /** A recipe the server's own tests use (tests/Fixtures): one the server takes. */
 const taken = (name: string): Recipe => readRecipe(fixture(name))
@@ -333,7 +333,7 @@ describe('notes', () => {
 
   it('notes a device limit sent but never read back', () => {
     const recipe = recipeWith((r) => {
-      r.requests.create.body.json = '{"username": "{{username}}", "ips": "{{ip_limit}}"}'
+      r.requests.create.body.json = '{"username": "{{username}}", "limit": "{{traffic_gb}}", "ips": "{{ip_limit}}"}'
     })
     expect(at(recipeHints(recipe, 'subscription'))).toEqual(['user.ip_limit'])
   })
@@ -354,7 +354,7 @@ describe('notes', () => {
         ['page', '1'],
       ]
       r.requests.delete.body = { type: 'form', json: '', form: [['token', 'abc123']] }
-      r.requests.create.body.json = '{"username": "{{username}}", "auth": {"secret": "abc123"}}'
+      r.requests.create.body.json = '{"username": "{{username}}", "limit": "{{traffic_gb}}", "auth": {"secret": "abc123"}}'
       r.auth = { mode: 'login', login: { ...newLogin(), request: { ...newLogin().request, body: { type: 'json', json: '{"username": "{{username}}", "password": "{{password}}"}', form: [] } } } }
     })
     const hints = recipeHints(recipe, 'subscription')
@@ -378,11 +378,39 @@ describe('notes', () => {
   it('keeps a device limit only when it is read and every request setting terms sends it', () => {
     const recipe = recipeWith((r) => {
       r.user.ip_limit = { path: 'ips' }
-      r.requests.create.body.json = '{"username": "{{username}}", "ips": "{{ip_limit}}"}'
+      r.requests.create.body.json = '{"username": "{{username}}", "limit": "{{traffic_gb}}", "ips": "{{ip_limit}}"}'
     })
     expect(at(recipeHints(recipe, 'subscription'))).toEqual(['user.ip_limit'])
-    updateOf(recipe).body.json = '{"ips": "{{ip_limit}}"}'
+    updateOf(recipe).body.json = '{"limit": "{{traffic_gb}}", "ips": "{{ip_limit}}"}'
     expect(recipeHints(recipe, 'subscription')).toEqual([])
+  })
+
+  it('names each request setting terms that sends no traffic limit: the shop then takes the panel for one that holds none', () => {
+    const limitless = (recipe: Recipe) => recipeHints(recipe, 'subscription').filter((hint) => hint.at === 'requests')
+    const recipe = taken('custom-panel-marzban')
+    expect(limitless(recipe)).toEqual([])
+
+    updateOf(recipe).body.json = '{"expire": "{{expire_unix}}"}'
+    expect(faultsOf(recipeHints(recipe, 'subscription'))).toEqual([])
+    expect(limitless(recipe)).toEqual([{ at: 'requests', message: expect.stringContaining('این درخواست سقف حجم را به پنل نمی‌فرستد: «ویرایش کاربر».'), note: true }])
+
+    // Of the on-hold forms, one it has is asked too; one it has not, nothing.
+    recipe.requests.create_on_hold = newRequest('POST', '/api/user')
+    expect(messages(limitless(recipe))).toContain('این درخواست‌ها سقف حجم را به پنل نمی‌فرستند: «ویرایش کاربر» و «ساخت کاربر با شروع از اولین اتصال».')
+  })
+
+  it('takes a traffic limit in any unit the server sends, wherever in the request it stands', () => {
+    const [, units = ''] = /const TRAFFIC = \[(.*)\];/.exec(phpSource('Modules/Providers/Drivers/Custom/Vars')) ?? []
+    const names = [...units.matchAll(/'(\w+)' =>/g)].map(([, name = '']) => name)
+    expect(names).toHaveLength(4)
+    const recipe = newRecipe()
+    updateOf(recipe).body.json = '{}'
+    const said = messages(recipeHints(recipe, 'subscription'))
+    for (const name of names) {
+      expect(said).toContain(`{{${name}}}`)
+      updateOf(recipe).query = [['limit', `{{${name}}}`]]
+      expect(recipeHints(recipe, 'subscription'), name).toEqual([])
+    }
   })
 })
 

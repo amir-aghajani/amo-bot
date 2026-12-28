@@ -261,16 +261,20 @@ the shop's pattern (`amir_3`, [Bot settings](Bot-Settings.md#service-usernames))
 `shop.name_modes` of `GET /` lists `random`, `custom` or both after `sequential` —, let the customer choose:
 
 ```json
-{ "plan_id": 3, "server_id": 1, "method_id": 1, "name_mode": "custom", "client_name": "my-vpn" }
+{ "plan_id": 3, "server_id": 1, "method_id": 1, "name_mode": "custom", "client_name": "my_vpn" }
 ```
 
 - `random` — a name of six letters and digits, worked out from the request's key as the order is made; the delivered
   service (`subscription.name`) says it.
 - `custom` — `client_name`, the name the customer typed (Persian digits read as Latin ones): 3 to 32 English letters,
-  digits, `_` and `-`, one that server's panel takes (on a PasarGuard server, never two of `_` and `-` side by side; on
-  a Guard server, 3 to 30 letters, digits and `_`, its letters made lower case — `Amir` is `amir` there; on a «پنل
-  سفارشی» server, the length, characters and case its recipe's names rule takes, `lowercase` making its letters lower
-  case), and that no service on that server has.
+  digits, `_` and `-`, one that server's panel takes, and that no service on that server has. Panels differ ([each
+  panel's rule](Bot-Settings.md#service-usernames)):
+  - some take no `-` (Marzban, Zagros, Guard, Marzneshin, IBSng), PasarGuard no two of `_` and `-` side by side; Guard
+    takes 30 characters at most, X-Panel 29, WGDashboard and wg-easy 15; a «پنل سفارشی» takes what its recipe's names
+    rule says. `my_vpn` is taken by every one of them but, maybe, a «پنل سفارشی»;
+  - the name may come back as another: Guard, Marzneshin and X-Panel make its letters lower case (`Amir` is `amir`), as
+    a «پنل سفارشی» may, and on X-Panel it goes under `xp_` (`ali` is `xp_ali`); a name with `root` in it is refused
+    there.
 
 Made again with its key, the request asks the name its order was made with, and is not refused for what changed since.
 
@@ -485,7 +489,7 @@ names one of them). Then buy it — `server_id` may be left out while `servers` 
 
 `POST /custom-services/orders` request
 ```json
-{ "gb": 50, "days": 30, "server_id": 1, "method_id": 1, "name_mode": "custom", "client_name": "my-vpn", "discount_code": "NOWRUZ", "expected_amount": "153000.00" }
+{ "gb": 50, "days": 30, "server_id": 1, "method_id": 1, "name_mode": "custom", "client_name": "my_vpn", "discount_code": "NOWRUZ", "expected_amount": "153000.00" }
 ```
 
 with its `Idempotency-Key`, answered as any checkout ([what a checkout answers](#what-a-checkout-answers)). Its order
@@ -872,8 +876,9 @@ Which services take them: an active or ended one — not one support switched of
 while it has a quota and its time has not run out — one whose traffic ran out runs again with it; time while it has a
 term and its traffic has not run out — one whose time ran out starts again, its days counted from its next connection.
 Devices while it has a device limit (its `devices` above 0) and neither its time nor its traffic has run out, on a
-server whose panel enforces the limit — not on Marzban, PasarGuard, Hiddify Manager, S-UI, F-UI or Guard, nor on a
-custom panel whose recipe keeps none —; they last until the period in use ends (`days`), and a renewal brings
+server whose panel enforces the limit — not on Marzban, PasarGuard, Hiddify Manager, S-UI, F-UI, Guard, Marzneshin,
+WGDashboard or wg-easy, nor on a custom panel whose recipe keeps none, and on Eylandoo a service of more than 99 devices,
+on IBSng of more than 254, counts as unlimited —; they last until the period in use ends (`days`), and a renewal brings
 its plan's limit. One that ran out on both counts is a [renewal](#a-renewal)'s.
 
 Then `POST /subscriptions/{id}/extra-traffic` `{ gb, method_id, discount_code?, expected_amount? }`,
@@ -894,9 +899,9 @@ time, in this order, each a `422` on its field (but the `409` of step 5):
    gone from its server), `حجم این سرویس نامحدود است.`, `زمان این سرویس نامحدود است.`, `زمان این سرویس تمام شده است؛
    اول زمانش را بخرید یا سرویس را تمدید کنید.` (traffic or devices for one whose time ran out), `حجم این سرویس تمام شده
    است؛ اول حجمش را بخرید یا سرویس را تمدید کنید.` (time for one whose traffic ran out), `تعداد کاربر این سرویس نامحدود
-   است.`, `سرور این سرویس تعداد کاربر را محدود نمی‌کند؛ کاربر اضافه برایش فروخته نمی‌شود.` (devices
-   on a Marzban, PasarGuard, Hiddify Manager, S-UI, F-UI or Guard server, or on a custom panel whose recipe keeps no
-   limit).
+   است.`, `سرور این سرویس تعداد کاربر را محدود نمی‌کند؛ کاربر اضافه برایش فروخته نمی‌شود.` (devices on a Marzban,
+   PasarGuard, Hiddify Manager, S-UI, F-UI, Guard, Marzneshin, WGDashboard or wg-easy server, or on a custom panel whose
+   recipe keeps no limit).
 2. `gb`, `days` or `devices` — none sold for this service now (`این فروشگاه برای این سرویس حجم اضافه نمی‌فروشد.`, or
    `زمان اضافه`, `کاربر اضافه`); no whole number (`تعداد گیگابایت را با عدد و بدون اعشار بنویسید.`, or `روز`, `کاربر`);
    or an amount not on offer, with what is, each at what the customer's order is charged for it (`این مقدار فروخته

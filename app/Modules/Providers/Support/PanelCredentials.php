@@ -79,8 +79,8 @@ final class PanelCredentials
     }
 
     /**
-     * The form's fields of the way in for a panel whose API has no tokens (Marzban, Zagros, VPN-UI): an admin's username
-     * and password, the one way offered (`$loginHint`: whose).
+     * The form's fields of the way in for a panel whose API has no tokens (Marzban, Zagros, Marzneshin, VPN-UI,
+     * wg-easy, IBSng): an admin's username and password, the one way offered (`$loginHint`: whose).
      *
      * @return list<Field<mixed>>
      */

@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Qr\QrBackground;
 use App\Modules\Telegram\Qr\QrCard;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Tests\DatabaseTestCase;
 
@@ -40,6 +41,70 @@ final class QrCardTest extends DatabaseTestCase
             $dark += $c['red'] < 60 ? 1 : 0;
         }
         self::assertGreaterThan(20, $dark, 'and carries the code');
+    }
+
+    /** A config file's text is a dense code: its modules are drawn eight pixels wide, on a card Telegram shows as it is. */
+    public function testAFilesTextIsDrawnLargeEnoughToScanOrNotAtAll(): void
+    {
+        $card = $this->service(QrCard::class);
+        $bytes = $card->renderFile(str_repeat('x', QrCard::FILE_TEXT_MOST));
+
+        self::assertNotNull($bytes);
+        $size = getimagesizefromstring($bytes);
+        self::assertNotFalse($size);
+        // A code of 81 modules, 89 with its quiet zone, eight pixels each on 0.57 of the side.
+        self::assertSame([1250, 1250], [$size[0], $size[1]]);
+        self::assertLessThanOrEqual(1280, $size[0], 'the largest photo Telegram shows without making it smaller');
+        self::assertNull($card->renderFile(str_repeat('x', QrCard::FILE_TEXT_MOST + 1)));
+
+        $short = getimagesizefromstring((string) $card->renderFile('[Interface]'));
+        self::assertNotFalse($short);
+        self::assertSame(1024, $short[0], 'a short one needs no larger card');
+    }
+
+    /**
+     * Telegram scales a photo's longer side down to 1280 pixels: on a background that is no square, or a large one, a
+     * file's code would shrink with it.
+     *
+     * @param positive-int $width
+     * @param positive-int $height
+     */
+    #[DataProvider('backgrounds')]
+    public function testAFilesCardIsTheMiddleSquareOfItsBackgroundShownAsLargeAsItIsDrawn(int $width, int $height, int $side): void
+    {
+        // Blue in the middle square, orange on either side of it.
+        $shorter = min($width, $height);
+        [$left, $top] = [intdiv($width - $shorter, 2), intdiv($height - $shorter, 2)];
+        $picture = imagecreatetruecolor($width, $height);
+        imagefill($picture, 0, 0, (int) imagecolorallocate($picture, 250, 120, 0));
+        imagefilledrectangle($picture, $left, $top, $left + $shorter - 1, $top + $shorter - 1, (int) imagecolorallocate($picture, 0, 0, 200));
+        ob_start();
+        imagepng($picture);
+        $this->background((string) ob_get_clean());
+
+        $bytes = (string) $this->service(QrCard::class)->renderFile(str_repeat('x', QrCard::FILE_TEXT_MOST));
+
+        $image = imagecreatefromstring($bytes);
+        self::assertNotFalse($image);
+        self::assertSame([$side, $side], [imagesx($image), imagesy($image)]);
+        self::assertSame(8, intdiv((int) round($side * 0.57), 89), 'each of the code\'s 89 modules, its quiet zone with it');
+        foreach ([[5, 5], [$side - 6, $side - 6]] as [$x, $y]) {
+            $c = imagecolorsforindex($image, imagecolorat($image, $x, $y));
+            self::assertGreaterThan($c['red'] + 100, $c['blue'], 'the middle of the picture, nothing from its sides');
+        }
+
+        $link = getimagesizefromstring((string) $this->service(QrCard::class)->render('https://example.com/sub/abcdef'));
+        self::assertNotFalse($link);
+        self::assertSame([$width, $height], [$link[0], $link[1]], 'a link\'s card keeps the whole picture');
+    }
+
+    /** @return iterable<string, array{int, int, int}> A background's size, and its file card's side */
+    public static function backgrounds(): iterable
+    {
+        yield 'wide' => [1920, 1080, 1250];
+        yield 'tall' => [1080, 1920, 1250];
+        yield 'large' => [2000, 2000, 1280];
+        yield 'large and wide' => [2048, 1500, 1280];
     }
 
     public function testABackgroundGdCannotReadGivesNoCardAndAWarning(): void

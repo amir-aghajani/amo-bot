@@ -145,14 +145,14 @@ final class PanelConnection
 
     /**
      * The form's fields of the connection's options, under «تنظیمات پیشرفته»: the TLS check, the timeout, and the
-     * subscription links' prefix (`$subscriptionHint` says where the connector's links take it), kept in `meta`; then the
-     * SOCKS5 proxy, kept in its columns — its host, port and optional login, shown while it is switched on (switched off,
-     * they are emptied). The proxy's password is a secret kept while the proxy's host and port stay, and only with a
-     * username.
+     * subscription links' prefix (`$subscriptionHint` says where the connector's links take it; null for a panel that
+     * has no such links, whose form leaves the field out), kept in `meta`; then the SOCKS5 proxy, kept in its columns —
+     * its host, port and optional login, shown while it is switched on (switched off, they are emptied). The proxy's
+     * password is a secret kept while the proxy's host and port stay, and only with a username.
      *
      * @return list<Field<mixed>>
      */
-    public static function options(string $subscriptionHint, string $subscriptionPlaceholder): array
+    public static function options(?string $subscriptionHint, string $subscriptionPlaceholder = ''): array
     {
         return [
             new Toggle('verify_tls', 'meta.verify_tls', true, spec: new FieldSpec('بررسی گواهی TLS', hint: 'برای پنل‌هایی با گواهی خودامضا خاموش کنید. وقتی خاموش است، هر کس سر راه این اتصال باشد می‌تواند توکن یا رمز پنل را بخواند.', advanced: true)),
@@ -166,7 +166,7 @@ final class PanelConnection
                 unit: 'ثانیه',
                 spec: new FieldSpec('تایم‌اوت اتصال', hint: sprintf('بین %d تا %d ثانیه.', self::MIN_TIMEOUT, self::MAX_TIMEOUT), advanced: true),
             ),
-            new Url(
+            ...($subscriptionHint === null ? [] : [new Url(
                 'subscription_url',
                 'meta.subscription_url',
                 '',
@@ -176,7 +176,7 @@ final class PanelConnection
                 max: self::ADDRESS_MAX,
                 credentials: self::credentials('آدرس اشتراک'),
                 spec: new FieldSpec('آدرس اشتراک', hint: $subscriptionHint, placeholder: $subscriptionPlaceholder, advanced: true),
-            ),
+            )]),
             new Toggle(self::PROXY, 'proxy_enabled', false, spec: new FieldSpec(
                 'اتصال از طریق پراکسی SOCKS5',
                 hint: 'وقتی هاست فروشگاه به پنل دسترسی مستقیم ندارد: همه درخواست‌های فروشگاه به این پنل از این پراکسی می‌گذرند.',

@@ -10,6 +10,12 @@ use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Services\PaymentService;
+use App\Modules\Providers\Contracts\PanelDriver;
+use App\Modules\Providers\Drivers\Guard\GuardDriver;
+use App\Modules\Providers\Drivers\Ibsng\IbsngDriver;
+use App\Modules\Providers\Drivers\PasarGuard\PasarGuardDriver;
+use App\Modules\Providers\Drivers\WgEasy\WgEasyDriver;
+use App\Modules\Providers\Drivers\XPanel\XPanelDriver;
 use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\ClientNameRule;
@@ -23,6 +29,7 @@ use App\Modules\Subscriptions\Services\TestAccounts;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\WalletService;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\FakeProvider;
 
@@ -119,6 +126,142 @@ final class ClientNamingTest extends DatabaseTestCase
 
         self::assertSame(str_repeat('a', 30) . '-' . str_repeat('a', 30) . '-1', $name, 'the username gives way, never the number');
         self::assertLessThanOrEqual(ClientNamePattern::NAME_MAX, strlen($name));
+    }
+
+    /** WGDashboard and wg-easy take 15 characters: what stands around the number gives way, whatever the pattern. */
+    public function testTheNumberStaysOnAPanelOfShortNames(): void
+    {
+        Carbon::setTestNow('2026-10-13 12:00:00');
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, names: $this->service(WgEasyDriver::class)->capabilities()->names);
+        $buyer = $this->customer(['telegram_id' => 1234567890, 'username' => 'a_long_username_of_thirty_two_ch']);
+        // Each counter goes on from one pattern to the next.
+        $patterns = [
+            '{username}_{seq}' => ['a_long_userna_1', 'a_long_userna_2'],
+            'vip_{tg_id}_{seq}' => ['vip_123456789_3', 'vip_123456789_4'],
+            '{date}_{tg_id}_{n}' => ['261013_123456_1', '261013_123456_2'],
+            'my-long-shop-name-{n}' => ['my-long-shop-3', 'my-long-shop-4'],
+            '{n}-my-long-shop-name' => ['5-my-long-shop', '6-my-long-shop'],
+        ];
+        foreach ($patterns as $pattern => $names) {
+            $this->names($pattern);
+            self::assertSame($names, [$this->next($buyer), $this->next($buyer)], $pattern);
+        }
+        $this->names('{random}{random}{random}');
+        self::assertMatchesRegularExpression('/^[a-z0-9]{3}([a-z0-9]{6})\1\z/', $this->next($buyer), 'longer in its random parts alone: the last of them whole');
+    }
+
+    /** @return iterable<string, array{class-string<PanelDriver>}> A connector of each length a shipped one's names have */
+    public static function shortPanels(): iterable
+    {
+        yield '15 characters' => [WgEasyDriver::class];
+        yield '29 behind a prefix' => [XPanelDriver::class];
+        yield '30' => [GuardDriver::class];
+        yield '32' => [IbsngDriver::class];
+        yield '128, no two separators side by side' => [PasarGuardDriver::class];
+    }
+
+    /** @param class-string<PanelDriver> $driver */
+    #[DataProvider('shortPanels')]
+    public function testAHundredServicesOfACustomerGetAHundredNamesThePanelTakes(string $driver): void
+    {
+        $rule = $this->service($driver)->capabilities()->names;
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, names: $rule);
+        $buyer = $this->customer(['telegram_id' => 1234567890, 'username' => 'a_long_username_of_thirty_two_ch']);
+        $alike = $this->customer(['telegram_id' => 1234567891, 'username' => 'a_long_username_of_thirty_two_no']);
+        foreach (['{username}_{seq}', 'test_{username}_{seq}', 'vip_{tg_id}_{seq}', '{date}_{tg_id}_{n}', 'shopname-{username}-{n}', '{tg_id}.{user_id}@{random}', '{seq}-my-very-long-shop-name-{user_id}'] as $pattern) {
+            $this->names($pattern);
+            $names = [];
+            for ($i = 0; $i < 100; $i++) {
+                foreach ($i < 5 ? [$buyer, $alike] : [$buyer] as $customer) {
+                    $names[] = $name = $this->next($customer);
+                    self::assertNull($rule->problem($name), "{$pattern}: {$name}");
+                    $this->subscription($customer, $this->plan, $this->berlin, $name);
+                }
+            }
+            self::assertCount(105, array_unique($names), $pattern);
+        }
+    }
+
+    /** Cut, the names of many customers begin alike, and each one's own count begins at 1: the count they share finds a free one. */
+    public function testManyCustomersWhoseNamesAreCutAlikeEachGetAName(): void
+    {
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, names: $this->service(WgEasyDriver::class)->capabilities()->names);
+        $this->names('my-long-shop-name-{tg_id}-{seq}');
+        for ($i = 1; $i <= 110; $i++) {
+            $customer = $this->customer(['telegram_id' => 1234567000 + $i, 'username' => "customer{$i}"]);
+            $name = $this->next($customer);
+            self::assertMatchesRegularExpression('/^my-long-sh[a-z]*-\d+\z/', $name);
+            $this->subscription($customer, $this->plan, $this->berlin, $name);
+        }
+    }
+
+    /** A reseller's run of numbers, on names cut to the same letters, keeps nobody else from their first service. */
+    public function testACustomerCutAlikeWithOneOfManyServicesGetsAName(): void
+    {
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, names: $this->service(WgEasyDriver::class)->capabilities()->names);
+        $seller = $this->customer(['telegram_id' => 7101, 'username' => 'persian_shop_number_one']);
+        for ($i = 1; $i <= 130; $i++) {
+            $this->subscription($seller, $this->plan, $this->berlin, $this->next($seller));
+        }
+
+        $first = $this->next($this->customer(['telegram_id' => 7102, 'username' => 'persian_shop_number_two']));
+        self::assertMatchesRegularExpression('/^persian_sho?_13\d\z/', $first, 'the first number past the run');
+        $second = $this->next($this->customer(['telegram_id' => 7103, 'username' => 'persian_shop_number_six']));
+        self::assertGreaterThan((int) substr($first, -3), (int) substr($second, -3), 'the count goes on from there');
+    }
+
+    /**
+     * Thirty sales reach the panel at one moment, their names cut alike: each asks its first name, and nothing in the
+     * shop says yet that another has it. Each sale runs until it asks the panel for a client, then waits for the others.
+     */
+    #[DataProvider('cutPatterns')]
+    public function testManySalesAtOnceOfNamesCutAlikeEachGetAClientOfTheirOwn(string $pattern): void
+    {
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, names: $this->service(WgEasyDriver::class)->capabilities()->names);
+        $this->names($pattern);
+        $orders = [];
+        for ($i = 0; $i < 30; $i++) {
+            $buyer = $this->wallet($this->customer(['telegram_id' => 1234567800 + $i, 'username' => "persian_shop_customer_{$i}"]), '50000');
+            $orders[] = $this->service(OrderService::class)->openPurchase($buyer, $this->plan, $this->berlin);
+        }
+        FakeProvider::$onCall = static function (int $server, string $call): void {
+            if ($call === 'createClient') {
+                \Fiber::suspend();
+            }
+        };
+        $sales = array_map(fn(Order $order): \Fiber => new \Fiber(fn() => $this->service(PaymentService::class)->createForOrder($order, $this->walletMethod())), $orders);
+        foreach ($sales as $sale) {
+            $sale->start();
+        }
+        while (($waiting = array_filter($sales, static fn(\Fiber $sale): bool => !$sale->isTerminated())) !== []) {
+            foreach ($waiting as $sale) {
+                $sale->resume();
+            }
+        }
+
+        $failed = array_filter($orders, static fn(Order $order): bool => $order->refresh()->status !== OrderStatus::Fulfilled);
+        self::assertCount(0, $failed, 'paid orders left failed');
+        self::assertCount(30, array_unique($this->created()));
+        self::assertCount(30, $this->created(), 'no client over');
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function cutPatterns(): iterable
+    {
+        yield 'the default' => [ClientNamePattern::DEFAULT];
+        yield 'an id cut' => ['vip_{tg_id}_{seq}'];
+    }
+
+    public function testASecondServiceOnAPanelOfShortNamesIsDelivered(): void
+    {
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, names: $this->service(WgEasyDriver::class)->capabilities()->names);
+        $this->names('vip_{tg_id}_{seq}');
+        $this->customer->forceFill(['telegram_id' => 1234567890])->save();
+
+        $this->buyNamed(null);
+        $this->buyNamed(null);
+
+        self::assertSame(['vip_123456789_1', 'vip_123456789_2'], $this->created());
     }
 
     public function testAPatternWhoseNamesAreAllTakenGivesUp(): void
@@ -308,6 +451,32 @@ final class ClientNamingTest extends DatabaseTestCase
         self::assertSame(['client_name' => [sprintf(ClientNaming::PANEL_LENGTH, '۵', '۶')]], $this->refusedWith(fn() => $naming->requested(ClientNameMode::Custom, 'vpn', $this->berlin)), 'in Persian digits, as every customer text');
         self::assertSame(['client_name' => [ClientNaming::PANEL_REFUSES]], $this->refusedWith(fn() => $naming->requested(ClientNameMode::Custom, 'MyVpn', $this->berlin)));
         self::assertSame('my-vpn', $naming->requested(ClientNameMode::Custom, 'my-vpn', $this->berlin));
+    }
+
+    /**
+     * A panel that puts a prefix of the shop's before every name (X-Panel's: the name becomes an account of its server):
+     * the shop's own names keep their number however long the username, and a typed name is judged as typed — the
+     * prefix alone is no name — and said back with the lengths the buyer may type.
+     */
+    public function testAPanelsPrefixLeavesTheNumberAndIsNoPartOfWhatABuyerTypes(): void
+    {
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, names: new ClientNameRule(min: 3, max: 32, characters: 'a-z0-9_', lowercase: true, prefix: 'xp_', without: ['root']));
+        $long = $this->customer(['telegram_id' => 7003, 'username' => str_repeat('c', 32)]);
+
+        $first = $this->next($long);
+        $second = $this->next($long);
+        self::assertSame('xp_' . str_repeat('c', 27) . '_1', $first, 'the username gives way to the prefix and the number');
+        self::assertSame('xp_' . str_repeat('c', 27) . '_2', $second, 'and the next sale has a name of its own');
+
+        $this->botSettings('client_names', ['name_custom' => true]);
+        $naming = $this->naming();
+        self::assertSame('xp_ali', $naming->requested(ClientNameMode::Custom, 'Ali', $this->berlin));
+        self::assertSame('xp_ali', $naming->requested(ClientNameMode::Custom, 'xp_ali', $this->berlin), 'typed with it: never twice');
+        foreach (['', 'a', 'xp_', 'xp_a'] as $short) {
+            self::assertSame(['client_name' => [ClientNaming::NOT_A_NAME]], $this->refusedWith(fn() => $naming->requested(ClientNameMode::Custom, $short, $this->berlin)), "«{$short}»: the prefix alone is no name");
+        }
+        self::assertSame(['client_name' => [sprintf(ClientNaming::PANEL_LENGTH, '۳', '۲۹')]], $this->refusedWith(fn() => $naming->requested(ClientNameMode::Custom, str_repeat('a', 30), $this->berlin)), 'the lengths a buyer may type');
+        self::assertSame(['client_name' => [ClientNaming::PANEL_REFUSES]], $this->refusedWith(fn() => $naming->requested(ClientNameMode::Custom, 'groot', $this->berlin)), 'a word the panel may not have in a name');
     }
 
     /** A panel of lower-case names alone (Guard's): a name typed in capitals is lowered, never refused for them; other panels keep it as typed. */

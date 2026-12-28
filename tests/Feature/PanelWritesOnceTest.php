@@ -318,12 +318,12 @@ final class PanelWritesOnceTest extends DatabaseTestCase
 
     /**
      * The panel has the queued period's quota, and nobody could tell the shop: the next try, a reading in between or not,
-     * still counts the 25 GB of the old quota it left out as used.
+     * still counts the 25 GB of the old quota it left out as used — and what was used since, of the new one.
      *
-     * @param array{int, int} $counts The quota it goes on with and what was used before it, in GB
+     * @param array{int, int, int} $counts The quota it goes on with, what is used of it and what was used before it, in GB
      */
-    #[TestWith([false, [25, 25]], 'the next try')]
-    #[TestWith([true, [22, 28]], 'three used and read first')]
+    #[TestWith([false, [25, 0, 25]], 'the next try')]
+    #[TestWith([true, [25, 3, 25]], 'three used and read first')]
     public function testAPeriodThePanelBeganUnrecordedCountsWhatItLeftOutAsUsed(bool $read, array $counts): void
     {
         $this->service->forceFill(['traffic_limit_bytes' => 50 * self::GB, 'download_bytes' => 20 * self::GB, 'expires_at' => now()->addDays(30), 'period_ends_at' => now()->subMinute(), 'next_period_bytes' => 25 * self::GB])->save();
@@ -348,7 +348,8 @@ final class PanelWritesOnceTest extends DatabaseTestCase
 
         $this->service(ProvisioningService::class)->startNextPeriod($this->service->refresh());
 
-        self::assertSame([null, 0, $counts], [$this->service->refresh()->period_ends_at, $this->service->usedBytes(), [intdiv($this->service->traffic_limit_bytes, self::GB), intdiv($this->service->prior_used_bytes, self::GB)]]);
+        $row = $this->service->refresh();
+        self::assertSame([null, $counts], [$row->period_ends_at, array_map(static fn(int $bytes): int => intdiv($bytes, self::GB), [$row->traffic_limit_bytes, $row->usedBytes(), $row->prior_used_bytes])]);
     }
 
     /**

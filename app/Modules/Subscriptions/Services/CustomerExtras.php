@@ -14,6 +14,7 @@ use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\Pricing;
+use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Rewards\Enums\GiftKind;
 use App\Modules\Rewards\Enums\OrderGiftStatus;
@@ -59,6 +60,9 @@ final class CustomerExtras
     public const PACKAGE_TRAFFIC = 'این سرور پکیجی است؛ برای سرویس‌هایش حجم اضافه فروخته نمی‌شود.';
     public const PACKAGE_DEVICES = 'این سرور پکیجی است؛ برای سرویس‌هایش کاربر اضافه فروخته نمی‌شود.';
     public const PACKAGE_TIME = 'این سرور پکیجی است؛ برای سرویس‌هایش زمان اضافه فروخته نمی‌شود.';
+
+    /** The service's panel holds no client to a traffic limit (Capabilities::$quota): a customer is told of no panel. */
+    public const NO_QUOTA = 'برای سرویس‌های این سرور حجم اضافه فروخته نمی‌شود.';
 
     /** A price past the most a price may be at the rate now: never ordered. */
     public const TOO_MUCH = 'قیمت این مورد به نرخ الان بیشتر از حد مجاز می‌شود و فروخته نمی‌شود؛ به پشتیبانی پیام بدهید.';
@@ -138,6 +142,7 @@ final class CustomerExtras
             ExtraKind::Traffic => match (true) {
                 $panel->packages => self::PACKAGE_TRAFFIC,
                 $subscription->traffic_limit_bytes === 0 => self::UNLIMITED,
+                !$panel->quota => self::NO_QUOTA,
                 $subscription->isExpiredByTime() => self::TIME_OVER,
                 default => null,
             },
@@ -149,7 +154,8 @@ final class CustomerExtras
             },
             ExtraKind::Devices => match (true) {
                 $panel->packages => self::PACKAGE_DEVICES,
-                $subscription->ip_limit === 0 => self::UNLIMITED_DEVICES,
+                // None was sold, or more than its panel holds, which is no limit there though the row keeps the number.
+                $panel->devicesHeld($subscription->ip_limit) === 0 => self::UNLIMITED_DEVICES,
                 !$panel->ipLimit => self::NO_DEVICE_LIMIT,
                 $subscription->isExpiredByTime() => self::TIME_OVER,
                 $subscription->isExpiredByTraffic() => self::TRAFFIC_OVER,

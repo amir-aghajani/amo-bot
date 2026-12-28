@@ -7,9 +7,12 @@ namespace Tests\Feature\BotAdmin;
 use App\Core\Database\Lease;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\ProviderRegistry;
+use App\Modules\Providers\Support\ConfigFile;
 use App\Modules\Subscriptions\DTO\KeptMove;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
@@ -23,9 +26,12 @@ use App\Modules\Telegram\Notifications\ServiceCard;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
 use App\Support\Traffic;
+use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 use Tests\Fakes\FakePackageDriver;
 use Tests\Fakes\FakeProvider;
+use Tests\Fakes\FakeQuotalessDriver;
+use Tests\Feature\Metering\MeteredServices;
 
 /**
  * «📡 اشتراک‌ها» in the bot's management (Telegram\Admin\Sections\Sales): a service synced, switched off with a note typed
@@ -36,6 +42,8 @@ use Tests\Fakes\FakeProvider;
  */
 final class SalesSubscriptionsTest extends BotTestCase
 {
+    use MeteredServices;
+
     private User $ali;
     private Server $server;
     private Plan $plan;
@@ -294,6 +302,61 @@ final class SalesSubscriptionsTest extends BotTestCase
         self::assertStringNotContainsString('متوقف شد', $screen);
     }
 
+    /** What the target cannot take of one service, its traffic limit or its meter, is its own with the previous server left out too. */
+    public function testABatchLeavingASilentServerGoesOnPastTheServicesTheTargetCannotTake(): void
+    {
+        $this->owner();
+        $registry = $this->service(ProviderRegistry::class);
+        $registry->register(new FakeQuotalessDriver(switches: false));
+        try {
+            $target = $this->fakeServer('وایرگارد', ['driver' => FakeQuotalessDriver::KEY]);
+            $unlimited = $this->plan(['name' => 'نامحدود', 'traffic_gb' => 0]);
+            $first = $this->mirrored($this->subscription($this->ali, $unlimited, $this->server, 'ali_r_1'));
+            $limited = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_2'));
+            $metered = $this->meteredService($this->ali, $this->usagePlan(), $this->server, 'ali_r_3');
+            $last = $this->mirrored($this->subscription($this->ali, $unlimited, $this->server, 'ali_r_4'));
+            $services = [$first, $limited, $metered, $last];
+
+            FakeProvider::$down = [$this->server->id];
+            $this->startMoving($services, $target, chat: 7001);
+            $this->send($this->tap(Nav::to('sbm', 'yes', self::mark($first->id)), chat: 7001));
+
+            self::assertSame([$target->id, $this->server->id, $this->server->id, $target->id], array_map(static fn(Subscription $service): int => (int) $service->refresh()->server_id, $services));
+            $screen = implode("\n", $this->said());
+            self::assertStringContainsString('منتقل شد: <b>۲ از ۴</b>', $screen);
+            self::assertStringContainsString(Fmt::e(ServerSelector::NO_QUOTA_MOVE), $screen);
+            self::assertStringContainsString(Fmt::e(ServerSelector::USAGE_NO_SWITCH), $screen);
+            self::assertStringNotContainsString('متوقف شد', $screen);
+        } finally {
+            $registry->unregister(FakeQuotalessDriver::KEY);
+        }
+    }
+
+    /** An agent answers once the previous server is back: its client may not stay there, for this service nor for the next. */
+    public function testAnAgentsBatchStopsAtAPreviousServerThatAnswersAgain(): void
+    {
+        $bot = $this->agentBot();
+        $target = $this->target();
+        $services = CurrentBot::run($bot, function (): array {
+            $reza = $this->customer(['telegram_id' => 2001, 'first_name' => 'Reza']);
+            $plan = $this->plan(['name' => 'پلن نماینده']);
+
+            return array_map(fn(string $name): Subscription => $this->mirrored($this->subscription($reza, $plan, $this->server, $name)), ['reza_1', 'reza_2', 'reza_3']);
+        });
+        FakeProvider::$down = [$this->server->id];
+        $this->startMoving($services, $target, self::AGENT_TELEGRAM_ID, $bot);
+
+        FakeProvider::$down = [];
+        Carbon::setTestNow(now()->addMinutes(Server::BACKOFF_MINUTES + 1));
+        $this->sendTo($bot, $this->tap(Nav::to('sbm', 'yes', self::mark($services[0]->id)), chat: self::AGENT_TELEGRAM_ID));
+
+        $screen = implode("\n", $this->said());
+        self::assertSame(1, substr_count($screen, Fmt::e(sprintf(SubscriptionActions::LEAVE_REFUSED, 'آلمان'))), 'why, once');
+        self::assertStringContainsString('متوقف شد', $screen);
+        self::assertSame(array_fill(0, 3, $this->server->id), array_map(static fn(Subscription $service): int => (int) $service->refresh()->server_id, $services));
+        self::assertSame([], FakeProvider::$created, 'no second client on the target');
+    }
+
     public function testAServiceWhosePanelDoesNotAnswerIsDeletedFromTheShopAlone(): void
     {
         $this->owner();
@@ -433,6 +496,41 @@ final class SalesSubscriptionsTest extends BotTestCase
         $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7001));
         self::assertStringContainsString('<code>https://fake.test/sub/ali_r_1</code>', $this->said()[0]);
         self::assertStringContainsString('هنوز از پنل خوانده نشده است', $this->said()[0]);
+    }
+
+    public function testAConfigThatIsAFileIsNamedAndSentByItsButton(): void
+    {
+        $this->owner();
+        $this->server->update(['meta' => ['delivery' => 'configs']]);
+        $text = "[Interface]\nPrivateKey = bm90LWEtcmVhbC1rZXk=\n";
+        $file = (string) ConfigFile::line('ali_r_1.conf', $text);
+        $service = $this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1', ['subscription_url' => null, 'configs' => ['trojan://b@de.example.com:443#DE', $file]]);
+
+        $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7001));
+        self::assertStringContainsString("📎 فایل \u{2068}ali_r_1.conf\u{2069}", $this->said()[0]);
+        self::assertStringNotContainsString('conf://', $this->said()[0]);
+        $button = array_values(array_filter($this->callbacks($this->windowCall()), static fn(string $data): bool => str_starts_with($data, Nav::to('sbv', 'cf', $service->id, 1))));
+        self::assertCount(1, $button, 'one button, for the file alone');
+
+        $this->send($this->tap($button[0], chat: 7001));
+        $sent = array_search('sendDocument', $this->calls(), true);
+        self::assertIsInt($sent);
+        self::assertSame('ali_r_1.conf', $this->params($sent)['document']);
+        self::assertSame($text, $this->telegram()->files($sent)['document']);
+
+        // Another customer's since, or gone from its panel: the old button sends nothing.
+        $service->update(['user_id' => $this->customer(['telegram_id' => 7373])->id]);
+        $this->send($this->tap($button[0], chat: 7001));
+        self::assertNotContains('sendDocument', $this->calls(), 'handed to another customer');
+        $service->update(['user_id' => $this->ali->id, 'status' => SubscriptionStatus::Deleted]);
+        $this->send($this->tap($button[0], chat: 7001));
+        self::assertNotContains('sendDocument', $this->calls(), 'gone');
+        $service->update(['status' => SubscriptionStatus::Active]);
+
+        // Changed since the button was drawn: another file is never sent as the one tapped.
+        $service->update(['configs' => ['trojan://b@de.example.com:443#DE', (string) ConfigFile::line('ali_r_1.conf', $text . '# new')]]);
+        $this->send($this->tap($button[0], chat: 7001));
+        self::assertNotContains('sendDocument', $this->calls());
     }
 
     public function testTheConfigsNamesReadAsTheCustomersAndAGoneServicesOrALongFirstOneAreSaidSo(): void
@@ -630,6 +728,24 @@ final class SalesSubscriptionsTest extends BotTestCase
     private function copied(): array
     {
         return array_values(array_filter(array_map(static fn(array $button): ?string => $button['copy_text']['text'] ?? null, array_merge(...$this->inlineKeyboard($this->windowCall())))));
+    }
+
+    /**
+     * The services ticked in their order and sent to `$target`, in `$bot` (the main one's by default), up to the question
+     * their silent server raises.
+     *
+     * @param list<Subscription> $services
+     */
+    private function startMoving(array $services, Server $target, int $chat, ?Bot $bot = null): void
+    {
+        $bot ??= CurrentBot::get();
+        $this->sendTo($bot, $this->tap(Nav::to('sbm'), chat: $chat));
+        foreach ($services as $service) {
+            $this->sendTo($bot, $this->tap(Nav::to('sbm', 't', $service->id), chat: $chat));
+        }
+        $this->sendTo($bot, $this->tap(Nav::to('sbm', 'to', $target->id), chat: $chat));
+        $this->sendTo($bot, $this->tap($this->marked(Nav::to('sbm', 'go', $target->id)), chat: $chat));
+        self::assertStringContainsString('منتقل شوند؟', $this->said()[0], 'whether to go on without the server that does not answer');
     }
 
     /** A second server services may move to. */

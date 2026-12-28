@@ -91,6 +91,13 @@ final class ServerMigrations
     /** Why a service whose move was cut short (cutShort()) counts as failed, as the job's details say it. */
     public const CUT_SHORT = 'انتقال این سرویس نیمه‌کاره ماند. وضعیتش را روی هر دو پنل ببینید؛ اگر هنوز روی سرور مبدا است، از صفحه خودش منتقلش کنید.';
 
+    /**
+     * Why a job does not start onto a server whose panel holds no client to a traffic limit (Capabilities::$quota) while
+     * its choice has services with one, or with a renewal under way that brings one: how many they are. One that came to
+     * it since is counted failed at its turn (SubscriptionActions::unheld()), the rest go on.
+     */
+    public const NO_QUOTA = 'پنل سرور مقصد حجم را محدود نمی‌کند، ولی %s سرویس از این انتخاب حجم محدود دارد یا تمدیدش با یک پلن حجم‌دار هنوز تمام نشده است؛ این سرویس‌ها به آن سرور منتقل نمی‌شوند. سرور مقصد دیگری انتخاب کنید، یا سرویس‌های نامحدود را از صفحه اشتراک‌ها منتقل کنید.';
+
     public function __construct(
         private readonly ProvisioningService $provisioning,
         private readonly ServerReadiness $readiness,
@@ -103,13 +110,15 @@ final class ServerMigrations
         private readonly LoggerInterface $logger,
         private readonly Reviewers $reviewers,
         private readonly ServerHealth $health,
+        private readonly SubscriptionActions $actions,
     ) {}
 
     /**
      * What a job from the server would move — {target_server_id?, include_disabled?, plan_ids?} —, by the shop's last
      * copy: how many services, of which shops; the plans the services there are of (the filter's choices, counted without
-     * it) and how many have none; and, with a target, why it cannot take them now — or why none moves from this server
-     * at all: it sells fixed packages (packages()) — (null when it can) and its room (null: no capacity set).
+     * it) and how many have none; and, with a target, its room (null: no capacity set) and why it cannot take them now
+     * (null when it can): why none moves from this server at all or onto that one (packages()), what the target is not
+     * ready for, or a traffic limit it would not hold these to (unheld()).
      *
      * @param array<string, mixed> $input
      * @return array{services: int, shops: list<array{shop: array<string, mixed>, services: int}>, plans: list<array{id: int, name: string, shop: string, services: int}>, unplanned: int, target: array{problem: string|null, room: int|null}|null}
@@ -118,7 +127,8 @@ final class ServerMigrations
     public function preview(Server $source, array $input): array
     {
         $switchedOff = Input::switch($input, 'include_disabled', false);
-        $byShop = self::services($source->id, $switchedOff, self::plansOf($input))->toBase()
+        $chosen = self::plansOf($input);
+        $byShop = self::services($source->id, $switchedOff, $chosen)->toBase()
             ->select('bot_id')->selectRaw('COUNT(*) AS services')->groupBy('bot_id')->pluck('services', 'bot_id');
         $byPlan = self::services($source->id, $switchedOff, null)->toBase()
             ->select('plan_id')->selectRaw('COUNT(*) AS services')->groupBy('plan_id')->pluck('services', 'plan_id');
@@ -139,7 +149,7 @@ final class ServerMigrations
             ])->values()->all(),
             'unplanned' => (int) $byPlan->filter(static fn(mixed $services, mixed $plan): bool => $plan === '' || $plan === null)->sum(),
             'target' => $target === null ? null : [
-                'problem' => $target->id === $source->id ? 'همین سرور است.' : $this->packages($source, $target) ?? $this->readiness->problem($target),
+                'problem' => $target->id === $source->id ? 'همین سرور است.' : $this->packages($source, $target) ?? $this->readiness->problem($target) ?? $this->unheld($source, $target, $switchedOff, $chosen),
                 'room' => $target->capacity === null ? null : max(0, $target->capacity - $target->activeServices()),
             ],
         ];
@@ -151,9 +161,10 @@ final class ServerMigrations
      *
      * @param array<string, mixed> $input
      * @throws ValidationException on `target_server_id` (none, this server, one that cannot take services now, one selling
-     *                             fixed packages, one being emptied itself), `mode`, `plan_ids`, `include_disabled`,
-     *                             `notify`, or on `migration`: this server sells fixed packages, another job from it is
-     *                             open, services are being moved onto it, or there is nothing to move
+     *                             fixed packages, one that holds no traffic limit while services chosen have one, one
+     *                             being emptied itself), `mode`, `plan_ids`, `include_disabled`, `notify`, or on
+     *                             `migration`: this server sells fixed packages, another job from it is open, services
+     *                             are being moved onto it, or there is nothing to move
      */
     public function start(Server $source, array $input, Actor $actor): ServerMigration
     {
@@ -164,6 +175,10 @@ final class ServerMigrations
         $target = $this->target($source, $input);
         $plans = self::plansOf($input);
         $switchedOff = Input::switch($input, 'include_disabled', false);
+        $unheld = $this->unheld($source, $target, $switchedOff, $plans);
+        if ($unheld !== null) {
+            throw ValidationException::on('target_server_id', sprintf('«%s»: %s', $target->name, $unheld));
+        }
         $notify = Input::switch($input, 'notify', true);
         $incoming = ServerMigration::open()->where('target_server_id', $source->id)->with('source')->first();
         if ($incoming !== null) {
@@ -482,6 +497,10 @@ final class ServerMigrations
         }
         // A move of it this job began before, past undoing when its hold was lost: move() finishes it first, and counts it.
         $begun = KeptMove::of($subscription->moving);
+        $unheld = $begun === null ? $this->actions->unheld($subscription, $target) : null;
+        if ($unheld !== null) {
+            return $this->failed($job, $subscription, sprintf('«%s»: %s', $target->name, $unheld));
+        }
 
         try {
             // A rescue's old clients — and in either mode a client a panel did not say it deleted or made — are written
@@ -836,6 +855,25 @@ final class ServerMigrations
             $this->providers->sellsPackages($target) => SubscriptionActions::PACKAGE_MOVE_TO,
             default => null,
         };
+    }
+
+    /**
+     * Why the services chosen cannot go to `$target`: its panel holds no client to a traffic limit, and so many of them
+     * have one, or a renewal not finished with that brings one (SubscriptionActions::limitedRenewals(); NO_QUOTA); null
+     * when none does, or it holds them.
+     *
+     * @param list<int>|null $plans
+     */
+    private function unheld(Server $source, Server $target, bool $switchedOff, ?array $plans): ?string
+    {
+        if ($this->providers->holdsQuota($target)) {
+            return null;
+        }
+        $limited = self::services($source->id, $switchedOff, $plans)->where('metered', false)
+            ->where(static fn(Builder $service) => $service->where('traffic_limit_bytes', '>', 0)->orWhereIn('id', SubscriptionActions::limitedRenewals()->select('subscription_id')))
+            ->count();
+
+        return $limited === 0 ? null : sprintf(self::NO_QUOTA, Persian::number($limited));
     }
 
     /** Why `$target` can take no service moved to it now: it sells fixed packages, or is not ready; null when it can. */

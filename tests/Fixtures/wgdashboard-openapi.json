@@ -1,0 +1,2135 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "WGDashboard API",
+    "description": "Dashboard for WireGuard and AmneziaWG",
+    "version": "4.3.5",
+    "x-source": "WGDashboard v4.3.5 (https://github.com/WGDashboard/WGDashboard/tree/v4.3.5, commit 7e550c9e7a), read 2026-12-28: src/dashboard.py and src/modules/{WireguardConfiguration,AmneziaConfiguration,Peer,AmneziaPeer,PeerJob,PeerJobs,PeerJobLogger,DashboardConfig,SystemStatus}.py. WGDashboard publishes no OpenAPI description; docs.wgdashboard.dev describes the API in part (it says that only GET and POST are used: jobs take PUT and DELETE since 4.3.4). Here: the routes the shop calls, written from the code that answers. Left open: the AmneziaWG settings of a configuration, the panel's other settings, the host's processes. What the code did not foresee is Flask's HTML page with a 500, described nowhere below."
+  },
+  "components": {
+    "securitySchemes": {
+      "wg-dashboard-apikey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "wg-dashboard-apikey"
+      }
+    },
+    "schemas": {
+      "Refusal": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "data": {}
+        },
+        "required": [
+          "status",
+          "message",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "ConfigurationName": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9_=+.-]{1,15}$"
+      },
+      "PublicKey": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9+/]{43}=$"
+      },
+      "JobField": {
+        "type": "string",
+        "enum": [
+          "total_receive",
+          "total_sent",
+          "total_data",
+          "date"
+        ]
+      },
+      "JobValue": {
+        "description": "Not checked by the panel: GiB as float() reads it, or a date as strptime('%Y-%m-%d %H:%M:%S') does, by the host's clock. Any other stops every job of the panel.",
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^\\d+(\\.\\d+)?$"
+          },
+          {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+          }
+        ]
+      },
+      "Job": {
+        "type": "object",
+        "properties": {
+          "JobID": {
+            "type": "string"
+          },
+          "Configuration": {
+            "$ref": "#/components/schemas/ConfigurationName"
+          },
+          "Peer": {
+            "$ref": "#/components/schemas/PublicKey"
+          },
+          "Field": {
+            "$ref": "#/components/schemas/JobField"
+          },
+          "Operator": {
+            "type": "string"
+          },
+          "Value": {
+            "type": "string"
+          },
+          "CreationDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$",
+            "description": "The host's local time as the job was made; a change of it leaves this"
+          },
+          "ExpireDate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "Action": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "JobID",
+          "Configuration",
+          "Peer",
+          "Field",
+          "Operator",
+          "Value",
+          "CreationDate",
+          "ExpireDate",
+          "Action"
+        ],
+        "additionalProperties": false
+      },
+      "Configuration": {
+        "type": "object",
+        "properties": {
+          "Status": {
+            "type": "boolean"
+          },
+          "Name": {
+            "$ref": "#/components/schemas/ConfigurationName"
+          },
+          "Protocol": {
+            "type": "string",
+            "enum": [
+              "wg",
+              "awg"
+            ]
+          },
+          "PrivateKey": {
+            "type": "string"
+          },
+          "PublicKey": {
+            "type": "string"
+          },
+          "Address": {
+            "type": "string"
+          },
+          "ListenPort": {
+            "type": "string"
+          },
+          "ConnectedPeers": {
+            "type": "integer"
+          },
+          "TotalPeers": {
+            "type": "integer",
+            "description": "Without the restricted ones"
+          },
+          "Info": {
+            "type": "object",
+            "properties": {
+              "Description": {
+                "type": "string"
+              },
+              "OverridePeerSettings": {
+                "type": "object",
+                "properties": {
+                  "PeerRemoteEndpoint": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "PeerRemoteEndpoint"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "Description",
+              "OverridePeerSettings"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "Status",
+          "Name",
+          "Protocol",
+          "PrivateKey",
+          "PublicKey",
+          "Address",
+          "ListenPort",
+          "ConnectedPeers",
+          "TotalPeers",
+          "Info"
+        ],
+        "additionalProperties": true
+      },
+      "Peer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/PublicKey"
+          },
+          "private_key": {
+            "type": "string"
+          },
+          "preshared_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "DNS": {
+            "type": "string"
+          },
+          "endpoint_allowed_ip": {
+            "type": "string"
+          },
+          "allowed_ip": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total_receive": {
+            "type": "number"
+          },
+          "total_sent": {
+            "type": "number"
+          },
+          "total_data": {
+            "type": "number"
+          },
+          "cumu_receive": {
+            "type": "number"
+          },
+          "cumu_sent": {
+            "type": "number"
+          },
+          "cumu_data": {
+            "type": "number"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "remote_endpoint": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "stopped"
+            ]
+          },
+          "latest_handshake": {
+            "type": "string",
+            "description": "How long ago, as Python writes a span (\"1 day, 2:00:05\"); \"N/A\" or \"No Handshake\""
+          },
+          "mtu": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keepalive": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Job"
+            }
+          },
+          "ShareLink": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/Configuration"
+          }
+        },
+        "required": [
+          "id",
+          "private_key",
+          "preshared_key",
+          "DNS",
+          "endpoint_allowed_ip",
+          "allowed_ip",
+          "name",
+          "notes",
+          "total_receive",
+          "total_sent",
+          "total_data",
+          "cumu_receive",
+          "cumu_sent",
+          "cumu_data",
+          "endpoint",
+          "remote_endpoint",
+          "status",
+          "latest_handshake",
+          "mtu",
+          "keepalive",
+          "jobs",
+          "ShareLink",
+          "configuration"
+        ],
+        "additionalProperties": false
+      },
+      "NewPeer": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "allowed_ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "private_key": {
+            "type": "string"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "preshared_key": {
+            "type": "string"
+          },
+          "endpoint_allowed_ip": {
+            "type": "string"
+          },
+          "DNS": {
+            "type": "string"
+          },
+          "mtu": {
+            "type": "integer"
+          },
+          "keepalive": {
+            "type": "integer"
+          },
+          "allowed_ips_validation": {
+            "type": "boolean"
+          },
+          "bulkAdd": {
+            "type": "boolean"
+          },
+          "bulkAddAmount": {
+            "type": "integer"
+          },
+          "preshared_key_bulkAdd": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "PeerSettings": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/PublicKey"
+          },
+          "name": {
+            "type": "string"
+          },
+          "private_key": {
+            "type": "string"
+          },
+          "preshared_key": {
+            "type": "string"
+          },
+          "DNS": {
+            "type": "string"
+          },
+          "allowed_ip": {
+            "type": "string"
+          },
+          "endpoint_allowed_ip": {
+            "type": "string"
+          },
+          "mtu": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1460
+          },
+          "keepalive": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "private_key",
+          "preshared_key",
+          "DNS",
+          "allowed_ip",
+          "endpoint_allowed_ip",
+          "mtu",
+          "keepalive"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "paths": {
+    "/api/getDashboardVersion": {
+      "get": {
+        "operationId": "API_getDashboardVersion",
+        "summary": "The panel's version, to a stranger too",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "message": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "data": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/getWireguardConfigurations": {
+      "get": {
+        "operationId": "API_getWireguardConfigurations",
+        "summary": "Every configuration",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "message": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Configuration"
+                      }
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/getWireguardConfigurationInfo": {
+      "get": {
+        "operationId": "API_getConfigurationInfo",
+        "summary": "A configuration with every peer in it, and those restricted",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "configurationInfo": {
+                              "$ref": "#/components/schemas/Configuration"
+                            },
+                            "configurationPeers": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/Peer"
+                              }
+                            },
+                            "configurationRestrictedPeers": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/Peer"
+                              }
+                            }
+                          },
+                          "required": [
+                            "configurationInfo",
+                            "configurationPeers",
+                            "configurationRestrictedPeers"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Refusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "configurationName",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ConfigurationName"
+            }
+          }
+        ]
+      }
+    },
+    "/api/getWireguardConfigurationRawFile": {
+      "get": {
+        "operationId": "API_GetWireguardConfigurationRawFile",
+        "summary": "A configuration's own file, read from the disk at the call",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "message": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string"
+                        },
+                        "content": {
+                          "type": "string",
+                          "description": "The tunnel's private key among it"
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "content"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such configuration (\"Please provide a valid configuration name\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "configurationName",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ConfigurationName"
+            }
+          }
+        ]
+      }
+    },
+    "/api/clients/allConfigurationsPeers": {
+      "get": {
+        "operationId": "API_Clients_AllConfigurationsPeers",
+        "summary": "The key and name of every peer that is not restricted, by configuration",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "message": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "$ref": "#/components/schemas/PublicKey"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/systemStatus": {
+      "get": {
+        "operationId": "API_SystemStatus",
+        "summary": "The host's readings",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "message": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "CPU": {
+                          "type": "object",
+                          "properties": {
+                            "cpu_percent": {
+                              "type": "number"
+                            },
+                            "cpu_percent_per_cpu": {
+                              "type": "array",
+                              "items": {
+                                "type": "number"
+                              }
+                            }
+                          },
+                          "required": [
+                            "cpu_percent",
+                            "cpu_percent_per_cpu"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "Memory": {
+                          "type": "object",
+                          "properties": {
+                            "VirtualMemory": {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "integer"
+                                },
+                                "available": {
+                                  "type": "integer"
+                                },
+                                "percent": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "available",
+                                "percent"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "SwapMemory": {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "integer"
+                                },
+                                "available": {
+                                  "type": "integer"
+                                },
+                                "percent": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "available",
+                                "percent"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "VirtualMemory",
+                            "SwapMemory"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "Disks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "total": {
+                                "type": "integer"
+                              },
+                              "used": {
+                                "type": "integer"
+                              },
+                              "free": {
+                                "type": "integer"
+                              },
+                              "percent": {
+                                "type": "number"
+                              },
+                              "mountPoint": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "total",
+                              "used",
+                              "free",
+                              "percent",
+                              "mountPoint"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "CPU",
+                        "Memory",
+                        "Disks"
+                      ],
+                      "additionalProperties": true
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/getDashboardConfiguration": {
+      "get": {
+        "operationId": "API_getDashboardConfiguration",
+        "summary": "The panel's settings, those of its database and e-mail among them",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "message": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "Server": {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "version"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "Peers": {
+                          "type": "object",
+                          "properties": {
+                            "remote_endpoint": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "remote_endpoint"
+                          ],
+                          "additionalProperties": true
+                        }
+                      },
+                      "required": [
+                        "Server",
+                        "Peers"
+                      ],
+                      "additionalProperties": true
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addPeers/{configName}": {
+      "post": {
+        "operationId": "API_addPeers",
+        "summary": "Make a peer: without keys the panel makes them, without an address it picks one of each subnet",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Peer"
+                          }
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Refusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "configName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ConfigurationName"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPeer"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/updatePeerSettings/{configName}": {
+      "post": {
+        "operationId": "API_updatePeerSettings",
+        "summary": "Change a peer that is not restricted: every field as it is to be",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "data": {
+                          "type": "null"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Refusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "configName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ConfigurationName"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeerSettings"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/resetPeerData/{configName}": {
+      "post": {
+        "operationId": "API_resetPeerData",
+        "summary": "Counters to zero; the peer is restricted and let in again for it, without a word on whether that worked",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "data": {
+                          "type": "null"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Refusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "configName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ConfigurationName"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/PublicKey"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "total",
+                      "receive",
+                      "sent"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/restrictPeers/{configName}": {
+      "post": {
+        "operationId": "API_restrictPeers",
+        "summary": "Shut peers out",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "data": {
+                          "type": "null"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Refusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused, or not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "configName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ConfigurationName"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "peers": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/PublicKey"
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "peers"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/allowAccessPeers/{configName}": {
+      "post": {
+        "operationId": "API_allowAccessPeers",
+        "summary": "Let restricted peers in",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "data": {
+                          "type": "null"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Refusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "configName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ConfigurationName"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "peers": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/PublicKey"
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "peers"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/deletePeers/{configName}": {
+      "post": {
+        "operationId": "API_deletePeers",
+        "summary": "Delete peers with their jobs; fails with a 500 page on one that is restricted or gone",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "data": {
+                          "type": "null"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Refusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused, or not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused, or not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "configName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ConfigurationName"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "peers": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/PublicKey"
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "peers"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/PeerScheduleJob": {
+      "post": {
+        "operationId": "API_savePeerScheduleJob",
+        "summary": "A new job on a peer that is not restricted",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Job"
+                          }
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Refusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused, or not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused, or not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused, or not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "JobID": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "Configuration": {
+                    "$ref": "#/components/schemas/ConfigurationName"
+                  },
+                  "Peer": {
+                    "$ref": "#/components/schemas/PublicKey"
+                  },
+                  "Field": {
+                    "$ref": "#/components/schemas/JobField"
+                  },
+                  "Operator": {
+                    "type": "string",
+                    "enum": [
+                      "eq",
+                      "neq",
+                      "lgt",
+                      "lst"
+                    ]
+                  },
+                  "Value": {
+                    "$ref": "#/components/schemas/JobValue"
+                  },
+                  "Action": {
+                    "type": "string",
+                    "enum": [
+                      "restrict",
+                      "delete",
+                      "reset_total_data_usage"
+                    ]
+                  }
+                },
+                "required": [
+                  "Configuration",
+                  "Peer",
+                  "Field",
+                  "Operator",
+                  "Value",
+                  "Action"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "API_updatePeerScheduleJob",
+        "summary": "Change a job",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Job"
+                          }
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Refusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused, or not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused, or not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "JobID": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "Configuration": {
+                    "$ref": "#/components/schemas/ConfigurationName"
+                  },
+                  "Peer": {
+                    "$ref": "#/components/schemas/PublicKey"
+                  },
+                  "Field": {
+                    "$ref": "#/components/schemas/JobField"
+                  },
+                  "Operator": {
+                    "type": "string",
+                    "enum": [
+                      "eq",
+                      "neq",
+                      "lgt",
+                      "lst"
+                    ]
+                  },
+                  "Value": {
+                    "$ref": "#/components/schemas/JobValue"
+                  },
+                  "Action": {
+                    "type": "string",
+                    "enum": [
+                      "restrict",
+                      "delete",
+                      "reset_total_data_usage"
+                    ]
+                  }
+                },
+                "required": [
+                  "JobID",
+                  "Configuration",
+                  "Peer",
+                  "Field",
+                  "Operator",
+                  "Value",
+                  "Action"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "API_deletePeerScheduleJob",
+        "summary": "End a job",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "data": {
+                          "type": "null"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Refusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused, or not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused, or not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "JobID": {
+                    "type": "string"
+                  },
+                  "Configuration": {
+                    "$ref": "#/components/schemas/ConfigurationName"
+                  },
+                  "Peer": {
+                    "$ref": "#/components/schemas/PublicKey"
+                  }
+                },
+                "required": [
+                  "JobID",
+                  "Configuration",
+                  "Peer"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/downloadPeer/{configName}": {
+      "get": {
+        "operationId": "API_downloadPeer",
+        "summary": "The file of a peer that is not restricted",
+        "security": [
+          {
+            "wg-dashboard-apikey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done — or refused: most refusals are a 200 whose status is false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "fileName": {
+                              "type": "string"
+                            },
+                            "file": {
+                              "type": "string"
+                            },
+                            "amneziaVPN": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "fileName",
+                            "file"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Refusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is wrong (\"API Key does not exist\"), or the panel takes none (\"Unauthorized access.\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "configName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ConfigurationName"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PublicKey"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

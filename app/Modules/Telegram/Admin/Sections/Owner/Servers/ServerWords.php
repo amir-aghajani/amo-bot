@@ -31,6 +31,9 @@ final class ServerWords
     /** A server sold whole, in a word (a row of the list, a check's verdict). */
     public const WHOLE = 'کل سرور';
 
+    /** What a server whose panel holds no client to a traffic limit (noQuota()) takes, on its page. */
+    public const NO_QUOTA = 'پنل این سرور حجم را محدود نمی‌کند: فقط پلن با حجم نامحدود روی آن فروخته و تمدید می‌شود و فقط سرویس با حجم نامحدود به آن منتقل می‌شود. این سرور حجم اضافه، اکانت تست و سرویس دلخواه ندارد.';
+
     /** A server whose panel sells fixed packages (sellsPackages()), in a word: what its page lists for sale. */
     public const PACKAGES = '📦 پکیج‌ها';
 
@@ -110,6 +113,17 @@ final class ServerWords
     }
 
     /**
+     * Whether the server's panel holds no client to a traffic limit (its capabilities' `no_quota`): its services are of
+     * unlimited traffic, and none is added to them.
+     *
+     * @param array<string, mixed> $server
+     */
+    public static function noQuota(array $server): bool
+    {
+        return Json::on(Json::part($server, 'capabilities'), 'no_quota');
+    }
+
+    /**
      * Whether the package server's panel adds days to a service (its capabilities' `add_days`): the one thing given to
      * its services on top.
      *
@@ -137,13 +151,7 @@ final class ServerWords
      */
     public static function linksUnneeded(Delivery $delivery): string
     {
-        return 'لازم نیست؛ «تحویل سرویس» این سرور «' . $delivery->label() . '» است و مشتری ' . self::linkless($delivery) . ' می‌گیرد';
-    }
-
-    /** What a customer gets of a server delivering no link. */
-    private static function linkless(Delivery $delivery): string
-    {
-        return $delivery->credentials() ? 'نام کاربری و رمز را' : 'کانفیگ‌ها را جدا';
+        return 'لازم نیست؛ «تحویل سرویس» این سرور «' . $delivery->label() . '» است و مشتری ' . ($delivery->credentials() ? 'نام کاربری و رمز را' : 'کانفیگ‌ها را جدا') . ' می‌گیرد';
     }
 
     /**
@@ -204,6 +212,23 @@ final class ServerWords
     }
 
     /**
+     * What a new server on connector `$driver` delivers until its owner chooses (Capabilities::$delivery): what its
+     * described form starts «تحویل سرویس» on; the link for a connector not described.
+     *
+     * @param array<string, mixed>|null $driver
+     */
+    private static function ownDelivery(?array $driver): Delivery
+    {
+        foreach (Json::rows($driver ?? [], 'fields') as $field) {
+            if (($field['name'] ?? null) === 'delivery') {
+                return Delivery::of($field['default'] ?? null);
+            }
+        }
+
+        return Delivery::Subscription;
+    }
+
+    /**
      * A server's connection as it stands (serverStatus()): `inactive` (switched off), `failed` (its last contact failed),
      * `active` (it answered), `pending` (not checked yet).
      *
@@ -245,15 +270,15 @@ final class ServerWords
     }
 
     /**
-     * What a connection test found (ProbeResult): a verdict line, the host's vitals, the inbounds on offer — or, on a
-     * connector without them (`$driver`, driver()), that the server is sold whole —, and whether subscription links are
-     * served — what the customer gets then —, with what to do in the connector's words when they are not, and that a
-     * server giving configs could deliver those instead; or, for a server delivering no link (`$delivery`, the form's
-     * draft or the server's; null: the link's), that it needs none. Whether it gives configs is the probe's own word on
-     * the server it tested (its `capabilities`), else `$configs` (the server's own), else its connector's (its traits'
-     * `configs`; unknown while it is not described): a server delivering configs that gives none is said to be unsellable
-     * so — and one delivering the username and password whose panel gives none (the probe's word, else `$credentials`).
-     * HTML lines; the panel's ProbeResult says the same.
+     * What a connection test found (ProbeResult): a verdict line, the host's vitals, the inbounds on offer (a package
+     * panel's packages with their terms) — or, on a server without them (the probe's word, else `$driver`'s: driver()),
+     * that it is sold whole —, and whether subscription links are served — what the customer gets then —, with what to do
+     * in the connector's words when they are not, and what it could deliver instead (ServerReadiness::instead()); or, for
+     * a server delivering no link (`$delivery`, the form's draft or the server's; null: the link's), that it needs none.
+     * Whether it gives configs, and the username and password, is the probe's own word on the server it tested (its
+     * `capabilities`), else `$configs` and `$credentials` (the server's own), else its connector's (its traits; unknown
+     * while it is not described): a server whose panel does not give what it delivers is said to be unsellable so. HTML
+     * lines; the panel's ProbeResult says the same.
      *
      * @param array<string, mixed> $probe
      * @param array<string, mixed>|null $driver
@@ -272,10 +297,13 @@ final class ServerWords
 
         $inbounds = is_array($probe['inbounds'] ?? null) ? array_values(array_filter($probe['inbounds'], is_array(...))) : null;
         $enabled = $inbounds === null ? 0 : count(array_filter($inbounds, static fn(array $inbound): bool => Json::on($inbound, 'enabled')));
+        // The probe's own word on the server it tested first, then its connector's.
+        $can = Json::part($probe, 'capabilities');
+        $noun = self::sellsPackages($probe) ? 'پکیج' : 'اینباند';
         $lines = ['✅ <b>اتصال برقرار شد</b> · ' . match (true) {
-            self::soldWhole($driver) => self::WHOLE . ' فروخته می‌شود',
-            $inbounds === null => 'اینباندها خوانده نشدند',
-            default => Fmt::number(count($inbounds)) . ' اینباند (' . Fmt::number($enabled) . ' فعال)',
+            is_bool($can['inbounds'] ?? null) ? !$can['inbounds'] : self::soldWhole($driver) => self::WHOLE . ' فروخته می‌شود',
+            $inbounds === null => "{$noun}‌ها خوانده نشدند",
+            default => Fmt::number(count($inbounds)) . " {$noun} (" . Fmt::number($enabled) . ' فعال)',
         }];
 
         $status = Json::object($probe, 'status');
@@ -289,28 +317,32 @@ final class ServerWords
             $lines[] = Fmt::ltr('CPU') . ': ' . $cpu . ' · ' . Fmt::ltr('RAM') . ': ' . $memory . ' · دیسک: ' . $disk;
         }
         foreach (array_slice($inbounds ?? [], 0, self::PROBE_INBOUNDS) as $inbound) {
-            $lines[] = (Json::on($inbound, 'enabled') ? '🟢 ' : '⏸ ') . Fmt::e(self::inboundName($inbound)) . ' · ' . self::protocol($inbound) . ' · ' . Fmt::number((int) ($inbound['client_count'] ?? 0)) . ' کلاینت';
+            // A package's terms in place of a protocol: what a plan sold on it must equal.
+            $terms = self::packageTerms($inbound);
+            $lines[] = (Json::on($inbound, 'enabled') ? '🟢 ' : '⏸ ') . Fmt::e(self::inboundName($inbound)) . ' · '
+                . ($terms !== '' ? $terms : self::protocol($inbound) . ' · ' . Fmt::number((int) ($inbound['client_count'] ?? 0)) . ' کلاینت');
         }
         if ($inbounds !== null && count($inbounds) > self::PROBE_INBOUNDS) {
-            $lines[] = 'و ' . Fmt::number(count($inbounds) - self::PROBE_INBOUNDS) . ' اینباند دیگر…';
+            $lines[] = 'و ' . Fmt::number(count($inbounds) - self::PROBE_INBOUNDS) . " {$noun} دیگر…";
         }
         $advice = self::noLinks($driver);
-        $probed = Json::part($probe, 'capabilities')['configs'] ?? null;
-        $givesConfigs = is_bool($probed) ? $probed : $configs ?? ($driver === null ? null : Json::on(Json::part($driver, 'traits'), 'configs'));
-        $givesCredentials = is_array($probe['capabilities'] ?? null) ? self::givesCredentials($probe) : $credentials;
+        $traits = $driver === null ? null : Json::part($driver, 'traits');
+        $givesConfigs = is_bool($can['configs'] ?? null) ? $can['configs'] : $configs ?? ($traits === null ? null : Json::on($traits, 'configs'));
+        $givesCredentials = $can !== [] ? self::givesCredentials($probe) : $credentials ?? ($traits === null ? null : Json::on($traits, 'credentials'));
+        $instead = ServerReadiness::instead(self::ownDelivery($driver), $givesConfigs === true, $givesCredentials === true);
         $lines[] = match (true) {
             $delivery !== null && $delivery->configs() && $givesConfigs === false => '⚠️ پنل این سرور کانفیگ نمی‌دهد و با «تحویل سرویس» «' . Fmt::e($delivery->label()) . '» قابل فروش نیست.',
-            $delivery !== null && $delivery->credentials() && $givesCredentials === false => '⚠️ پنل این سرور نام کاربری و رمز نمی‌دهد و با «تحویل سرویس» «' . Fmt::e($delivery->label()) . '» قابل فروش نیست.',
-            $delivery !== null && !$delivery->link() => ($delivery->credentials() ? '🔐 ' : '📄 ') . Fmt::e('«تحویل سرویس» این سرور «' . $delivery->label() . '» است: مشتری ' . self::linkless($delivery) . ' می‌گیرد و لینک اشتراک لازم نیست.'),
+            $delivery !== null && $delivery->credentials() && $givesCredentials === false => '⚠️ پنل این سرور نام کاربری و رمز مشتری را نمی‌دهد و با «تحویل سرویس» «' . Fmt::e($delivery->label()) . '» قابل فروش نیست.',
+            $delivery !== null && !$delivery->link() => ($delivery->credentials() ? '🔐 مشتری نام کاربری و رمز را می‌گیرد' : '📄 مشتری کانفیگ‌های کلاینت را جدا می‌گیرد') . '؛ لینک اشتراک لازم نیست.',
             ($probe['serves_subscriptions'] ?? null) === true => "سرور اشتراک (\u{2068}Subscription\u{2069}) پنل فعال است؛ مشتری " . match ($delivery) {
-                Delivery::Both => 'لینک اشتراک و کانفیگ‌ها را',
-                Delivery::SubscriptionCredentials => 'لینک اشتراک و نام کاربری و رمز را',
+                Delivery::Both => 'لینک اشتراک و کانفیگ‌ها',
+                Delivery::SubscriptionCredentials => 'لینک اشتراک و نام کاربری و رمز',
                 default => 'لینک اشتراک',
-            } . ' می‌گیرد.',
+            } . ' را می‌گیرد.',
             Json::on($probe, 'subscription_probed') => '⚠️ لینک اشتراک برای مشتریان ساخته نمی‌شود و این سرور قابل فروش نیست.'
                 . ($advice !== null ? ' ' . Fmt::e($advice) : '')
-                // Another way to sell, where the server gives configs: «تحویل سرویس».
-                . ($givesConfigs === true ? ' به جای آن می‌توانید «تحویل سرویس» را «کانفیگ» کنید.' : ''),
+                // Another way to sell, with what the server gives besides: «تحویل سرویس».
+                . ($instead !== null ? " به جای آن می‌توانید «تحویل سرویس» را {$instead} کنید." : ''),
             default => "⚠️ وضعیت سرور اشتراک (\u{2068}Subscription\u{2069}) مشخص نشد؛ سرور را دوباره بررسی کنید.",
         };
 

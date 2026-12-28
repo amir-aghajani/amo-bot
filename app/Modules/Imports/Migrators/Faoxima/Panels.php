@@ -25,9 +25,10 @@ final class Panels
     use LinePanels;
 
     /**
-     * The connector each kind is added through (PanelDriver::key()); null for a kind none speaks to yet. Rebecca, Marzban's
-     * descendant, is signed in to with the `rk_…` API key Faoxima kept (`api_key`), Remnawave with its API token
-     * (`remna_api_token`).
+     * The connector each kind is added through (PanelDriver::key()); null for a kind that does not come: one the shop has
+     * a connector for but the import does not read yet (LinePanels::NOT_BROUGHT), or one none speaks to — `guard` among
+     * them, the older GuardCore. Rebecca, Marzban's descendant, is signed in to with the `rk_…` API key Faoxima kept
+     * (`api_key`), Remnawave with its API token (`remna_api_token`).
      */
     private const DRIVERS = [
         'marzban' => 'marzban',

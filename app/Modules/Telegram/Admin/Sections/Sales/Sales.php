@@ -432,9 +432,10 @@ final class Sales
      * The servers a services screen picks from — to narrow the list by, or to move a service to —, read as the seat's
      * panel reads them: the owner's seat every server with its running services, an agent's the shop's as the plan form
      * offers them. Each with why nothing can be moved onto it now (null when it can), and whether its panel sells fixed
-     * packages (`packages`: nothing is moved onto it, nor traffic added to its services).
+     * packages (`packages`: nothing is moved onto it, nor traffic added to its services) or holds no traffic limit
+     * (`no_quota`: only a service of unlimited traffic is moved onto it).
      *
-     * @return list<array{id: int, name: string, reason: string|null, active: int|null, packages: bool}>
+     * @return list<array{id: int, name: string, reason: string|null, active: int|null, packages: bool, no_quota: bool}>
      * @throws ApiRefusal
      */
     public static function servers(Admin $admin): array
@@ -450,6 +451,7 @@ final class Sales
             'active' => $owner && is_numeric(Json::part($server, 'counts')['active_subscriptions'] ?? null) ? (int) Json::part($server, 'counts')['active_subscriptions'] : null,
             // The owner's rows say it among their capabilities, the plan form's in a word of their own.
             'packages' => Json::on($owner ? Json::part($server, 'capabilities') : $server, $owner ? 'packages' : 'sells_packages'),
+            'no_quota' => Json::on($owner ? Json::part($server, 'capabilities') : $server, 'no_quota'),
         ], $servers);
     }
 
@@ -472,7 +474,8 @@ final class Sales
     /**
      * The servers a service (or several) may be moved to, as a picker's buttons — each to `$screen`'s `$action` with
      * `$args` and the server's id, its running services beside it —, and the lines of those that cannot take one now,
-     * with the server's reason (a package server's: nothing is moved onto one); the servers in `$skip` (where they are
+     * with the server's reason (a package server's: nothing is moved onto one); one that takes only services of unlimited
+     * traffic (`no_quota`) says so on its button; the servers in `$skip` (where they are
      * already) left out.
      *
      * @param list<int> $skip
@@ -494,7 +497,7 @@ final class Sales
 
                 continue;
             }
-            $choices[] = Button::to(Icons::SERVERS . ' ' . $server['name'] . ($server['active'] !== null ? ' · ' . Fmt::number($server['active']) . ' فعال' : ''), $screen, $action, ...[...$args, $server['id']]);
+            $choices[] = Button::to(Icons::SERVERS . ' ' . $server['name'] . ($server['active'] !== null ? ' · ' . Fmt::number($server['active']) . ' فعال' : '') . ($server['no_quota'] ? ' · فقط حجم نامحدود' : ''), $screen, $action, ...[...$args, $server['id']]);
         }
 
         return [$choices, $closed];

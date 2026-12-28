@@ -19,8 +19,8 @@ A server's page ([Servers](Servers.md#a-servers-page)) has the card «اکانت
 |---|---|
 | «اکانت تست روی این سرور» | Off at first. On, customers may take a test on this server while the shop's switch is on too; its hint links to «اکانت تست › تنظیمات», where that switch is |
 | «حجم (مگابایت)» | A test's traffic, 1 to 102400 MB; 500 by default |
-| «مدت (ساعت)» | A test's term, 1 to 720 hours; 24 by default. On a Hiddify Manager server it rounds up to the end of its last day — or, counted from the first connection, to the rest of the day it first connects and whole days after it —, and on an S-UI, F-UI or W-UI server a term counted from the first connection rounds up to whole days ([Servers](Servers.md#the-connectors)) |
-| «شروع از اولین اتصال» | On at first: the hours count from the customer's first connection. Off: from the moment the test is made — a fixed deadline, whether they connect or not |
+| «مدت (ساعت)» | A test's term, 1 to 720 hours; 24 by default. On a Hiddify Manager server it rounds up to the end of its last day — or, counted from the first connection, to the rest of the day it first connects and whole days after it —, on an Eylandoo or X-Panel server a test ends at a midnight, never early, and one counted from the first connection has whole days, and on an S-UI, F-UI or W-UI server a term counted from the first connection rounds up to whole days ([Servers](Servers.md#the-connectors)) |
+| «شروع از اولین اتصال» | On at first: the hours count from the customer's first connection. Off: from the moment the test is made — a fixed deadline, whether they connect or not. Remnawave, Zagros, WGDashboard and IBSng hold no such term: on their servers the hours count from the moment the test is made, whatever this switch says ([Plans](Plans.md#the-term-starts-at-the-first-connection)) |
 
 Servers belong to the installation, so **every shop's tests on a server get these terms**, an agent's too. An agent
 cannot change them: their tests page shows them, read-only. A change applies to the tests made from then on; a test
@@ -29,9 +29,13 @@ given keeps the terms it was made with.
 A server gives a test only while it could take a sale too: switched on, able to hand over what it delivers (checked
 and serving subscription links, or giving configs or a username and password), with room left in its «ظرفیت» and, on a
 panel with inbounds, an inbound marked «فروش» ([whether it can sell](Servers.md#whether-it-can-sell)). In an agent's shop
-the agent's traffic must also hold one test's ([below](#agents-shops)). A server that sells packages never gives one — a test's terms are the shop's, which
-its panel never takes ([Servers](Servers.md#a-server-that-sells-packages)): its card says «این سرور پکیجی است؛ اکانت
-تست روی آن ساخته نمی‌شود.», and switching tests on there is refused with those words.
+the agent's traffic must also hold one test's ([below](#agents-shops)). A server that sells packages never gives one — a
+test's terms are the shop's, which its panel never takes ([Servers](Servers.md#a-server-that-sells-packages)): its card
+says «این سرور پکیجی است؛ اکانت تست روی آن ساخته نمی‌شود.», and switching tests on there is refused with those words. Nor
+does a server whose panel holds no traffic limit (wg-easy, or a «پنل سفارشی» whose recipe [does not send
+it](Custom-Panel.md#a-traffic-limit-on-the-panel)), since a test always has one
+([Servers](Servers.md#a-server-whose-panel-holds-no-traffic-limit)): switching tests on there is refused with «پنل این
+سرور حجم را محدود نمی‌کند؛ اکانت تست همیشه حجم محدود دارد، پس روی آن ساخته نمی‌شود.»
 
 ### The shop's rules
 

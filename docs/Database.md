@@ -232,9 +232,11 @@ What every supported database takes, measured on MySQL and MariaDB. `tests/Unit/
     opened, a review. The key is unique in its shop with the customer who sent it (0 for support or a guest), beside a
     digest of what was asked, whether it is `doing`, `done` or `unsure`, and what it came to; kept a week, in no backup.
 - **What is on its way out** is written down before it goes, so a process that dies in between leaves a trace: a change of
-  a service, or the client a sale is about to make, on its order (`orders.sending`), a gift of days or traffic and every prize
-  of the wheel and the draw — and a free test's client, as kind `test` with `subscription_id` 0 — in `kept_gifts`, whose rows no backup holds and a
-  restore empties ([Internals: services](Internals-Services.md#gifts-on-their-way)).
+  a service, or the client a sale is about to make, on its order (`orders.sending`), a gift of days or traffic and every
+  prize of the wheel and the draw — and a free test's client, as kind `test` with `subscription_id` 0 — in `kept_gifts`,
+  whose rows no backup holds and a restore empties ([Internals: services](Internals-Services.md#gifts-on-their-way)). A
+  queued period being begun is kept there too, as kind `period`, one a service: whether its counters were emptied
+  already.
 - **Shops**: every row of a shop carries `bot_id` and its model the `BelongsToBot` scope; servers, grants, the exchange
   rates and the agency's tables belong to the installation as a whole — see
   [Architecture](Architecture.md#many-bots-one-database).

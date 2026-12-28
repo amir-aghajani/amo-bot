@@ -406,7 +406,9 @@ final class PlanService
      * from this shop —, and the categories to file the plan under. A server whose panel has no inbounds is `sold_whole`;
      * one that sells fixed packages is `sells_packages`, its inbounds those packages (each with its `package`); one whose
      * panel switches a client off and on `switches` (a usage plan is sold only there, on no package server); one whose
-     * panel holds a service to its devices `limits_devices`; one whose connector this install lacks `connector_missing`.
+     * panel holds no client to a traffic limit is `no_quota` (said only then: a plan with a limit is not sold there); one
+     * whose panel holds a service to its devices `limits_devices`; one whose connector this install lacks
+     * `connector_missing`.
      *
      * @return array<string, mixed>
      */
@@ -426,7 +428,7 @@ final class PlanService
                 'switches' => $this->providers->capabilities($server)->switches,
                 'inbounds' => $server->inbounds->map(self::presentInbound(...))->values()->all(),
                 'unsellable_reason' => $this->selector->problem($server),
-            ])->values()->all(),
+            ] + ($this->providers->holdsQuota($server) ? [] : ['no_quota' => true]))->values()->all(),
         ];
     }
 
@@ -1381,7 +1383,8 @@ final class PlanService
      * stays (nothing is sold on it). On a server that sells fixed packages the entry picks exactly one package, on sale,
      * whose traffic, term and devices are the plan's `$terms` (ServerSelector::matches(); not judged while those are
      * refused themselves). A usage plan (`$usage`) is on no package server, nor on one whose panel does not switch a
-     * client off and on (Capabilities::$switches: a connector this install lacks says nothing).
+     * client off and on (Capabilities::$switches: a connector this install lacks says nothing); one with a traffic limit
+     * (`$terms`) on none whose panel holds no client to it (Capabilities::$quota).
      *
      * @param array<string, list<string>> $errors
      * @return list<array{server_id: int, all_inbounds: bool, inbound_ids: list<int>}>
@@ -1419,6 +1422,10 @@ final class PlanService
             $packages = $this->providers->sellsPackages($server);
             if ($usage && ($packages || !$this->providers->capabilities($server)->switches)) {
                 $errors['servers'][] = sprintf('«%s»: %s', $server->name, $packages ? self::USAGE_NO_PACKAGES : ServerSelector::USAGE_NO_SWITCH);
+                continue;
+            }
+            if ($terms !== null && $terms->bytes > 0 && !$this->providers->holdsQuota($server)) {
+                $errors['servers'][] = "«{$server->name}»: " . ServerSelector::NO_QUOTA;
                 continue;
             }
             if ($packages && $all) {

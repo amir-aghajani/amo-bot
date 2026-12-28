@@ -566,7 +566,7 @@ final class MirzaBotMigratorTest extends TestCase
             new LeftBehind('ربات‌های نمایندگی', 1),
             new LeftBehind(self::RESELLER_WALLETS, 2),
             new LeftBehind('کانفیگ‌های فروش دستی', 1),
-            new LeftBehind('سرویس‌های پنل‌هایی که این فروشگاه کانکتورشان را ندارد', 1),
+            new LeftBehind('سرویس‌های پنل‌هایی که انتقال هنوز آن‌ها را نمی‌آورد', 1),
             new LeftBehind('سرویس‌های پنل‌هایی که در ربات قبلی حذف شده بودند', 1),
             new LeftBehind('تنظیمات محصول‌ها (محدودیت دستگاهی که پنل‌هایش جدا داشتند، فقط برای مشتری تازه، ریست دوره‌ای حجم)', 2),
             new LeftBehind('تاریخچه استفاده از کدهای تخفیف و هدیه (سقف استفاده هر مشتری از نو شمرده می‌شود)', 2),
@@ -712,7 +712,7 @@ final class MirzaBotMigratorTest extends TestCase
             $panels['هیدیفای']->connection,
             'Hiddify on the admin\'s UUID MirzaBot kept in `secret_code`, at its admin path; the links MirzaBot gave',
         );
-        self::assertSame([[], 'این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.', false], [$panels['مرزنشین']->connection, $panels['مرزنشین']->unsupported, $panels['مرزنشین']->addable()]);
+        self::assertSame([[], 'انتقال هنوز این نوع پنل را نمی‌آورد؛ برای فروش روی آن، خودتان سرورش را در «سرورها» اضافه کنید.', false], [$panels['مرزنشین']->connection, $panels['مرزنشین']->unsupported, $panels['مرزنشین']->addable()]);
         self::assertSame([[], null, false], [$panels['بی‌رمز']->connection, $panels['بی‌رمز']->unsupported, $panels['بی‌رمز']->addable()], 'a connector, nothing to sign in with: mapped to a server, never added');
 
         // Every connection is what its connector's own form takes, as the servers screen would send it.
@@ -1016,7 +1016,7 @@ final class MirzaBotMigratorTest extends TestCase
         self::assertSame(['base_url' => 'https://nx.example.com:28431/secret-path', 'auth_mode' => 'token', 'api_token' => $nxToken] + $options + ['subscription_url' => '', 'proxy_enabled' => false], $panels['نکسورا']->connection);
         self::assertSame(['base_url' => 'https://sui.example.com:2095/app', 'auth_mode' => 'token', 'api_token' => $suiToken] + $options + ['subscription_url' => '', 'proxy_enabled' => false], $panels['اس‌یوآی']->connection);
         self::assertSame([[], false], [$panels['اس‌یوآی بی‌توکن']->connection, $panels['اس‌یوآی بی‌توکن']->addable()], 'a username without a token: MirzaBot reached S-UI by its token alone');
-        self::assertSame('این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.', $panels['وایرگارد']->unsupported);
+        self::assertStringContainsString('«سرورها»', (string) $panels['وایرگارد']->unsupported, 'WGDashboard, which the shop has a connector for: added by hand');
 
         $connectors = $this->service(ProviderRegistry::class);
         foreach (array_filter($panels, static fn(ImportedPanel $panel): bool => $panel->addable()) as $panel) {

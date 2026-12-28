@@ -103,4 +103,25 @@ final class ProviderExceptionTest extends TestCase
 
         self::assertSame(['id' => 1], ProviderException::readBefore(static fn(): array => ['id' => 1]));
     }
+
+    /** What follows a write the panel took — the read of what it left — and times out leaves the write standing. */
+    public function testAFailureOfWhatFollowsAWriteSaysTheWriteMayStand(): void
+    {
+        foreach ([
+            'a timeout' => new ConnectionException(ConnectionFailure::Timeout, 'Operation timed out'),
+            "a proxy's gateway timeout" => new UnexpectedResponseException(504, 'Gateway Time-out'),
+            'a read marked as made before a write' => (new UnexpectedResponseException(502, 'Bad Gateway'))->beforeWrite(),
+        ] as $case => $failure) {
+            $thrown = null;
+            try {
+                ProviderException::afterwards(static fn(): array => throw $failure);
+            } catch (ProviderException $e) {
+                $thrown = $e;
+            }
+            self::assertSame($failure, $thrown, "{$case}: as it came");
+            self::assertTrue($failure->mayHaveBeenDone(), $case);
+        }
+
+        self::assertSame(['id' => 1], ProviderException::afterwards(static fn(): array => ['id' => 1]));
+    }
 }

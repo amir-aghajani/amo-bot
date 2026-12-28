@@ -73,7 +73,7 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
 | `plan` | the plan it was sold or last renewed on — a renewal onto another plan puts it on that one; `null` for a free test, for one added by its link or built by the customer until it is renewed on a plan |
 | `server` | where it is («لوکیشن») |
 | `link` | the subscription link the customer adds to their app — show it with a copy button and a QR code, the site's own or the shop's card ([the QR card](#the-qr-card)); `null` when its server hands over no link (`delivery` `configs` or `credentials`), none is known, or once `deleted` — show no link section then |
-| `configs` | the client's configs its server hands over, each a link of its own (`vless://…`, `vmess://…`, `trojan://…` …) as its server's panel gave them when last read — show each with a copy button, its name (the decoded `#…` after it, or a vmess config's `ps`) over it, and its QR card ([the QR card](#the-qr-card)); `null` when its server hands over none (`delivery` `subscription`, `credentials` or `subscription_credentials` — the configs inside a link are never here: `configs_inside_link`), when they were never read, or once `deleted` — handed over (`configs_offered` true, `configs_inside_link` false) and `null`, say they are not available now, and read the service again ([reading a service now](#reading-a-service-now)); `[]` when the panel gave none |
+| `configs` | the client's configs its server hands over, each a link of its own (`vless://…`, `vmess://…`, `trojan://…` …) as its server's panel gave them when last read — or, one that starts with `conf://`, a file ([configs that are files](#configs-that-are-files)) — show each link with a copy button, its name (the decoded `#…` after it, or a vmess config's `ps`) over it, and its QR card ([the QR card](#the-qr-card)); `null` when its server hands over none (`delivery` `subscription`, `credentials` or `subscription_credentials` — the configs inside a link are never here: `configs_inside_link`), when they were never read, or once `deleted` — handed over (`configs_offered` true, `configs_inside_link` false) and `null`, say they are not available now, and read the service again ([reading a service now](#reading-a-service-now)); `[]` when the panel gave none |
 | `configs_offered` | whether the customer can open the service's configs one by one, each with its own link and QR card ([a service's configs one by one](#a-services-configs-one-by-one)): the ones its server hands over (`configs`), or the ones inside its link (`configs_inside_link`). False for a service whose server hands over only a username and password, or a link whose configs are not opened — the owner switched «کانفیگ‌های داخل لینک» off, its panel gives no configs, or the service does not run (`active` alone opens them) —, and once `deleted` |
 | `configs_inside_link` | whether those are the configs inside its subscription link: its server hands over the link and no configs with «کانفیگ‌های داخل لینک» on ([the configs inside the link](Servers.md#the-configs-inside-the-link)), its panel gives configs, and the service is `active` with its `link` known (never true while `configs_offered` is false). They are not in `configs`: `GET …/configs` reads them from its server when the customer asks — show a button for them, never load them with the page |
 | `credentials` | the `username` and `password` the customer signs in with — an SSH or OpenVPN account, an app's login — as last read from its server: show each with a copy button on the service's page alone, never in a notice or a log; `null` when its server hands over none (`delivery` neither `credentials` nor `subscription_credentials`), none was read yet — say they are not available now, and read the service again ([reading a service now](#reading-a-service-now)) —, or once `deleted`. A half the panel does not give is `null` |
@@ -90,7 +90,7 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
 | `renewal_window` | whether the shop lets it be renewed yet («آستانه مجاز تمدید»): `open`, and while it is not, what opens it — `opens_at`, `days_before` (a service whose clock waits for its first connection), `traffic_percent` — whichever comes first; none of them, its end. It counts on the period in use — the days to its end, the share of its traffic left —; a renewal ahead counts for neither. Keep the renewal button and say from when ([a renewal](Store-API-Buying.md#a-renewal)) |
 | `early_renewal` | what renewing it early brings, and until when — `{ until, gifts }`, `null` for nothing ([renewing early](#renewing-early)) |
 | `devices` | how many devices may use it at once (its IP limit); `0` no limit. Extra devices raise it until the period in use ends; a renewal brings its plan's limit — once that period ends, for a running service renewed by `extend` or `reset_traffic`, else at once ([the renewal's `devices`](Store-API-Buying.md#a-renewal)) |
-| `extras` | `traffic`, `time` and `devices`: whether extra traffic, extra time, and extra devices may be bought for it now ([extra traffic, time and devices](Store-API-Buying.md#extra-traffic-time-and-devices)) — the shop sells it, and the service can take it: traffic while it has a quota and its time has not run out, time while it has a term and its traffic has not run out, devices while it has a device limit, neither its time nor its traffic has run out and its server enforces the limit (not on Marzban, PasarGuard, Hiddify Manager, S-UI, F-UI or Guard). On a server that sells packages never traffic or devices, and time only where its panel adds days |
+| `extras` | `traffic`, `time` and `devices`: whether extra traffic, extra time, and extra devices may be bought for it now ([extra traffic, time and devices](Store-API-Buying.md#extra-traffic-time-and-devices)) — the shop sells it, and the service can take it: traffic while it has a quota and its time has not run out, time while it has a term and its traffic has not run out, devices while it has a device limit, neither its time nor its traffic has run out and its server enforces the limit (not on Marzban, PasarGuard, Hiddify Manager, S-UI, F-UI, Guard, Marzneshin, WGDashboard or wg-easy, nor on a custom panel whose recipe keeps none; on Eylandoo a limit above 99, and on IBSng one above 254, is no limit). On a server that sells packages never traffic or devices, and time only where its panel adds days |
 | `link_rotation` | its link may be changed now ([a new link](#a-new-link)): it runs, and its server can give it a new one |
 | `next_period` | a renewal's traffic queued behind the period in use: when that period ends, and the most that is left then ([a renewal](Store-API-Buying.md#a-renewal)); `null` for none — a renewal whose traffic counted at once (the shop carries unused traffic over, `reset_traffic`) queues none |
 | `next_devices` | a renewal's device limit queued behind the period in use: `from` when (that period's end) and how many `devices` then (`0` no limit) — say "from … N devices" beside `devices`; `null` while the limit stays as it is |
@@ -287,6 +287,28 @@ and after a new link ([a new link](#a-new-link)). The mini app's preview, which 
 customers ([Preview](Mini-App.md#preview)), gets the list last read: it asks no server and spends none of the
 customer's reads.
 
+### Configs that are files
+
+An entry of a service's `configs` (in the service itself and in `GET /subscriptions/{id}/configs`) is usually a link to
+copy. One that starts with `conf://` is a file, a WireGuard or AmneziaWG `.conf`, on one line: `conf://<the file's
+text>#<the file's name>`. The text is UTF-8 in URL-safe base64 without padding; the name is percent-encoded and safe to
+save under: Latin letters, digits and `_ . = + -`, at most 15 of them, then always `.conf`, as WireGuard's apps take it.
+Read the scheme in either case. Never show or copy the line itself. Decode it and offer the text as a download under
+that name, the QR code of the text, and the text to copy: `GET /subscriptions/{id}/qr?config=N` already draws the text's
+QR code for such an entry, and answers `503` when the text is longer than 450 bytes: a phone could not read its code, so
+offer the download and the text alone. Leave these entries out of anything that copies all the configs at once. The text
+holds the customer's private key, so do not log it or put it in an address.
+
+```js
+function configFile(config) {
+  const parts = /^conf:\/\/([A-Za-z0-9_-]+)(?:#(\S*))?$/i.exec(config)
+  if (!parts) return null // a link
+  const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+  const bytes = Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')), (c) => c.charCodeAt(0))
+  return { name: decodeURIComponent(parts[2] || 'config.conf'), text: new TextDecoder().decode(bytes) }
+}
+```
+
 ## The QR card
 
 `GET /subscriptions/{id}/qr` answers the service's QR card — its link as a QR code on the shop's background picture, the
@@ -300,13 +322,15 @@ it — no GD, or a background it cannot read —: show the link to copy instead.
 `GET /subscriptions/{id}/qr?config=N` draws the card of one of the service's configs in place of the link's: `N` is its
 place, counted from 0, in the configs the customer opened — `configs` where its server hands them over, else the list
 last read for the service ([a service's configs one by one](#a-services-configs-one-by-one)) —, a card per config,
-drawn only when asked. Its `503`s are two:
+drawn only when asked. Its `503`s are of two kinds:
 
 - under `config` (`errors.config`), `این کانفیگ در کانفیگ‌های فعلی سرویس نیست؛ کانفیگ‌ها را دوباره بگیرید.`: no
   config at `N` now — the list read again since (in the bot too), a new link, configs the service offers no more, or
   `N` no whole number: read the configs again, and never offer the one shown, which may no longer work;
 - with no field, `تصویر QR این کانفیگ ساخته نشد؛ خود کانفیگ را کپی کنید.`: the server cannot draw it — a config too long
-  for a QR code —: show the config to copy instead.
+  for a QR code —: show the config to copy instead. For a config that is a file, its text over 450 bytes, it is
+  `تصویر QR این فایل کانفیگ ساخته نشد؛ به جای آن از خود فایل یا متن آن استفاده کنید.`: offer the file to download and
+  its text to copy, never the `conf://` line ([configs that are files](#configs-that-are-files)).
 
 A `404` once the service is `deleted`.
 
@@ -380,7 +404,7 @@ admin switches it on.
 
 `link` is what the customer pasted, up to 2000 characters: a subscription link (`https://…/sub/…`, through any domain)
 or one of the service's configs (`vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://` or `hy2://`,
-`tuic://`), alone or among other words. Its links are read together, five at most.
+`tuic://`, `ssh://`), alone or among other words. Its links are read together, five at most.
 
 The answer is `201` with `{ "subscription": … }`, the service as [services](#services) shows it: `claimed_at` set,
 `plan` `null`, and on a server that delivers configs, the configs read as it was added. The first customer to send it

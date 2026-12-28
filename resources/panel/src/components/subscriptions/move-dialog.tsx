@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { SubscriptionRow } from '@/lib/api-types'
 import { isolate } from '@/lib/direction'
 import { formatNumber } from '@/lib/format'
+import { NO_QUOTA_MOVE } from '@/lib/quota'
 
 interface MoveDialogProps {
   /** The services to move — one from its details window, or the list's selection; null when closed. */
@@ -58,6 +59,9 @@ function MoveBody({ subscriptions, batch, servers: readServers, onClose }: { sub
   const inactive = staying.filter((s) => s.status !== 'active').length
   const packaged = staying.length - inactive
   const already = movable.length - queue.length
+  // Those with a traffic limit stay off a server whose panel holds none: it is no target when all of them have one.
+  const limited = movable.filter((s) => s.traffic.limit > 0).length
+  const onlyUnlimited = (servers.data ?? []).some((server) => server.noQuota && String(server.id) === batch.target)
   // A server every service is on already is no target — but one whose last move was cut short may be made anew there.
   const cutShort = movable.filter((s) => s.move_cut_short)
   const options = (servers.data ?? []).filter((server) => !movable.every((s) => s.server.id === server.id) || cutShort.some((s) => s.server.id === server.id))
@@ -80,6 +84,7 @@ function MoveBody({ subscriptions, batch, servers: readServers, onClose }: { sub
         {inactive > 0 && <p>{formatNumber(inactive)} سرویس انتخاب‌شده فعال نیست و منتقل نمی‌شود.</p>}
         {packaged > 0 && <p>{formatNumber(packaged)} سرویس انتخاب‌شده روی سرور پکیجی است و منتقل نمی‌شود.</p>}
         {already > 0 && <p>{formatNumber(already)} سرویس از قبل روی این سرور است.</p>}
+        {onlyUnlimited && limited > 0 && <p>پنل سرور مقصد حجم را محدود نمی‌کند؛ {formatNumber(limited)} سرویس حجم‌دار از این انتخاب به آن منتقل نمی‌شود.</p>}
       </div>
 
       {cutShort.length > 0 && !started && (
@@ -99,8 +104,9 @@ function MoveBody({ subscriptions, batch, servers: readServers, onClose }: { sub
             </SelectTrigger>
             <SelectContent>
               {options.map((server) => {
-                // A server that cannot take a service now shows the server's reason; one selling fixed packages takes none moved.
-                const refused = server.unsellable_reason ?? (server.packages ? NO_MOVE_TO_PACKAGES : null)
+                // A server that cannot take a service now shows the server's reason; one selling fixed packages takes none moved,
+                // one whose panel holds no traffic limit none that has one.
+                const refused = server.unsellable_reason ?? (server.packages ? NO_MOVE_TO_PACKAGES : server.noQuota && limited > 0 && limited === movable.length ? NO_QUOTA_MOVE : null)
                 return (
                   <SelectItem
                     key={server.id}
@@ -146,7 +152,10 @@ function MoveBody({ subscriptions, batch, servers: readServers, onClose }: { sub
       {/* Why is on the service's own line; here, what it meant for the rest. */}
       {batch.stopped && (
         <Callout tone="danger" icon={CircleSlash}>
-          انتقال بعد از خطای <bdi dir="ltr">{batch.stopped.name}</bdi> متوقف شد: سرویس‌های بعدی هم به همین دلیل منتقل نمی‌شدند.
+          انتقال بعد از خطای <bdi dir="ltr">{batch.stopped.subscription.name}</bdi> متوقف شد:{' '}
+          {batch.stopped.by === 'leave'
+            ? `سرور «${isolate(batch.stopped.subscription.server.name)}» جواب می‌دهد، پس بقیه سرویس‌هایش هم بدون حذف از آن منتقل نمی‌شوند. برای سرویس‌های باقی‌مانده، انتقال را دوباره شروع کنید.`
+            : 'سرویس‌های بعدی هم به همین دلیل منتقل نمی‌شدند.'}
         </Callout>
       )}
       {batch.unknown && (

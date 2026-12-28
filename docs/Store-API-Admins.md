@@ -240,11 +240,13 @@ sends `ids` as the rows' ids, JSON numbers: an empty list is a `422` on `ids` (`
 one that is not a row's id — a text, a boolean, a list (`یکی از شناسه‌ها درست نیست؛ صفحه را دوباره باز کنید.`).
 
 A client is left on its panel (a service deleted from the shop alone, a move without deleting the old client) only
-while that panel does not answer: a `422` on `status` otherwise (`پنل سرور «…» در دسترس است؛ …`). What the admins ask of
-the VPN panels — a service read, switched, moved, given days, deleted — is held to 60 operations a minute in the shop,
-theirs together (in an agent's shop, with the agent's own), then a `429` with its wait
-(`درخواست‌های زیادی به پنل سرورها فرستاده‌اید؛ …`); and a panel's failure — an operation it refused, the reason an order's
-delivery failed — reads to them as a short word, never the owner's diagnosis.
+while that panel does not answer: otherwise a `422` (`پنل سرور «…» در دسترس است؛ …`), on `leave_previous` for a move and
+on `status` for a delete. What the admins ask of the VPN panels — a service read, switched, moved, given days, deleted —
+is held to 60 operations a minute in the shop, theirs together (in an agent's shop, with the agent's own), then a `429`
+with its wait (`درخواست‌های زیادی به پنل سرورها فرستاده‌اید؛ …`); and a panel's failure — an operation it refused, the
+reason an order's delivery failed — reads to them as a short word, never the owner's diagnosis. Moving several services,
+stop at a refusal on `server_id` (the target takes none) or on `leave_previous`; one on `status` is that service's own:
+go on with the next.
 
 ## What the shop keeps of it
 

@@ -11,6 +11,293 @@ While a version is being made its changes collect under **Unreleased**; releasin
 
 ## Unreleased
 
+## Version 0.14.0
+
+**If you sell traffic on a «پنل سفارشی», read the first item of «Upgrading» before you press «به‌روزرسانی»**: such a
+server may stop selling and renewing plans with a traffic limit. If you have agents, this version also closes a small
+leak to them, told first.
+
+### Security
+
+- **An agent could read the name of a server kept from their shop**, by asking to move a service to it. Such a server
+  now answers an agent, and an admin of their website, as one that does not exist.
+- **What a panel or a gateway answered, quoted in a report or a log**, has the shop's secrets hidden in more of the
+  forms they may be written in.
+
+### Changed
+
+- **The import from MirzaBot and Faoxima** says of their Marzneshin, WGDashboard and IBSng panels that it does not bring
+  them yet, and that you can add the server yourself in «سرورها». Their services stay behind, as before
+  ([Importing](Importing.md)).
+- **A second «فروش» on a server that makes each service on one inbound alone** (Rebecca, and now WGDashboard and IBSng)
+  is refused in clearer words: «پنل این سرور هر سرویس را فقط روی یک اینباند می‌سازد؛ برای فروش این اینباند، اول علامت
+  «فروش» اینباند دیگر این سرور را بردارید.»
+- **A «پرداخت به ازای مصرف» plan on a panel that cannot carry it** is refused with the reason: «پنل این سرور سرویس را
+  آن‌طور که «پرداخت به ازای مصرف» نیاز دارد خاموش و روشن نمی‌کند؛ این پلن روی آن فروخته نمی‌شود.»
+- **The connection test in the bot** says what it finds in the panel's words, and shows the packages of a server that
+  sells packages with their terms.
+
+### Added
+
+Six new connectors come first. **None of them has been tried on a live panel**: each was written from its panel's own
+code or API reference, and tested against stand-ins made from it. Give a new server a test of your own before customers
+buy on it.
+
+- **Marzneshin servers** — «Marzneshin» in «افزودن سرور», for Marzneshin (مرزنشین) 0.6.0 and later: Marzban's fork whose
+  users belong to services on several nodes. Its address is its dashboard's without `/dashboard`, and its one way in an
+  admin's username and password — a sudo admin's where you can. Its services are what a plan sells, one or several
+  together; a term may count from the first connection; «تغییر لینک» gives a new link and new configs; a customer can
+  add a service by its link or one of its configs; a «پرداخت به ازای مصرف» plan may be sold on it. Know before you sell
+  on it ([Servers](Servers.md#marzneshin)):
+  - Marzneshin has no limit of devices or IPs, so «کاربر اضافه» is not sold there and a plan's devices are not enforced;
+  - with an admin that is not sudo, a user you delete on the panel by hand stays in the shop with an error: the panel
+    does not tell such an admin whether a user is gone or another admin's;
+  - install 0.6.5 or later, and keep the panel's MySQL or MariaDB on UTC: on Tehran's time the panel cuts services 3.5
+    hours early;
+  - one user with a `-` or a dot in its name, brought from Marzban, can stop the panel from ending anyone's service:
+    «تست اتصال» looks for it and refuses such a panel;
+  - a user the panel itself fails to read stays in the shop with an error; the server's other services go on;
+  - a host without an inbound is neither metered nor ended: do not sell it;
+  - separate configs are read from `/sub` on the panel's own address: if a proxy stands in front of the panel, let that
+    path through as well.
+- **WGDashboard servers** — «WGDashboard» in «افزودن سرور», for WGDashboard 4.3.5 and later: the dashboard of a server's
+  WireGuard tunnels. You give it the panel's address and an API key (switch *API Keys* on at the bottom of its
+  *Settings*, and create one with *Never Expire*). Each of its tunnels is an inbound a plan can sell; a service is one
+  peer there, and the customer gets its `.conf` file with a QR code. The panel itself ends a service at its traffic or
+  its time, and a «پرداخت به ازای مصرف» plan may be sold on it. Things to know ([Servers](Servers.md#wgdashboard)):
+  - one tunnel of a server can be marked «فروش» at a time: to sell two, add the panel twice;
+  - set *Peer Remote Endpoint* in the panel's settings to the server's public address: it is what the customer's file
+    connects to, and a tunnel with a private one is not sold on;
+  - its AmneziaWG tunnels are listed switched off and not sold on: the panel loses the limits of their peers;
+  - do not delete a tunnel that has services. The shop cannot tell a deleted tunnel from one the panel failed to load.
+    So while the panel does not list one, its services stay as they are but cannot be read, renewed or deleted, and no
+    other service of that server counts as deleted either, however often you refresh. If you did delete it, make an
+    empty one with the same name on the panel and keep it: the next sync then counts its services as deleted. For a
+    single service of the main shop, you can also use «حذف فقط از فروشگاه», offered once its delete failed;
+  - the shop keeps what it sold in the peer's *Notes*, between brackets: do not edit that part. Where the panel loses a
+    limit, the shop puts it back from there at its next sync. Until then the customer reads that the service could not
+    be read just now;
+  - a service may run a few minutes past its end or its traffic, and up to an hour where the server's clock may change
+    for summer or winter time before the end;
+  - time counts from the sale; there is no device limit and no «تغییر لینک»;
+  - do not let a service back in with the panel's *Allow Access*: it runs without a limit until the shop's next sync.
+- **wg-easy servers** — «wg-easy» in «افزودن سرور», for wg-easy 15.2.0 and later: the small panel of one WireGuard
+  server. Its address is the one its sign-in page opens at, and its one way in is the admin's username and password,
+  with two-factor sign-in off. Each service is one client, and its customer gets a WireGuard file with its QR code. What
+  to know before you sell on one ([Servers](Servers.md#wg-easy)):
+  - wg-easy has no traffic limit: only plans of unlimited traffic are sold on it, and no free tests, so buy a plan
+    yourself to try it. «پرداخت به ازای مصرف» is not sold on it either;
+  - a switch-off or a delete that fails there is undone on the panel too, so that it cannot cut the customer off later:
+    the service runs on, and you ask for it again. Where that cannot be done either, the shop's log names the client;
+  - the usage shown starts from zero whenever the panel or its host restarts, and whenever a service is switched off;
+  - the panel's network has room for 253 clients unless you widen it: set the server's «ظرفیت» below that;
+  - one file is for one device: used on two at once, it disconnects both;
+  - a service's time counts from the sale, never from the first connection;
+  - there is no «تغییر لینک»: wg-easy does not renew a client's keys yet;
+  - Docker's `latest` tag of wg-easy still gives version 14, which the shop does not work with: run it with the tag
+    `15`.
+- **Eylandoo servers** — «Eylandoo» in «افزودن سرور», for the panel also known as EylanPanel and OVPN Manager: OpenVPN,
+  L2TP, Cisco, WireGuard and sing-box on a main server and its nodes. Enter the panel's address and an API key; a plan
+  picks any of its protocols, WireGuard instances and sing-box inbounds, and the customer gets one subscription link
+  with all of them. Quota, device limit, a term from the first connection, switching off and on, a new link and
+  pay-as-you-go all work. The panel is closed, so this connector was written from its API reference and its maker's
+  open-source bot alone: connect your test service by each protocol you sell, and see on the panel that its time starts
+  and that it ends. Good to know ([Servers](Servers.md#eylandoo)):
+  - services end at midnight, never earlier than what was bought and up to a day later; set «ساعت سرور پنل» to the clock
+    of the panel's server;
+  - OpenVPN, L2TP and Cisco are always listed: tick only those your panel runs;
+  - deliver the link; «کانفیگ» gives sing-box configs alone, and there is no «تغییر لینک» on a server that delivers
+    configs;
+  - a «تعداد کاربر» above 99 is no limit there: the panel has no "unlimited", so such a plan, and one without a limit,
+    are both made with 100 connections. The shop still shows the number sold, and sells such a service no «کاربر اضافه»;
+  - devices are counted for each protocol apart: give a plan with a device limit few protocols;
+  - the panel keeps a quota to a hundredth of a MB, rounded up;
+  - use the main admin's key, or a reseller of the *standard* kind: one on credit stops selling when the credit is out;
+  - while the server has services, never replace its key with another account's: the panel does not show it the earlier
+    account's users, and the shop would mark their services deleted for good. A new key of the same account is fine.
+- **IBSng servers** — «IBSng» in «افزودن سرور», for the free IBSng A1.24: the accounting system many MikroTik, L2TP,
+  PPTP and OpenVPN servers ask about their users. A customer gets a username and a password; a plan is sold on one of
+  the panel's groups, while its traffic, time and number of devices are written on each user. A term counts from the
+  sale, never from the first connection, and «تغییر لینک» gives a new password. Before you connect it:
+  - open its API to your shop's host alone, best as an HTTPS path of the panel's web server: out of the box it listens
+    only on its own server ([Servers](Servers.md#ibsng));
+  - it needs an admin with GOD, whose password goes with every call and is enough to run any program on that server. The
+    first sign-in, `system` / `system`, is refused until you change it;
+  - one group of a server can be marked «فروش» at a time: to sell two, add the panel twice;
+  - a «تعداد کاربر» above 254 is no limit there. The shop still shows the number sold, and sells such a service no
+    «کاربر اضافه»;
+  - use groups whose Internet charge costs nothing and says 12800 or more in *Max BW KBytes/Sec*, your line's real speed
+    at the least (IBSng's own default, 8, would let customers go far past their traffic); the others are listed switched
+    off, with the reason;
+  - on MikroTik, switch IBSng's SNMP reading off and one-minute interim updates on, or traffic can go uncounted;
+  - leave «تحویل سرویس» on «نام کاربری و رمز», and tell customers your VPN server's address in the plan's description or
+    in «آموزش»: IBSng does not know it;
+  - the commercial versions (C, D and E) are not supported yet.
+- **X-Panel servers** — «X-Panel» in «افزودن سرور», for XPanel 3.9.7 and later, the panel that sells SSH accounts. Its
+  address is the panel's with its port, without `/cp`, and its one way in an API token made in the panel. Each customer
+  gets a username and password, or the `ssh://` links the panel's own page writes, with the plan's traffic, time and
+  number of connections; «کاربر اضافه», «تغییر لینک» (a new password) and a term from the first connection work on it.
+  **Its makers have ended the panel: it gets no more fixes, security ones included.** Things to know
+  ([Servers](Servers.md#x-panel)):
+  - connect to your test service yourself: the panel never says whether the account was really made on the server;
+  - keep the panel's multi-user limit on: with it off, the number of connections is not held, and a term from the first
+    connection may never start;
+  - it has no subscription link: a new server hands over the username and password, or «کانفیگ» if you choose it; set
+    «آدرس اتصال مشتری» where customers connect to another host than the panel's;
+  - a service ends at midnight, up to a day after its exact end and never before it;
+  - usage there is an estimate of the panel's, and a «پرداخت به ازای مصرف» plan is billed on it;
+  - every account the shop makes there begins with `xp_`, so that no customer's name can be a login your server already
+    has: make none of your own that begins so;
+  - where Dropbear is installed, a customer connected through it stays connected after their service ends, until they
+    disconnect: the panel does not end those sessions;
+  - only SSH accounts are sold: the panel's sing-box users are out of its API's reach, and X-NET, its makers' new panel,
+    is another product.
+- **Configs that are files** — on WGDashboard and wg-easy a customer's config is a WireGuard file, always sent and saved
+  as `.conf`. The bot sends it with the QR code of its text when that is at most 450 bytes: a phone cannot scan a longer
+  one. The mini app has the file, its QR code and its text to copy, the panels have it to download and copy, and the
+  bot's management has a button that sends it to you ([Servers](Servers.md#configs-that-are-files)). If your own website
+  shows configs, it needs a small change to read these files («For website developers», below).
+- **What the bot says with a config**: the texts that hand configs over now also say what to do with a file («💡 برای
+  کپی، روی کانفیگ بزنید؛ اگر کانفیگ فایل است، آن را در برنامه باز کنید.»). A text you reworded stays as you wrote it.
+- **The website's notice and the email of a delivery** carry neither a config file, which holds the customer's private
+  key, nor an `ssh://` link, which holds their password. They name it and send the customer to the service's page; for a
+  file, the words are yours to change: «فایل کانفیگ در وب‌سایت و ایمیل», among the bot's texts.
+- **A new server starts with what its panel can give** — «تحویل سرویس» of a server just added is «کانفیگ» on WGDashboard
+  and wg-easy and «نام کاربری و رمز» on X-Panel and IBSng, whose panels have no subscription link; on every other panel
+  it is the link, as before. You may choose another as ever, and the servers you have keep theirs.
+- **Servers whose panel does not limit traffic** — such a panel counts a service's traffic but never cuts it off:
+  wg-easy, and a «پنل سفارشی» whose recipe does not send the limit (Upgrading, below). On such a server a plan with a
+  traffic limit is neither sold nor renewed, extra traffic, free tests and «سرویس دلخواه» are not offered, and no
+  service with a limit is moved to it. You are told why as you set it up. A service that already has a limit there keeps
+  running, may be given days, and may be moved away
+  ([Servers](Servers.md#a-server-whose-panel-holds-no-traffic-limit)).
+- **«افزودن سرویس با لینک»** takes an `ssh://` link, on an X-Panel server, and finds a service by a link that has its
+  name beside the token, however short the name, on Marzneshin and Eylandoo. A `.conf` file adds none.
+- **«ساخت خودکار»** of a «پنل سفارشی» names the connector to use instead when the description it is given is a
+  Marzneshin, Eylandoo, WGDashboard, wg-easy or X-Panel panel's, as it does for the other panels the shop has connectors
+  for.
+
+### Fixed
+
+- **A renewal could be given twice when a panel saved it but left the service switched off** (since 0.13.0, on any kind
+  of panel). The order was marked failed, and «تلاش دوباره برای تحویل» could add the renewal a second time. The same
+  could happen when support gave the service days or traffic before that retry. Now what the panel saved is finished
+  first, once, and the service is switched on. A service support switched off stays off.
+- **An extra or a gift that a panel saved while leaving the service off** (since 0.13.0) was marked delivered, though
+  the customer could not connect. Now it is sent once more and the service runs.
+- **A short term that ran out while its panel had left the service off** (since 0.13.0; an hourly renewal of an ended
+  service, say) was marked delivered, though the customer never had it. Now «تلاش دوباره برای تحویل» gives it.
+- **A renewal waiting for the current period to end could give free traffic.** When the panel emptied the used traffic
+  but did not take the new terms, every try, one each 10 minutes, emptied it again (since 0.1.0). Now it is emptied once
+  for a period. One case is left: a renewal that resets the traffic, and fails after the panel emptied it but before it
+  took the new terms. Press «تلاش دوباره برای تحویل» on such an order, which puts it right, rather than refund it: a
+  refund leaves the customer the emptied traffic for nothing.
+- **Refunding a failed renewal or extra could leave the customer with it for nothing**, when its panel had it all the
+  same. The refund now asks the panel first. If the panel has it, press «تلاش دوباره برای تحویل», which gives nothing
+  twice, then refund, and it is taken back. For a renewal of a service you switched off, switch the service on first,
+  which delivers it, and off again after the refund. A panel that does not answer never blocks a refund
+  ([Orders and payments](Orders-And-Payments.md#refunds)).
+- **A renewal or an extra could be given twice after «انتقال بدون حذف از سرور قبلی»**, when the panel left behind had
+  taken it already. The first «تلاش دوباره برای تحویل» of such an order now stops and asks you to compare the service's
+  traffic, end and number of devices with the order. Press it again only if the order was not added yet: that delivers
+  it ([Servers](Servers.md#moving-its-services)).
+- **Moving several services, in the panels and in the bot, stopped at the first one the target could not take**: one on
+  «پرداخت به ازای مصرف» that its panel cannot carry, or one whose plan has no inbound there. That one now stays where it
+  is and says why, and the others are moved.
+- **A long pattern of service names could fail a paid sale on a panel that takes short names** (30 characters on Guard,
+  32 on Marzban): the number at the end of the name was cut off, so a customer's services all got one name. Now the
+  number is always kept, whatever the pattern, and the rest of the name is shortened
+  ([Bot settings](Bot-Settings.md#service-usernames)).
+
+### Upgrading
+
+- **First, if you have a «پنل سفارشی» that sells traffic and time (not packages): look at its recipe before you
+  update.** Where a request that sets a user's terms does not send the traffic limit, the shop now counts the panel as
+  one that does not limit traffic, and stops selling traffic on that server
+  ([Custom panel](Custom-Panel.md#a-traffic-limit-on-the-panel)).
+  - **Whom it may touch**: a server you sell with «بدون آزمایش کامل بفروش», and any whose recipe has the requests for a
+    term that starts at the first connection, which «آزمایش کامل» never tries.
+  - **What stops there**: plans with a traffic limit, free tests, extra traffic, «سرویس دلخواه», and renewals onto a
+    plan with a limit — «تمدید خودکار» too, which leaves the wallet as it is and tells nobody. Your customers may first
+    learn of it as their service ends: «یادآوری نزدیک شدن تاریخ پایان» is off until you switch it on. Services already
+    sold keep running with the limit they have.
+  - **Before you update**, in the recipe (the server's page, «تنظیمات اتصال»), see that «ساخت کاربر», «ویرایش کاربر»
+    and, where the recipe has them, «ساخت کاربر با شروع از اولین اتصال» and «ویرایش کاربر با شروع از اولین اتصال» each
+    send `{{traffic_bytes}}`, `{{traffic_kb}}`, `{{traffic_mb}}` or `{{traffic_gb}}`, whichever the panel takes — in
+    place of a fixed number, if one stands there. All of them need it: a user made without it has no limit, and an
+    update without it leaves the old one on the panel. If you changed the recipe, run «آزمایش کامل» again and save, or
+    tick «بدون آزمایش کامل بفروش» again as you save: either holds only for the recipe it was given for, and without one
+    the server sells nothing. The test fails when «ساخت کاربر» or «ویرایش کاربر» lacks the placeholder; the two for the
+    first connection you check yourself.
+  - **After updating**, the sign of such a server is a warning that begins «پنل این سرور حجم را محدود نمی‌کند», beside
+    it in the form of each plan with a limit, and on its page in the bot's management. The recipe's editor names the
+    requests that lack the placeholder. Put it in and save, with the test or the tick as above, and the server sells its
+    plans again.
+  - **If the panel really cannot limit traffic**: add a plan of unlimited traffic to the server for its services to
+    renew on, or move them to another server. If the panel does limit traffic and only «ویرایش کاربر» lacks the
+    placeholder, this is no way out: a service renewed onto an unlimited plan keeps its old limit on the panel, and
+    stops when that traffic is used up. Put the placeholder there first.
+  - **An order that failed for this meanwhile** has the reason in its note: press «تلاش دوباره برای تحویل» once the
+    recipe is right, or refund it.
+- **Update from «تنظیمات پنل › به‌روزرسانی»**: every other shop has nothing else to do, unless its own website shows
+  configs («For website developers», below). The database does not change. The six new connectors are in «افزودن سرور»
+  at once; your other servers, and what they sell and deliver, stay as they are.
+- Tools of your own on the panels' API:
+  - `POST /servers`, `PUT /servers/{id}` and `POST /servers/test` take six new `driver` values, each with a closed shape
+    of its own, and `GET /servers/drivers` lists them:
+    - `marzneshin`: `auth_mode` `password` alone, with `username`, `password` and `clear_password`; no `api_token`. Its
+      inbounds' keys are the panel's service ids;
+    - `eylandoo`: `auth_mode` `token` alone, with `api_token`, and an optional `panel_timezone` of `Asia/Tehran`, `UTC`,
+      `Europe/Moscow` or `Asia/Shanghai`. Its inbounds' keys are `openvpn`, `l2tp`, `cisco`, `wg:<id>` and `sb:<id>`;
+    - `wgdashboard`: `auth_mode` `token` alone, with `api_token`; no `subscription_url`. Its inbounds' keys are the
+      names of the panel's tunnels;
+    - `wg-easy`: `auth_mode` `password` alone, as `marzneshin`; no `subscription_url`;
+    - `x-panel`: `auth_mode` `token` alone, with `api_token`, and an optional `customer_host`; no `subscription_url`;
+    - `ibsng`: `auth_mode` `password` alone, as `marzneshin`; no `subscription_url`. Its inbounds' keys are the panel's
+      group names;
+  - a server left without a `delivery` as it is added gets its connector's own, which is no longer always the link:
+    `GET /servers/drivers` gives it as that field's default;
+  - `no_quota`, always `true`, is among a server's `capabilities`, a connector's `traits` and the plan form's servers
+    (`GET /plans/options`) where the panel holds no traffic limit, and left out everywhere else. A plan with a
+    `traffic_gb` above 0 is a `422` on `servers` there. A «پنل سفارشی» has it by its recipe, so a server may gain or
+    lose it as its recipe is saved;
+  - an entry of a service's `configs` may be a file, and the refusals of `POST /subscriptions/{id}/move` have new keys:
+    both are told below, as the Store API has them too.
+
+### For website developers
+
+- **A config may be a file.** An entry of a service's `configs`, and of `GET /subscriptions/{id}/configs`, that starts
+  with `conf://` is no link but a WireGuard `.conf` on one line: its text, then its name, which is safe to save under
+  and always ends in `.conf`. Never show or copy the line itself: decode it, and offer the file, its text and its QR
+  code. How to read one, with a function to copy:
+  [Store API](Store-API-After-Buying.md#configs-that-are-files). Only a shop selling on WGDashboard or wg-easy has them.
+- **`GET /subscriptions/{id}/qr?config=N`** draws the QR code of such a file's text. When it cannot, the text being over
+  450 bytes, it answers a `503` with no field and words of its own: `تصویر QR این فایل کانفیگ ساخته نشد؛ به جای آن از
+  خود فایل یا متن آن استفاده کنید.` Offer the file and its text then
+  ([the QR card](Store-API-After-Buying.md#the-qr-card)).
+- **`POST /subscriptions/claim`** takes an `ssh://` link as well
+  ([adding a service by its link](Store-API-After-Buying.md#adding-a-service-by-its-link)). If your form checks the
+  scheme itself, let this one through.
+- **A typed `client_name` may come back changed**: on an X-Panel server every name begins with `xp_`, so `ali` is
+  `xp_ali`. On the new servers a name may be shorter, or have fewer characters, than on others: 15 characters at most on
+  WGDashboard and wg-easy, 29 on X-Panel, no `-` on Marzneshin and IBSng. Show the refusal under `client_name` as it is,
+  and the delivered `subscription.name`, not the name sent
+  ([every panel's rule](Bot-Settings.md#service-usernames)).
+- **A server whose panel does not limit traffic** — wg-easy, or a «پنل سفارشی» by its recipe — needs nothing new of your
+  site: plans with a limit are not listed on it, and extras offer no traffic there. One asked for all the same, from an
+  old page say, is a `422` as you know it: a purchase on `server_id` while another server sells the plan, else on
+  `plan_id`; a renewal on `plan_id`; extra traffic on `status`; «سرویس دلخواه» on `server_id`, with `این سرور برای سرویس
+  دلخواه در دسترس نیست.`
+- **The admin side: moving a service** (`POST /admin/subscriptions/{id}/move`) says under its keys whose trouble a `422`
+  is:
+  - `server_id`: the target can take no service, so stop;
+  - `status`: this service alone, so go on with the others. The target being unable to take this one (its traffic limit,
+    «پرداخت به ازای مصرف», its plan's inbounds) is said here; the last two were under `server_id` before;
+  - `leave_previous`: the previous server answers, so it may not be left out; this was under `status` before. A delete
+    still says it under `status` ([refusals](Store-API-Admins.md#refusals)).
+- **The admin side: `no_quota: true`** on a server of `GET /admin/plans/options` says that a plan with a traffic limit
+  is not sold on it.
+
 ## Version 0.13.2
 
 ### Added

@@ -347,7 +347,7 @@ final class ManualOrders
             if ($manual->plan !== null) {
                 $this->selector->resolve($manual->plan, $manual->server->id, priced: false);
             } else {
-                $this->selector->builtOn($manual->server);
+                $this->selector->builtOn($manual->server, $manual->package()->bytes);
             }
         } catch (NoServerAvailableException $e) {
             throw ValidationException::on('server_id', $e->getMessage());

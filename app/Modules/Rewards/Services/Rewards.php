@@ -184,7 +184,8 @@ final class Rewards
      * one that ends some day with time and traffic left — a deadline passed though no sync has said so yet is over: days
      * would bring it back —, no later, with them, than the last day the shop keeps (ServiceTerms::daysLeft()); for traffic
      * one with a quota and time left. On a server that sells fixed packages (Capabilities::$packages) no traffic, and days
-     * only where its panel adds them (Capabilities::$addDays).
+     * only where its panel adds them (Capabilities::$addDays); on one whose panel holds no traffic limit
+     * (Capabilities::$quota) no traffic.
      */
     private function takes(Subscription $subscription, Reward $reward): bool
     {
@@ -195,7 +196,7 @@ final class Rewards
 
         return match ($reward->kind) {
             RewardKind::Days => (!$panel->packages || $panel->addDays) && $subscription->hasTerm() && !$subscription->isExpiredByTime() && !$subscription->isExpiredByTraffic() && ServiceTerms::daysLeft($subscription) >= $reward->dayCount(),
-            RewardKind::Traffic => !$panel->packages && $subscription->traffic_limit_bytes > 0 && !$subscription->isExpiredByTime(),
+            RewardKind::Traffic => !$panel->packages && $panel->quota && $subscription->traffic_limit_bytes > 0 && !$subscription->isExpiredByTime(),
             default => false,
         };
     }

@@ -43,13 +43,20 @@ renewed. The plans' list shows the price per GB, with the creation fee under it.
 ### Where it can be sold
 
 Only on a server whose panel can switch a client off and on again: that is how the service stops when the wallet is
-empty. Every built-in connector can — 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel, Hiddify Manager,
-S-UI, Guard, Zagros, F-UI, W-UI and VPN-UI. Refused as you tick them, with the reason:
+empty. Every built-in connector can but wg-easy — 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel,
+Hiddify Manager, S-UI, Guard, Zagros, F-UI, W-UI, VPN-UI, Marzneshin, Eylandoo, WGDashboard, X-Panel and IBSng. Refused
+as you tick them, with the reason:
 
+- **A wg-easy server** («پنل این سرور سرویس را آن‌طور که «پرداخت به ازای مصرف» نیاز دارد خاموش و روشن نمی‌کند؛ …»):
+  its count of the traffic starts from zero at each switch and each restart, so what was used could not be charged.
 - **A server that sells packages** — its panel sells a fixed quota for a fixed price, not traffic as it is used («سرور
   پکیجی پلن «پرداخت به ازای مصرف» نمی‌فروشد.»).
-- **A «پنل سفارشی» whose recipe cannot switch a user** («پنل این سرور سرویس را خاموش و روشن نمی‌کند؛ …»): add the requests
-  that do, or the user's state to its update ([Custom panel](Custom-Panel.md#what-a-custom-server-offers)).
+- **A «پنل سفارشی» whose recipe cannot switch a user** (the same words): add the requests that do, or the user's
+  state to its update ([Custom panel](Custom-Panel.md#what-a-custom-server-offers)).
+
+On two of them the numbers charged are not exact: X-Panel samples traffic rather than counting it, so usage there is an
+estimate ([Servers](Servers.md#x-panel)); and on IBSng a session your VPN server did not end when the service was
+switched off goes on being charged, so the wallet can go below zero ([Servers](Servers.md#ibsng)).
 
 ### When customers do not see it
 
