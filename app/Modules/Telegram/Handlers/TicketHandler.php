@@ -32,7 +32,7 @@ use App\Support\Validation;
 /**
  * «☎️ پشتیبانی» and the customer's support tickets — the screens; what the customer writes is TicketMessageHandler's,
  * and every rule is Support\Services\Tickets' (shared with the website and the panels):
- *   menu:support                  → home(): the admin's support contact, «📨 تیکت جدید» and «🗂️ تیکت‌های من»
+ *   menu:support, /paysupport     → home(): the admin's support contact, «📨 تیکت جدید» and «🗂️ تیکت‌های من»
  *   ticket:new[:{service}]        → which running service it is about (0: none), then its first message awaited
  *   ticket:list:{page}            → «تیکت‌های من», the latest activity first
  *   ticket:{id}:{from}            → the ticket and its last messages, marked read; «بازگشت» to list page `from`
@@ -43,6 +43,9 @@ use App\Support\Validation;
 final class TicketHandler implements Handler
 {
     public const PREFIX = 'ticket:';
+
+    /** /paysupport: home(), as the menu's button opens it. */
+    public const PAY_SUPPORT = 'paysupport';
 
     /** «📨 تیکت جدید»: which of their services the ticket is about first. */
     public const START = 'ticket:new';
@@ -115,6 +118,11 @@ final class TicketHandler implements Handler
 
     public function handle(Context $ctx): void
     {
+        if ($ctx->update->isCommand()) {
+            $this->home($ctx);
+
+            return;
+        }
         $args = $ctx->update->callbackArgs(self::PREFIX) ?? [];
 
         match ($args[0] ?? '') {

@@ -39,7 +39,7 @@ final class Currencies
         $answer = $admin->api->get('/currencies');
         $currencies = [];
         foreach (Json::rows($answer, 'currencies') as $row) {
-            $code = Currency::tryFrom((string) ($row['code'] ?? ''));
+            $code = Currency::listed((string) ($row['code'] ?? ''));
             if ($code === null) {
                 continue;
             }
@@ -65,7 +65,7 @@ final class Currencies
     public static function names(): array
     {
         $names = [];
-        foreach (Currency::cases() as $currency) {
+        foreach (Currency::catalog() as $currency) {
             $names[$currency->value] = $currency->title();
         }
 
@@ -88,15 +88,18 @@ final class Currencies
         };
     }
 
-    /** The currency of `$code` as a row keeps it ("USDT"); Toman for none, or one the catalog has not. */
+    /**
+     * The currency a price is written in, of `$code` as a row keeps it ("USDT"); Toman for none, or one the catalog has
+     * not. Not for a payment's, which may be asked in one outside it (the Telegram Star).
+     */
     public static function of(mixed $code): Currency
     {
-        return is_string($code) ? Currency::tryFrom(strtoupper(trim($code))) ?? Currency::IRT : Currency::IRT;
+        return is_string($code) ? Currency::listed(strtoupper(trim($code))) ?? Currency::IRT : Currency::IRT;
     }
 
     /**
      * `$amount` of `$currency` as a line says it (HTML): Toman as the bot says money («۱۲۰٬۰۰۰ تومان»); another in Latin —
-     * every place of its decimals, its code after it («5.00 USD») — set apart from the Persian around it; «—» for none.
+     * every place of its decimals, its unit after it («5.00 USD») — set apart from the Persian around it; «—» for none.
      */
     public static function amount(string|int|null $amount, Currency $currency): string
     {
@@ -115,14 +118,15 @@ final class Currencies
     }
 
     /**
-     * `$amount` of a foreign `$currency` in Latin with its code («5.00 USD», «0.00012000 BTC»): every place of its
-     * decimals written, a price per GB's more («0.025 USD») among them; null for none, or text that is no amount.
+     * `$amount` of a foreign `$currency` in Latin with its unit (Currency::unit(): «5.00 USD», «0.00012000 BTC», «250
+     * Stars»): every place of its decimals written, a price per GB's more («0.025 USD») among them; null for none, or text
+     * that is no amount.
      */
     private static function latin(string|int|null $amount, Currency $currency): ?string
     {
         $text = self::numeric($amount);
 
-        return $text === null ? null : self::written($text, $currency) . ' ' . $currency->value;
+        return $text === null ? null : self::written($text, $currency) . ' ' . $currency->unit();
     }
 
     /**

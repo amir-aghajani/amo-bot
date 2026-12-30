@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Services;
 
+use App\Core\Database\JsonKeys;
 use App\Core\Security\RateLimiter;
 use App\Core\Security\ThrottleUnavailableException;
 use App\Core\Support\FileLock;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Payments\Contracts\FindsLateMoney;
 use App\Modules\Payments\Contracts\NamingReturn;
 use App\Modules\Payments\Contracts\OnlineGateway;
+use App\Modules\Payments\Contracts\SingleUsePage;
+use App\Modules\Payments\Contracts\TakesRest;
+use App\Modules\Payments\DTO\SeenTransfer;
 use App\Modules\Payments\Enums\GatewayKind;
 use App\Modules\Payments\Enums\OnlineSettlement;
 use App\Modules\Payments\Enums\OnlineState;
@@ -32,8 +37,9 @@ use Psr\Log\LoggerInterface;
  * What came of the payments made on online gateways, as each gateway says it (Contracts\OnlineGateway::check()) — never
  * as a call to the callback address says: that only makes the shop ask. Asked when the gateway calls back, when the
  * customer taps «بررسی پرداخت» (or the website asks), when support asks, and now and then until a page has been closed a
- * while (Tasks\OnlinePaymentsTask). Paid: settled — its order delivered, or its money to the wallet once the order had
- * closed (PaymentService::settleOnline()) — and the customer told, by whichever call settled it; closed: failed, for the
+ * while — for a day more once a transaction is named on it, and when its gateway finds money late (moneyCame()) —
+ * (Tasks\OnlinePaymentsTask). Paid: settled — its order delivered, or its money to the wallet once the order had closed
+ * (PaymentService::settleOnline()) — and the customer told, by whichever call settled it; closed: failed, for the
  * customer to pay again — and settled all the same, should the gateway take money on it later. Waiting with money in at
  * the gateway: marked so (hasMoneyIn()), never given up on by the shop alone, its order kept — closed by the gateway
  * after that, it is held for support at once. The asks about one payment take turns (one of TURNS lock files under
@@ -49,7 +55,7 @@ final class OnlinePayments
     private const HEARD_MOST = 10;
 
     /**
-     * The most different things a payment's returns keep (heardReturn()): anyone with the return's address may write it
+     * The most different words a payment's returns keep (heardReturn()): anyone with the return's address may write it
      * over and over, so a newer one takes the oldest one's place — the newest are kept, a customer's last try likeliest
      * the paid one.
      */
@@ -60,6 +66,30 @@ final class OnlinePayments
      * from another as long by it (mark()).
      */
     private const DROPPED = 'heard_dropped';
+
+    /**
+     * Hours a payment is asked about, at the most, because of a word named on it — by a return, its payer or support
+     * (heardReturn(), keepReturn()), or a signed webhook (hear() with `$each`) —, whatever its status and however long ago
+     * its page closed: until its gateway answers, or all of them when its payer named it (Contracts\NamingByPayer: a
+     * network may list a transfer some time after its hash was given), who is told so.
+     */
+    public const NAMED_HOURS = 24;
+
+    /**
+     * The invoice key of the moment those hours end, a Unix time: moved on by every word named, one named before too
+     * (stamp()). It is not the gateway's window (Tasks\OnlinePaymentsTask::ASK_UNTIL): it keeps no order from expiring,
+     * and counts from the word alone. Tasks\OnlinePaymentsTask asks until it, then ends it (endNamed()).
+     */
+    public const NAMED_UNTIL = 'named_until';
+
+    /** The invoice key saying the payment's gateway answered since the last word was named on it (NAMED_UNTIL): endNamed(). */
+    private const NAMED_ANSWERED = 'named_answered';
+
+    /**
+     * The invoice key of a hold made after support had cancelled the payment («لغو پرداخت»): news they have not seen, so
+     * it waits for their word again (awaitsDecision()); taken off as they give it (PaymentService::cancel()).
+     */
+    public const HELD_ANEW = 'held_anew';
 
     /**
      * The invoice key marking a payment its gateway would not be asked about, while the shop's asks of it ran (stillAsked()),
@@ -77,6 +107,28 @@ final class OnlinePayments
      * knowing nothing was paid, as the notes say it (closedKnownUnpaid()).
      */
     public const CLOSED_UNPAID = 'closed_unpaid';
+
+    /** The invoice key saying the money in on a payment made straight on a blockchain is final and short of it (cameShort()). */
+    private const SHORT = 'money_short';
+
+    /**
+     * The invoice keys of what support was told of besides what paid a payment (paidBesides()): each piece of news by its
+     * mark, and how many small transfers of one made straight on a blockchain. Anybody who sees its memo on the chain may
+     * send any number of small ones, so SMALL_MOST are reported in all, the last saying there will be no more; one of the
+     * whole sum costs its sender the price, and is reported always.
+     */
+    private const TOLD_BESIDES = 'told_besides';
+    private const TOLD_SMALL = 'told_small';
+    private const SMALL_MOST = 4;
+
+    /**
+     * The invoice key of the transfers support weighs on a held payment made straight on a blockchain (heldTransfers()).
+     * A shop with no report group reads them on the payment alone.
+     */
+    private const HELD_TRANSFERS = 'held_transfers';
+
+    /** Decimals two amounts of a coin are compared by: the most any network counts one to. */
+    private const COIN_SCALE = 18;
 
     /** Writes tried of one word heard (hear() with `$each`), or of one mark (mark()), while other calls write theirs. */
     private const TRIES = 4;
@@ -96,6 +148,12 @@ final class OnlinePayments
 
     /** @var array<string, int> The turns this process holds, by lock file: one taken again inside itself is not waited for. */
     private static array $mine = [];
+
+    /**
+     * Whether what runs now answers the payment's own customer (answering()): a hold it makes is said in that answer, so
+     * no notice of it is sent (hold()).
+     */
+    private bool $answering = false;
 
     public function __construct(
         private readonly GatewayRegistry $gateways,
@@ -129,22 +187,127 @@ final class OnlinePayments
     /**
      * Whether the payment is held and support has not decided it yet (Payment::whereHeld(), the held queue): still waiting
      * (awaitsSupport()), or held after its order closed with nobody's word on it — dropped unpaid in time, or paid another
-     * way —, the money perhaps the customer's. One support cancelled («لغو پرداخت») is decided.
+     * way —, the money perhaps the customer's. One support cancelled («لغو پرداخت») is decided — unless it was held after
+     * that (HELD_ANEW): what it is held for is news to them.
      */
     public static function awaitsDecision(Payment $payment): bool
     {
         return self::awaitsSupport($payment)
-            || (self::isHeld($payment) && $payment->status === PaymentStatus::Cancelled && $payment->link !== null && $payment->reviewer === null);
+            || (self::isHeld($payment) && $payment->status === PaymentStatus::Cancelled && $payment->link !== null
+                && ($payment->reviewer === null || ($payment->invoice[self::HELD_ANEW] ?? false) === true));
     }
 
     /**
      * Whether its gateway said money came in on it that it has not settled yet — a part of the sum, a receipt in the
-     * gateway's own review (OnlineVerdict::$moneyIn): asked on long after its page closed (Tasks\OnlinePaymentsTask), its
-     * order kept from expiring meanwhile (PaymentService::expire()), and held for support should the gateway close it.
+     * gateway's own review (OnlineVerdict::$moneyIn), or a sum its verify would not confirm just then
+     * (GatewayUnavailableException::$moneyIn): asked on long after its page closed (Tasks\OnlinePaymentsTask), its order
+     * kept from expiring meanwhile (PaymentService::expire()), and held for support should the gateway close it.
      */
     public static function hasMoneyIn(Payment $payment): bool
     {
         return ($payment->invoice['money_in'] ?? false) === true;
+    }
+
+    /**
+     * Whether the payment waits for that money (hasMoneyIn()) to be settled: unpaid — whatever became of its order — and
+     * not held; the `money_in` of the panels' row and of the website's order. The mark stays on a held one: its hold
+     * speaks of it then.
+     */
+    public static function awaitsMoney(Payment $payment): bool
+    {
+        return $payment->status->awaitsGateway() && self::hasMoneyIn($payment) && !self::isHeld($payment);
+    }
+
+    /**
+     * Whether the money in on a payment made straight on a blockchain (hasMoneyIn()) is final and less than it asked, as
+     * its gateway said last (OnlineVerdict::$short): no waiting completes it, and nothing sent after is added to it. An
+     * ask that failed says nothing of it: it stays so while the network is silent.
+     */
+    public static function cameShort(Payment $payment): bool
+    {
+        return self::hasMoneyIn($payment) && ($payment->invoice[self::SHORT] ?? false) === true;
+    }
+
+    /**
+     * Whether its customer is to send the whole sum once more: a transfer of less came for it (cameShort()), unheld, and
+     * its page is open. The one payment with money in whose address, amount and comment are shown again, by every surface
+     * that asks this — the bot's checkout, the website's order, the shop's own page, a checkout repeated —: nothing else
+     * settles it. Once its page's end is past, none shows them, and its customer writes to support.
+     */
+    public static function sendsWhole(Payment $payment): bool
+    {
+        return self::awaitsMoney($payment) && self::cameShort($payment) && $payment->hasOpenPage();
+    }
+
+    /**
+     * Whether its customer, having paid a part of the sum, pays the rest on the same page: money in on it (awaitsMoney()),
+     * its gateway's page open, and a gateway whose page takes a sum in parts (Contracts\TakesRest). The one rule of every
+     * screen that shows such a payment its page again, or speaks of the rest: the bot, the website's order, the return
+     * page.
+     */
+    public function takesRest(Payment $payment): bool
+    {
+        return self::awaitsMoney($payment) && $payment->hasOpenPage() && $this->gateways->find($payment->method->driver) !== null
+            && $this->gateways->forPayment($payment) instanceof TakesRest;
+    }
+
+    /**
+     * The transfers a payment made straight on a blockchain is held for, and those support was told came for it since
+     * (hold(), heldMoneyCame()), the oldest first: each as SeenTransfer has it, `at` a Unix time. None for any other.
+     *
+     * @return list<array{transaction: string, amount: string, currency: string, at: int, held_first: int|null}>
+     */
+    public static function heldTransfers(Payment $payment): array
+    {
+        $kept = $payment->invoice[self::HELD_TRANSFERS] ?? [];
+        usort($kept, static fn(array $a, array $b): int => $a['at'] <=> $b['at']);
+
+        return $kept;
+    }
+
+    /**
+     * What is named on the payment, each once, as it is looked up: the id each word heard on it opens with (keep()) — a
+     * transaction's number at its gateway or its hash, where returns, its payer or support name it (heardReturn()).
+     *
+     * @return list<string>
+     */
+    public static function named(Payment $payment): array
+    {
+        return array_values(array_unique(array_filter(array_map(static fn(mixed $word): mixed => is_array($word) ? reset($word) : null, self::heardEach($payment)), is_string(...))));
+    }
+
+    /**
+     * Another payment the order waits for, when the payment's page opens once (Contracts\SingleUsePage) or it is made
+     * straight on a blockchain (Contracts\NamingByPayer): one held for support, whatever its method — the order is paid no
+     * other way (PaymentService::heldOf()) —, else one with the same method that has money in (PaymentService::moneyIn())
+     * and did not come short (cameShort()): a page this one replaced, paid on after all, or a transfer found for an earlier
+     * address. Nobody is led on to this one meanwhile, nor shown its address — its message may still be in the chat —, or
+     * they would pay twice. Null for none.
+     */
+    public function awaitedBeside(Payment $payment): ?Payment
+    {
+        $driver = $payment->method->driver;
+        if (!$this->gateways->namedByPayer($driver) && ($this->gateways->find($driver) === null || !$this->gateways->forPayment($payment) instanceof SingleUsePage)) {
+            return null;
+        }
+        $held = PaymentService::heldOf($payment->order);
+
+        return $held !== null && $held->id !== $payment->id
+            ? $held
+            : $this->payments->moneyIn($payment->order, $payment->method)->first(static fn(Payment $other): bool => $other->id !== $payment->id && !self::cameShort($other));
+    }
+
+    /**
+     * Whether a word named on the payment after its asks at the open pace ended is still followed (NAMED_UNTIL): it is not
+     * given up on, nor held as unsettled, meanwhile. One named before that leaves the shop's own hours as they are.
+     */
+    public static function stillFollowed(Payment $payment): bool
+    {
+        $until = self::namedUntil($payment);
+        $closed = OnlinePaymentsTask::askedUntil($payment);
+
+        return $until !== null && $until > now()->getTimestamp()
+            && ($closed === null || $until - self::NAMED_HOURS * 3600 > $closed->getTimestamp());
     }
 
     /**
@@ -169,55 +332,124 @@ final class OnlinePayments
     /**
      * Whether asking the payment's gateway now would not ask it (OnlineVerdict::$unasked), told without asking: closed so
      * before (closedUnasked()), or nothing a return named kept on it and its gateway answers only with what its customer's
-     * returns name — the one whose word support may give by hand (Contracts\NamingByHand: BitPay.ir; PayPing asks by its
-     * report without one).
+     * returns name (GatewayRegistry::asksOnlyNamed(): BitPay.ir; PayPing asks by its report without one, and a payment
+     * made straight on a blockchain is looked for on its network).
      */
     public function unaskedNow(Payment $payment): bool
     {
         return self::closedUnasked($payment)
-            || (self::heardEach($payment) === [] && $this->gateways->namedByHand($payment->method->driver));
+            || (self::heardEach($payment) === [] && $this->gateways->asksOnlyNamed($payment->method->driver));
     }
 
     /**
      * Asks `$payment`'s gateway what came of it and acts on the answer, the customer told what a settlement came to; what
      * it came to. A paid or refunded one is paid without asking; one never opened on the gateway (it would not open it)
-     * is closed; one held for support is not asked. `$by`: who of support asked (the report of a hold it causes names them).
+     * is closed; one held for support is not asked. The shop's own ask, or a gateway's call for one: a hold it makes is
+     * told to the customer (hold()), who is not there to read the answer.
      *
      * @throws GatewayUnavailableException the gateway could not say, nothing changed — or `held`: the payment is support's
      */
-    public function check(Payment $payment, ?string $by = null): OnlineState
+    public function check(Payment $payment): OnlineState
     {
-        return $this->checkAsked($payment, $by)[0];
+        return $this->told($payment, $this->ask($payment, null))[0];
     }
 
     /**
-     * check(), and whether its gateway was asked at all: false when the shop had nothing to ask it with — a payment no
-     * customer's return named anything on (OnlineVerdict::$unasked) —, whatever it came to.
+     * check() for whoever asked — the payment's customer, who reads in the answer that it is held, or `$by` of support (the
+     * report of a hold it causes names them) —, and whether its gateway was asked at all: false when the shop had nothing
+     * to ask it with — a payment no customer's return named anything on (OnlineVerdict::$unasked) —, whatever it came to.
      *
      * @return array{OnlineState, bool}
      * @throws GatewayUnavailableException
      */
     public function checkAsked(Payment $payment, ?string $by = null): array
     {
-        return $this->told($payment, $this->ask($payment, $by));
+        return $this->answering($by === null, fn(): array => $this->told($payment, $this->ask($payment, $by)));
+    }
+
+    /**
+     * Money may have come for the payment since the shop stopped asking about it (Contracts\FindsLateMoney::arrived(),
+     * which only says where to look): an unpaid one is asked about as any is (check()), a settled one as of a second word
+     * after its settlement (heardAfter()), so what came is told to support and never settles it twice; of one held for
+     * support, decided by them or not, they are told too, nothing settled and its hold as it was (heldMoneyCame()).
+     *
+     * @throws GatewayUnavailableException
+     */
+    public function moneyCame(Payment $payment): void
+    {
+        $told = $this->inTurn($payment, function () use ($payment): bool {
+            if (!$payment->status->isSettled() && !self::isHeld($payment)) {
+                return false;
+            }
+            self::looked($payment);
+            $payment->status->isSettled() ? $this->heardAfter($payment, null) : $this->heldMoneyCame($payment);
+
+            return true;
+        });
+        if (!$told) {
+            $this->check($payment);
+        }
+    }
+
+    /**
+     * Tells the report group of money that came for a held payment and is its own by its amount or its comment (Contracts\
+     * FindsLateMoney::cameFor(), which answers each transfer once, marked told in the same transaction as the report):
+     * support may have given its customer their due by hand, so the shop settles nothing, lifts no hold and tells the
+     * customer nothing — the hold told them. What is reported is kept on it as well (heldTransfers()). Small ones as
+     * paidBesides() counts them. One support had cancelled waits for their word anew (HELD_ANEW), told by the row as locked
+     * here, as hold() tells it.
+     *
+     * @throws GatewayUnavailableException
+     */
+    private function heldMoneyCame(Payment $payment): void
+    {
+        $gateway = $this->gateways->forPayment($payment);
+        if (!$gateway instanceof FindsLateMoney) {
+            return;
+        }
+        $this->db->transaction(function () use ($payment, $gateway): void {
+            $told = [];
+            $small = self::smallTold($payment);
+            foreach ($gateway->cameFor($payment) as $seen) {
+                $this->logger->error('Online payment {id} is held, and money of its own came: {amount} {coin}, transaction {transaction}', ['id' => $payment->id, 'amount' => $seen->amount, 'coin' => $seen->coin->value, 'transaction' => $seen->transaction]);
+                $isSmall = self::isSmall($payment, $seen);
+                if ($isSmall && ++$small > self::SMALL_MOST) {
+                    continue;
+                }
+                $told[] = [$seen, $isSmall, $isSmall && $small === self::SMALL_MOST];
+            }
+            if ($told === []) {
+                return;
+            }
+            self::lock($payment);
+            $anew = $payment->status === PaymentStatus::Cancelled && $payment->reviewer !== null;
+            self::write($payment, [
+                self::HELD_TRANSFERS => [...self::heldTransfers($payment), ...array_map(static fn(array $one): array => self::transfer($one[0]), $told)],
+                self::TOLD_SMALL => min($small, self::SMALL_MOST),
+            ] + ($anew ? [self::HELD_ANEW => true] : []));
+            foreach ($told as [$seen, $isSmall, $last]) {
+                $this->reports->heldMoneyCame($payment, $payment->reference ?? $this->invoices->orderId($payment), $seen, $isSmall, $anew, $last);
+            }
+        });
     }
 
     /**
      * A signed webhook's word on the payment (Contracts\SignedWebhook): kept on it as its invoice's `heard`, once and while
      * it is unpaid, then acted on as any ask is (check()) — its gateway's check() reads it. A word about one of several
      * things of the gateway's own (`$each`, DTO\WebhookWord::$each — told apart by the word's first field, the thing's id
-     * at the gateway) is kept beside the others heard (keep()); on a payment settled already it is asked about by itself
-     * (heardAfter()). What it came to; null when the word could not be kept now — other calls kept theirs each time, or
-     * one named after the payment was paid could not be asked about —, so the gateway is to send it again (Controllers\
-     * GatewayWebhookController answers it 503).
+     * at the gateway) is kept beside the others heard (keep()) and followed as a return's is, whatever became of the
+     * payment meanwhile (NAMED_HOURS); on a payment settled already, or one held that support has decided, it is asked
+     * about by itself (heardAfter()). What it came to; null when the word could not be kept now — other calls kept theirs
+     * each time, or one named after the payment was paid or decided could not be asked about —, so the gateway is to send
+     * it again (Controllers\GatewayWebhookController answers it 503).
      *
      * @param array<string, mixed> $word
      * @throws GatewayUnavailableException `held`: the payment is support's
      */
     public function hear(Payment $payment, array $word, bool $each = false): ?OnlineState
     {
-        $settled = false;
-        $kept = $this->inTurn($payment, function () use ($payment, $word, $each, &$settled): bool {
+        $after = null;
+        $kept = $this->inTurn($payment, function () use ($payment, $word, $each, &$after): bool {
             if (!$each) {
                 // Sent again (a gateway retries until it hears a 200): the first word stays.
                 if (!isset($payment->invoice['heard'])) {
@@ -226,36 +458,35 @@ final class OnlinePayments
 
                 return true;
             }
-            if ($payment->status->isSettled()) {
-                $settled = true;
+            $after = match (true) {
+                $payment->status->isSettled() => OnlineState::Paid,
+                self::isHeld($payment) && $payment->reviewer !== null && !self::awaitsDecision($payment) => OnlineState::Closed,
+                default => null,
+            };
 
-                return $this->heardAfter($payment, $word);
-            }
-
-            return $this->keep($payment, $word);
+            return $after === null ? $this->keep($payment, $word) : $this->heardAfter($payment, $word);
         });
-        if ($settled) {
-            return $kept ? OnlineState::Paid : null;
-        }
 
-        return $kept ? $this->check($payment) : null;
+        return $kept ? $after ?? $this->check($payment) : null;
     }
 
     /**
      * What a customer's return named (Contracts\NamingReturn: their browser sent it back) — or what support gave of what
      * the gateway's panel shows (Contracts\NamingByHand; `$by`: who of support) —: kept on the payment beside the others
-     * its returns named (keep()), RETURNS_MOST at most, then acted on as any ask is (check()) — its gateway's check()
-     * reads them. A newer one past RETURNS_MOST takes the oldest one's place, that one asked about once more beside them
-     * as it goes (checkBeside()). It is its only copy, sent by nobody again: one not kept — other calls kept theirs each
-     * time — is asked about once beside those kept. A payment paid already answers paid to it, whatever its gateway can
-     * say now of what it named (heardAfter()). Support's word is said in the log, and names them on the settlement it
-     * brings, when the gateway says it is what was paid.
+     * its returns named (keep()), RETURNS_MOST at most, then acted on as any ask is (checkAsked()) — its gateway's check()
+     * reads them — and asked about for NAMED_HOURS from then at the most, whatever the payment's status (Tasks\
+     * OnlinePaymentsTask, endNamed()). A newer one past RETURNS_MOST takes the oldest one's place, that one asked about
+     * once more beside them as it goes (checkBeside()). It is its only copy, sent by nobody again: one not kept — other
+     * calls kept theirs each time — is asked about once beside those kept. A payment paid already answers paid to it,
+     * whatever its gateway can say now of what it named (heardAfter()). Support's word is said in the log, and names them
+     * on the settlement it brings, when the gateway says it is what was paid. `$there`: whether the customer reads this
+     * answer — not when the gateway's own server brought the word: a hold it makes is told to them then (hold()).
      *
      * @param array<string, mixed> $word
      * @throws GatewayUnavailableException `held`: the payment is support's — or the gateway could not be asked, `lost`
      *                                     when the word was not kept either
      */
-    public function heardReturn(Payment $payment, array $word, ?string $by = null): OnlineState
+    public function heardReturn(Payment $payment, array $word, ?string $by = null, bool $there = true): OnlineState
     {
         if ($by !== null) {
             $this->logger->info('Online payment {id}: {by} of support gave {word} to ask its gateway with', ['id' => $payment->id, 'by' => $by, 'word' => json_encode($word)]);
@@ -276,22 +507,21 @@ final class OnlinePayments
             return OnlineState::Paid;
         }
         $typed = $by === null ? null : $word;
-        if (!$kept) {
-            return $this->checkBeside($payment, $word, $by, $typed, kept: false);
-        }
 
-        return $dropped === null
-            ? $this->told($payment, $this->ask($payment, $by, typed: $typed))[0]
-            : $this->checkBeside($payment, $dropped, $by, $typed, kept: true);
+        return $this->answering($there && $by === null, fn(): OnlineState => match (true) {
+            !$kept => $this->checkBeside($payment, $word, $by, $typed, kept: false),
+            $dropped !== null => $this->checkBeside($payment, $dropped, $by, $typed, kept: true),
+            default => $this->told($payment, $this->ask($payment, $by, typed: $typed))[0],
+        });
     }
 
     /**
      * What a customer's return named, kept on the payment without asking its gateway (heardReturn()'s keeping, while its
-     * asks are throttled: Controllers\CallbackController): the shop's next ask has it. Nothing on a payment settled or
-     * held. One past RETURNS_MOST takes the oldest one's place, which is not asked about again — said in the log and to
-     * the report group with what it named, for support to look for (and give by hand, «ثبت شماره تراکنش»: unaskedReturn()).
-     * Whether it was kept (or there was nothing to keep it on): false when other calls kept theirs each time — said alike;
-     * nothing will ask about it.
+     * asks are throttled: Controllers\CallbackController): the shop's next ask has it, for NAMED_HOURS as heardReturn()'s.
+     * Nothing on a payment settled or held. One past RETURNS_MOST takes the oldest one's place, which is not asked about
+     * again — said in the log and to the report group with what it named, for support to look for (and give by hand, «ثبت
+     * شماره تراکنش»: unaskedReturn()). Whether it was kept (or there was nothing to keep it on): false when other calls
+     * kept theirs each time — said alike; nothing will ask about it.
      *
      * @param array<string, mixed> $word
      */
@@ -323,9 +553,9 @@ final class OnlinePayments
      * still settles it (check()). One its gateway's signed webhooks, or its customer's returns, named things of its own on
      * (hear() with `$each`, heardReturn()) is asked about once more (check(): settled, the customer is told): one the
      * gateway cannot say what came of stays as it is, to be asked again — a moment's outage is no hold —, and is held for
-     * support once its page closed `$reviewHours` ago — never closed as if nothing came. (One whose gateway had nothing to
-     * ask with was closed by the task's ask before this, as never asked: OnlineVerdict::$unasked.) One opened under another
-     * credential than its method has now (Contracts\CredentialBound: Zibal's or Zarinpal's merchant code, BitPay.ir's key)
+     * support once its page closed `$reviewHours` ago — not while a word named since is still followed (stillFollowed()) —,
+     * never closed as if nothing came. (One whose gateway had nothing to ask with was closed by the task's ask before
+     * this, as never asked: OnlineVerdict::$unasked.) One opened under another credential than its method has now (Contracts\CredentialBound: Zibal's merchant code, BitPay.ir's key, others')
      * was never asked with the one its gateway knows it by, whatever its status: held for support (holdMoved()) — pending
      * with nothing named on it, or failed or cancelled (its order paid on a new page meanwhile) once an ask found its
      * gateway would not be asked while its asks ran (foundMoved()) —, never closed nor left as unpaid; the old credential
@@ -356,10 +586,10 @@ final class OnlinePayments
             } catch (GatewayUnavailableException $e) {
                 // Counted, as the late hours are, from where its gateway's verify window ends (ASK_UNTIL).
                 $closed = OnlinePaymentsTask::askedUntil($payment);
-                if (!$e->held && ($closed === null || $closed->copy()->addHours($reviewHours)->isPast())) {
+                if (!$e->held && ($closed === null || $closed->copy()->addHours($reviewHours)->isPast()) && !self::stillFollowed($payment)) {
                     $this->inTurn($payment, function () use ($payment, $e, $returns): void {
                         if (!$payment->status->isSettled() && !self::isHeld($payment)) {
-                            $this->hold($payment, sprintf('the gateway could not say what came of what %s named on payment #%d by the time the shop gives up on it: %s', $returns ? 'the customer\'s returns' : 'its signed webhooks', $payment->id, $e->detail), null, $returns ? PaymentService::NOTE_UNFOLLOWED_RETURNS : PaymentService::NOTE_UNFOLLOWED);
+                            $this->hold($payment, sprintf('the gateway could not say what came of what %s named on payment #%d by the time the shop gives up on it: %s', $returns ? 'the customer\'s returns' : 'its signed webhooks', $payment->id, $e->detail), null, $returns ? PaymentService::NOTE_UNFOLLOWED_RETURNS : PaymentService::NOTE_UNFOLLOWED, money: false);
                         }
                     });
                 }
@@ -374,6 +604,47 @@ final class OnlinePayments
         }
 
         return $unanswered === null ? $this->payments->closeOnline($payment) : $this->closeUnanswered($payment, $unanswered);
+    }
+
+    /**
+     * Ends the asks a word named on the payment brought (NAMED_UNTIL), once the shop's other asks are over (Tasks\
+     * OnlinePaymentsTask, which asked just now) and its gateway answered since the word was named — whatever it said: "no
+     * such transaction" is an answer —, or their moment passed; one its payer named on a blockchain is asked about to that
+     * moment all the same (NAMED_HOURS). Answered, nothing more happens, and a word mistyped blocks no order (one still
+     * pending is close()'s to end). Never answered by then, the payment is held for support as named and never followed up,
+     * no word that money came — pending too, but for what a signed webhook named, which close() holds at the end of the
+     * review hours. One with money in is holdUnsettled()'s. `$unanswered`: why the last ask got no answer; null when it did.
+     */
+    public function endNamed(Payment $payment, ?string $unanswered): void
+    {
+        $this->inTurn($payment, function () use ($payment, $unanswered): void {
+            $until = self::namedUntil($payment);
+            if ($until === null || self::isHeld($payment) || self::hasMoneyIn($payment) || !$payment->status->awaitsGateway()) {
+                return;
+            }
+            $answered = $unanswered === null || ($payment->invoice[self::NAMED_ANSWERED] ?? false) === true;
+            if ($until > now()->getTimestamp() && (!$answered || $this->gateways->namedByPayer($payment->method->driver))) {
+                return;
+            }
+            if ($answered) {
+                self::write($payment, [self::NAMED_UNTIL => null, self::NAMED_ANSWERED => null]);
+
+                return;
+            }
+            $returns = $this->namedByReturns($payment);
+            if (!$returns && $payment->status === PaymentStatus::Pending) {
+                return;
+            }
+            $this->hold(
+                $payment,
+                sprintf('the gateway never answered about what was named on payment #%d, in the %d hours since: %s', $payment->id, self::NAMED_HOURS, $unanswered),
+                null,
+                $returns ? PaymentService::NOTE_UNFOLLOWED_RETURNS : PaymentService::NOTE_UNFOLLOWED,
+                money: false,
+                // Named under a credential its method no longer has: the report says whose panel to look in.
+                marks: !self::foundMoved($payment) && $this->gateways->credentialMoved($payment) ? [self::MOVED => true] : [],
+            );
+        });
     }
 
     /**
@@ -409,7 +680,6 @@ final class OnlinePayments
     private function holdMoved(Payment $payment): void
     {
         $this->inTurn($payment, function () use ($payment): void {
-            $pending = $payment->status === PaymentStatus::Pending;
             if (!$payment->status->awaitsGateway() || $payment->reviewer !== null
                 || self::isHeld($payment) || self::closedKnownUnpaid($payment) || !$this->gateways->credentialMoved($payment)) {
                 return;
@@ -419,7 +689,7 @@ final class OnlinePayments
                 sprintf('payment #%d was opened under another credential than its method has now, and its gateway was never asked about it with the one it was opened under by the time the shop gives up on it', $payment->id),
                 null,
                 UnverifiedHold::Unknown->note(),
-                money: $pending && UnverifiedHold::Unknown->money(),
+                money: false,
                 marks: self::foundMoved($payment) ? [] : [self::MOVED => true],
             );
         });
@@ -442,13 +712,14 @@ final class OnlinePayments
     /**
      * Whether the order was paid on one of its pages of `$method` the checkout would not show again — its page closing
      * within PaymentService::LINK_SPARE_MINUTES, or closed, or one that opens once its customer was led on to (`led`,
-     * Contracts\SingleUsePage) —: each is asked about before another is opened (a bank's text may reach the gateway
-     * minutes after the transfer; a customer may tap «پرداخت» again after paying); what settling the one the gateway says
+     * Contracts\SingleUsePage), replaced by a later one already (PaymentService::NOTE_REPLACED) while the shop still asks
+     * about it (stillAsked()) —: each is asked about before another is opened (a bank's text may reach the gateway minutes
+     * after the transfer; a customer may tap «پرداخت» again after paying); what settling the one the gateway says
      * was paid came to, null for none. Settled: the checkout answers with the order as it stands — the customer's word on
      * it —, so no notice is sent; credited — its order closed in that same moment —: the customer is told the money went
      * to the wallet; decided by another call a moment earlier: that call told them. A gateway that cannot say is asked
-     * again later (Tasks\OnlinePaymentsTask); the checkout goes on meanwhile. One whose answer holds it for support stops
-     * the checkout.
+     * again later (Tasks\OnlinePaymentsTask); the checkout goes on meanwhile — asking about no other page once its gateway
+     * is out of reach, since its customer waits. One whose answer holds it for support stops the checkout.
      *
      * @throws PaymentHeldException a page's answer held it: its order waits for support
      */
@@ -459,21 +730,30 @@ final class OnlinePayments
         }
         $closing = $order->payments()
             ->where('payment_method_id', $method->id)
-            ->where('status', PaymentStatus::Pending->value)
             ->whereNotNull('link')
             ->where(static fn(Builder $gone) => $gone
-                ->where('link_expires_at', '<=', now()->addMinutes(PaymentService::LINK_SPARE_MINUTES))
-                ->orWhereNotNull('invoice->led'))
+                ->where(static fn(Builder $open) => $open
+                    ->where('status', PaymentStatus::Pending->value)
+                    ->where(static fn(Builder $page) => $page
+                        ->where('link_expires_at', '<=', now()->addMinutes(PaymentService::LINK_SPARE_MINUTES))
+                        ->orWhereNotNull('invoice->led')))
+                ->orWhere(static fn(Builder $replaced) => $replaced
+                    ->where('status', PaymentStatus::Failed->value)
+                    ->where('note', PaymentService::NOTE_REPLACED)))
             ->with('method')
-            ->get();
+            ->get()
+            ->filter(fn(Payment $payment): bool => $payment->status === PaymentStatus::Pending || $this->stillAsked($payment));
         foreach ($closing as $payment) {
             try {
-                [, $settlement] = $this->ask($payment, null);
+                [, $settlement] = $this->answering(true, fn(): array => $this->ask($payment, null));
             } catch (GatewayUnavailableException $e) {
                 if ($e->held) {
                     throw new PaymentHeldException($payment);
                 }
                 $this->logger->warning('Online payment {id} could not be asked about before another page was opened: {detail}', ['id' => $payment->id, 'detail' => $e->detail]);
+                if ($e->outOfReach()) {
+                    break;
+                }
 
                 continue;
             }
@@ -609,13 +889,15 @@ final class OnlinePayments
         try {
             $verdict = $gateway->check($besides === null ? $payment : self::beside($payment, $besides, $oldest));
         } catch (GatewayUnavailableException $e) {
+            // Answered under the credential it was opened with: a hold of it is no old credential's.
+            if (($e->held || $e->moneyIn) && self::foundMoved($payment)) {
+                self::unmarkMoved($payment);
+            }
             if ($e->held) {
-                // Answered under the credential it was opened with: its hold is no old credential's.
-                if (self::foundMoved($payment)) {
-                    self::unmarkMoved($payment);
-                }
                 // One the shop never verified says so, never that the gateway confirmed it (NOTE_HELD).
-                $this->hold($payment, $e->detail, $by, $e->unverified?->note() ?? PaymentService::NOTE_HELD, $e->unverified?->money() ?? true);
+                $this->hold($payment, $e->detail, $by, $e->unverified?->note() ?? PaymentService::NOTE_HELD, $e->unverified?->money() ?? true, seen: $e->seen);
+            } elseif ($e->moneyIn) {
+                $this->markMoneyIn($payment, short: null);
             } elseif (!self::foundMoved($payment) && !self::closedKnownUnpaid($payment) && $this->stillAsked($payment) && $this->gateways->credentialMoved($payment)) {
                 // Not asked under its method's other credential while its asks run: marked, so the shop holds it when they end.
                 self::mark($payment, [self::MOVED => true]);
@@ -629,10 +911,18 @@ final class OnlinePayments
         if (!$verdict->unasked && self::foundMoved($payment)) {
             self::unmarkMoved($payment);
         }
+        // An answer about what was named on it, whatever it says (endNamed()).
+        if (!$verdict->unasked && self::namedUntil($payment) !== null && !isset($payment->invoice[self::NAMED_ANSWERED])) {
+            self::write($payment, [self::NAMED_ANSWERED => true]);
+        }
 
         if ($verdict->state === OnlineState::Paid) {
             $named = $typed === null ? null : $typed[array_key_first($typed)] ?? null;
             $reviewer = (is_string($named) || is_int($named)) && $verdict->reference === (string) $named ? $by : null;
+            if ($verdict->besides !== null) {
+                // Before the settlement, which delivers the order too: cut short there, the log alone has it.
+                $this->logger->warning('Online payment {id} is being settled, with more money on it than what pays it: {detail}', ['id' => $payment->id, 'detail' => $verdict->besides]);
+            }
             $settlement = $this->payments->settleOnline($payment, $verdict->reference, $reviewer);
             // More money on it than what paid it, told by the call that settled it.
             if ($verdict->besides !== null && $settlement !== OnlineSettlement::Decided) {
@@ -646,7 +936,7 @@ final class OnlinePayments
                 $this->payments->askedAfterAll($payment);
                 // Failed or cancelled already under another note (its order paid another way, say): its gateway's word kept.
                 if (!self::closedKnownUnpaid($payment)) {
-                    self::markClosedUnpaid($payment);
+                    self::write($payment, [self::CLOSED_UNPAID => true]);
                 }
             }
             // Money it once said came in on it, closed with nothing settled: support looks at the gateway at once.
@@ -656,11 +946,26 @@ final class OnlinePayments
 
                 throw new GatewayUnavailableException($detail, held: true);
             }
-        } elseif ($verdict->moneyIn && !self::hasMoneyIn($payment) && self::mark($payment, ['money_in' => true])) {
-            $this->logger->info('Online payment {id} has money in at its gateway, not settled yet', ['id' => $payment->id]);
+        } elseif ($verdict->moneyIn) {
+            $this->markMoneyIn($payment, $verdict->short);
         }
 
         return [$verdict->state, null, $verdict->unasked];
+    }
+
+    /**
+     * Marks a payment its gateway said money came in on, not settled yet (hasMoneyIn()): once, said in the log — and
+     * whether that is final and short of it (cameShort()), as this answer has it: the whole sum may be on its way since.
+     * `$short` null: an ask that failed, which is no news of it — what the last answer said of it stays.
+     */
+    private function markMoneyIn(Payment $payment, ?bool $short): void
+    {
+        if (!self::hasMoneyIn($payment) && self::mark($payment, ['money_in' => true])) {
+            $this->logger->info('Online payment {id} has money in at its gateway, not settled yet', ['id' => $payment->id]);
+        }
+        if ($short !== null && self::hasMoneyIn($payment) && self::cameShort($payment) !== $short) {
+            self::write($payment, [self::SHORT => $short ? true : null]);
+        }
     }
 
     /**
@@ -669,30 +974,81 @@ final class OnlinePayments
      * unsettled too long, or closed it after saying money had come in on it; what its signed webhooks or its customer's
      * returns named on it could not be followed up; or its gateway's driver is no longer installed: never settled by the
      * shop's own asking from then on — the gateway would only say "verified before" —, its note (`$note`) saying so on
-     * the payments screen, the log what the gateway said, and the report group told once (ShopReports::heldPayment()), in
-     * one transaction. One whose order had closed already (dropped unpaid, or paid another way: awaitsDecision() but not
-     * awaitsSupport()) has its customer told unprompted that it is with support, who are checking it — nothing
-     * else would tell them their money arrived —, unless it is held for no money the gateway said came, or money it hands
-     * back (`$money` false: too many things named on it, its driver gone, UnverifiedHold::MoneyBack, an old credential's
-     * failed or cancelled payment: holdMoved()). `$marks`: more of the shop's marks written with the hold.
+     * the payments screen, the log what the gateway said, and the report group told once (ShopReports::heldPayment(), with
+     * the transfer it is held for, `$seen`, kept on it too: heldTransfers()), in one transaction; its customer is told once
+     * too (tellHeld()). `$money`: whether the gateway said money came that may be the shop's — not of what was named and
+     * never answered about, too many things named, a driver gone, an old credential's payment, UnverifiedHold::MoneyBack
+     * and Unclaimed. `$marks`: more of the shop's marks written with the hold. One support had cancelled before it waits for their word anew
+     * (HELD_ANEW): told by the row as this hold locked it, so a cancel at the same moment comes before it, or after and
+     * is their word on it.
      *
      * @param array<string, mixed> $marks
      */
-    private function hold(Payment $payment, string $detail, ?string $by, string $note = PaymentService::NOTE_HELD, bool $money = true, array $marks = []): void
+    private function hold(Payment $payment, string $detail, ?string $by, string $note = PaymentService::NOTE_HELD, bool $money = true, array $marks = [], ?SeenTransfer $seen = null): void
     {
-        $held = $this->db->transaction(function () use ($payment, $detail, $by, $note, $marks): bool {
+        if ($seen !== null) {
+            $marks[self::HELD_TRANSFERS] = [self::transfer($seen)];
+        }
+        $held = $this->db->transaction(function () use ($payment, $detail, $by, $note, $marks, $seen): bool {
             if (!self::mark($payment, ['held' => $detail] + $marks, ['note' => $note])) {
                 return false;
             }
-            $this->reports->heldPayment($payment, $payment->reference ?? $this->invoices->orderId($payment), $detail, $by);
+            self::lock($payment);
+            if ($payment->status === PaymentStatus::Cancelled && $payment->reviewer !== null) {
+                self::write($payment, [self::HELD_ANEW => true]);
+            }
+            $this->reports->heldPayment($payment, $payment->reference ?? $this->invoices->orderId($payment), $detail, $by, $seen);
 
             return true;
         });
         if ($held) {
             $this->logger->error('Online payment {id} is held for support: {detail}', ['id' => $payment->id, 'detail' => $detail]);
-            if ($money && self::awaitsDecision($payment) && !self::awaitsSupport($payment)) {
-                $this->notifier->paymentHeld($payment);
-            }
+            $this->tellHeld($payment, $money);
+        }
+    }
+
+    /** @return array{transaction: string, amount: string, currency: string, at: int, held_first: int|null} As heldTransfers() keeps it */
+    private static function transfer(SeenTransfer $seen): array
+    {
+        return ['transaction' => $seen->transaction, 'amount' => $seen->amount, 'currency' => $seen->coin->value, 'at' => $seen->at->getTimestamp(), 'held_first' => $seen->heldFirst];
+    }
+
+    /**
+     * Tells a held payment's customer that support has it (CustomerNotifier::paymentHeld(): that their money reached the
+     * shop only when it did, `$money`), once, unless they read it in the answer they are waiting for (answering()): one
+     * whose order still waits is paid no other way meanwhile, and one who gave a transaction was told the shop looks for
+     * it. Of an order closed before that with nothing of theirs named on it, only when money came. Never of a failed or
+     * cancelled payment held for its old credential alone (holdMoved()): most never paid that page.
+     */
+    private function tellHeld(Payment $payment, bool $money): void
+    {
+        $told = match (true) {
+            $this->answering, !self::awaitsDecision($payment) => false,
+            self::foundMoved($payment) && $payment->status !== PaymentStatus::Pending => false,
+            self::awaitsSupport($payment) => true,
+            default => $money || (self::namedUntil($payment) !== null && $this->namedByReturns($payment)),
+        };
+        if ($told) {
+            $this->notifier->paymentHeld($payment, $money, $this->gateways->namedByPayer($payment->method->driver));
+        }
+    }
+
+    /**
+     * Runs `$step` as the answer to the payment's customer, who asked and reads what came of it (`$customer`) — or as
+     * support's ask, which its customer hears nothing of: hold().
+     *
+     * @template T
+     * @param \Closure(): T $step
+     * @return T
+     */
+    private function answering(bool $customer, \Closure $step): mixed
+    {
+        $was = $this->answering;
+        $this->answering = $customer;
+        try {
+            return $step();
+        } finally {
+            $this->answering = $was;
         }
     }
 
@@ -701,13 +1057,16 @@ final class OnlinePayments
      * list, in its turn: not again when one heard of the same thing (its first field) says all it says — sent again —,
      * beside it when it says more (a mark a later webhook added), so the list only grows and a write over it is known
      * to be over the list read (mark()'s `$grown`). A new thing past HEARD_MOST holds the payment for support, since it
-     * may be the one paid; a return's (`$returned`) past RETURNS_MOST takes the place of the oldest, given back in
+     * may be the one paid; a return's (`$returned`) past RETURNS_MOST words — each counted, of the same thing or not:
+     * anyone may write what it says beside the thing's id (PayStar's card) — takes the place of the oldest, given back in
      * `$dropped` for the caller to ask about once more (heardReturn()) — the count of those dropped (DROPPED) grown by
      * one, so a list another call wrote over at the same moment is never written over unseen —, its count read here, in
-     * the payment's turn. Nothing is kept on a payment held for support; one paid meanwhile hears it after (heardAfter();
-     * not while `$asking` is throttled — a return's word to a paid payment is nothing to keep). A word another call kept
-     * meanwhile — the turn not had, its lock's folder not writable — is read afresh and this one kept beside it, TRIES
-     * times at most: false when it still was not kept, said in the log.
+     * the payment's turn. A word starts NAMED_HOURS anew, one kept before too: its customer is told each time that the
+     * shop looks for it, and a webhook sent again may have more to tell than the first. Nothing is kept on a payment held
+     * for support; one paid meanwhile hears it after (heardAfter(); not while `$asking` is throttled — a return's word to
+     * a paid payment is nothing to keep). A word another call kept meanwhile — the turn not had, its lock's folder not
+     * writable — is read afresh and this one kept beside it, TRIES times at most: false when it still was not kept, said
+     * in the log.
      *
      * @param array<string, mixed> $word
      * @param array<array-key, mixed>|null $dropped
@@ -731,19 +1090,21 @@ final class OnlinePayments
             foreach ($heard as $kept) {
                 $thing = is_array($kept) ? ($kept[$field] ?? null) : null;
                 if ($thing === $word[$field] && array_diff_key($word, $kept) === [] && array_filter($word, static fn(mixed $value, int|string $key): bool => $kept[$key] !== $value, ARRAY_FILTER_USE_BOTH) === []) {
+                    self::write($payment, self::stamp());
+
                     return true;
                 }
                 $things[(string) json_encode($thing)] = true;
             }
-            $marks = ['heard' => [...$heard, $word]];
-            if (!isset($things[(string) json_encode($word[$field])]) && count($things) >= ($returned ? self::RETURNS_MOST : self::HEARD_MOST)) {
-                if (!$returned) {
-                    $this->hold($payment, sprintf('the gateway\'s signed webhooks named more than %d of its own payments for payment #%d (its reference there %s): one past them may be the one paid — support decides', self::HEARD_MOST, $payment->id, $payment->reference ?? '-'), null, PaymentService::NOTE_UNFOLLOWED, money: false);
+            $marks = ['heard' => [...$heard, $word]] + self::stamp();
+            if (!$returned && !isset($things[(string) json_encode($word[$field])]) && count($things) >= self::HEARD_MOST) {
+                $this->hold($payment, sprintf('the gateway\'s signed webhooks named more than %d of its own payments for payment #%d (its reference there %s): one past them may be the one paid — support decides', self::HEARD_MOST, $payment->id, $payment->reference ?? '-'), null, PaymentService::NOTE_UNFOLLOWED, money: false);
 
-                    return true;
-                }
+                return true;
+            }
+            if ($returned && count($heard) >= self::RETURNS_MOST) {
                 $dropped = is_array($heard[0]) ? $heard[0] : null;
-                $marks = ['heard' => [...array_slice($heard, 1), $word], self::DROPPED => self::droppedOf($payment) + 1];
+                $marks = ['heard' => [...array_slice($heard, 1), $word], self::DROPPED => self::droppedOf($payment) + 1] + $marks;
             }
             if (self::mark($payment, $marks, grown: ['heard' => count($heard)])) {
                 return true;
@@ -761,50 +1122,110 @@ final class OnlinePayments
      * A word about one of several things of the gateway's own on a payment settled already — a signed webhook's (hear()
      * with `$each`), or a return's (`$returned`, heardReturn()) —, in its turn: the thing that settled it (its reference)
      * heard again is nothing; another is asked about at the gateway by itself — paid, or held, it is told to the report
-     * group and the log (paidBesides()); money in on it is said in the log, its last word (paid, held) to come —, never
-     * settled nor held, the customer told nothing. False when the gateway could not be asked, said in the log with what
-     * was named: a webhook is to be sent again, nothing else asking about it.
+     * group and the log (paidBesides()), unless what the gateway says was paid is what settled it (PayStar and PayPing
+     * answer for the payment, whatever the word named); money in on it is said in the log, its last word (paid, held) to
+     * come —, never settled nor held, the customer told nothing. False when the gateway could not be asked, said in the
+     * log with what was named: a webhook is to be sent again, nothing else asking about it. Null for no word at all: money
+     * its gateway found by itself (moneyCame()), asked about as the payment stands, with nothing named on it.
      *
-     * @param array<string, mixed> $word
+     * A signed webhook's on a held payment support has decided comes here too: nothing settled it, so its own reference
+     * is no old news — what it was held for is, and money handed back is none to look for —, and what support decided
+     * stays as they left it.
+     *
+     * @param array<string, mixed>|null $word
      */
-    private function heardAfter(Payment $payment, array $word, bool $returned = false): bool
+    private function heardAfter(Payment $payment, ?array $word, bool $returned = false): bool
     {
-        $thing = reset($word);
+        $thing = $word === null ? null : reset($word);
+        $source = match (true) {
+            $word === null => 'its network',
+            $returned => 'a customer\'s return',
+            default => 'its signed webhook',
+        };
+        $settled = $payment->status->isSettled();
         $gateway = $this->gateways->forPayment($payment);
-        if (((is_string($thing) || is_int($thing)) && (string) $thing === $payment->reference) || !$gateway instanceof OnlineGateway) {
+        if (($settled && (is_string($thing) || is_int($thing)) && (string) $thing === $payment->reference) || !$gateway instanceof OnlineGateway) {
             return true;
         }
         $alone = clone $payment;
-        $alone->setAttribute('invoice', ['heard' => [$word]] + ($payment->invoice ?? []));
+        $alone->setAttribute('invoice', ['heard' => $word === null ? [] : [$word]] + ($payment->invoice ?? []));
         try {
             $verdict = $gateway->check($alone);
         } catch (GatewayUnavailableException $e) {
             if (!$e->held) {
-                $this->logger->warning('Online payment {id} was paid; what {source} named after could not be asked about ({thing}): {detail}', ['id' => $payment->id, 'source' => $returned ? 'a customer\'s return' : 'a signed webhook', 'thing' => json_encode($thing), 'detail' => $e->detail]);
+                $this->logger->warning('Online payment {id} was {ended}; what {source} named after could not be asked about ({thing}): {detail}', ['id' => $payment->id, 'ended' => self::ended($payment), 'source' => $source, 'thing' => json_encode($thing), 'detail' => $e->detail]);
 
                 return false;
             }
-            $this->paidBesides($payment, $e->detail);
+            if ($settled || ($e->unverified !== UnverifiedHold::MoneyBack && $e->detail !== ($payment->invoice['held'] ?? null))) {
+                $this->paidBesides($payment, $e->detail, $e->seen, $e->seen?->transaction);
+            }
 
             return true;
         }
         if ($verdict->state === OnlineState::Paid) {
-            $this->paidBesides($payment, sprintf('the gateway says %s, which %s named after payment #%d was paid by %s, was paid in full too', $verdict->reference ?? json_encode($thing), $returned ? 'a customer\'s return' : 'its signed webhook', $payment->id, $payment->reference ?? '-'));
+            if ($settled && $verdict->reference !== null && $verdict->reference === $payment->reference) {
+                return true;
+            }
+            $this->paidBesides($payment, sprintf($settled
+                ? 'the gateway says %1$s, which %2$s named after payment #%3$d was paid by %4$s, was paid in full too'
+                : 'the gateway says %1$s, which %2$s named after support had cancelled payment #%3$d, was paid in full', $verdict->reference ?? json_encode($thing), $source, $payment->id, $payment->reference ?? '-'), transaction: $verdict->reference);
         } elseif ($verdict->moneyIn) {
-            $this->logger->warning('Online payment {id} was paid; its gateway has money in on {thing} as well, not settled yet', ['id' => $payment->id, 'thing' => json_encode($thing)]);
+            $this->logger->warning('Online payment {id} was {ended}; its gateway has money in on {thing} as well, not settled yet', ['id' => $payment->id, 'ended' => self::ended($payment), 'thing' => json_encode($thing)]);
         }
 
         return true;
     }
 
-    /**
-     * Tells the report group and the log of money the gateway has on a payment settled already, besides what paid it
-     * (`$detail`, its word): never settled by the shop, the customer told nothing — support's to give, if theirs.
-     */
-    private function paidBesides(Payment $payment, string $detail): void
+    /** How a payment ended that its gateway still speaks of (heardAfter()), in the log's words. */
+    private static function ended(Payment $payment): string
     {
-        $this->logger->error('Online payment {id} was paid, and its gateway has more money on it: {detail}', ['id' => $payment->id, 'detail' => $detail]);
-        $this->reports->paidBesides($payment, $payment->reference ?? $this->invoices->orderId($payment), $detail);
+        return $payment->status->isSettled() ? 'paid' : 'held, then cancelled by support';
+    }
+
+    /**
+     * Tells the report group and the log of money the gateway has on a payment settled already, besides what paid it, or
+     * on a held one support has decided (`$detail`, its word; `$seen`, the transfer, of one held for it): never settled by
+     * the shop, the customer told nothing — support's to give, if theirs. The same news once, however often its word is
+     * sent again: a transfer made straight on a blockchain is itself (`$transaction`, its id; null for what came beside it
+     * as it was settled), a gateway's own payment what is said of it, which may be another thing later. Transfers of less
+     * than the sum (isSmall()) SMALL_MOST times in all, the log alone past them. What was told is kept on the payment with
+     * the report, in one transaction, in its turn.
+     */
+    private function paidBesides(Payment $payment, string $detail, ?SeenTransfer $seen = null, ?string $transaction = null): void
+    {
+        $news = $transaction !== null && $this->gateways->namedByPayer($payment->method->driver) ? $transaction : hash('xxh128', $detail);
+        $told = $payment->invoice[self::TOLD_BESIDES] ?? null;
+        $told = is_array($told) ? array_values($told) : [];
+        if (in_array($news, $told, true)) {
+            return;
+        }
+        $this->logger->error('Online payment {id} was {ended}, and its gateway has more money on it: {detail}', ['id' => $payment->id, 'ended' => self::ended($payment), 'detail' => $detail]);
+        $isSmall = $seen !== null && self::isSmall($payment, $seen);
+        $small = self::smallTold($payment) + ($isSmall ? 1 : 0);
+        if ($isSmall && $small > self::SMALL_MOST) {
+            return;
+        }
+        $this->db->transaction(function () use ($payment, $detail, $seen, $news, $told, $isSmall, $small): void {
+            self::write($payment, [self::TOLD_BESIDES => [...$told, $news]] + ($isSmall ? [self::TOLD_SMALL => $small] : []));
+            $this->reports->paidBesides($payment, $payment->reference ?? $this->invoices->orderId($payment), $detail, $seen, last: $isSmall && $small === self::SMALL_MOST);
+        });
+    }
+
+    /** Whether a transfer is less than the payment asked: what anybody may send any number of. */
+    private static function isSmall(Payment $payment, SeenTransfer $seen): bool
+    {
+        $asked = (string) $payment->currency_amount;
+
+        return !is_numeric($asked) || bccomp($seen->amount, $asked, self::COIN_SCALE) < 0;
+    }
+
+    /** How many small transfers support was told of on the payment (TOLD_SMALL). */
+    private static function smallTold(Payment $payment): int
+    {
+        $small = $payment->invoice[self::TOLD_SMALL] ?? 0;
+
+        return is_int($small) ? $small : 0;
     }
 
     /**
@@ -861,6 +1282,24 @@ final class OnlinePayments
         return is_int($dropped) ? $dropped : 0;
     }
 
+    /** Until when, a Unix time, the payment is asked about for what was named on it (NAMED_UNTIL); null for nothing named, or its end come. */
+    private static function namedUntil(Payment $payment): ?int
+    {
+        $until = $payment->invoice[self::NAMED_UNTIL] ?? null;
+
+        return is_int($until) ? $until : null;
+    }
+
+    /**
+     * The marks a word just named writes: NAMED_HOURS from now, its gateway's answer about it still to come.
+     *
+     * @return array<string, int|null>
+     */
+    private static function stamp(): array
+    {
+        return [self::NAMED_UNTIL => now()->getTimestamp() + self::NAMED_HOURS * 3600, self::NAMED_ANSWERED => null];
+    }
+
     /**
      * Notes that the shop looked at the payment now (`checked_at`: the task paces and orders its asks by it) — without its
      * updated_at: looking is no news of the payment, and an idle order's expiry reads that. The task notes it of one that
@@ -899,26 +1338,36 @@ final class OnlinePayments
     }
 
     /**
-     * Takes the MOVED mark off a payment its gateway answered under the credential it was opened with — one write of that
-     * key alone, no news of the payment (its updated_at as it was) —: nothing to hold it for.
+     * Takes the MOVED mark off a payment its gateway answered under the credential it was opened with: nothing to hold it
+     * for.
      */
     private static function unmarkMoved(Payment $payment): void
     {
-        $payment->newQuery()->whereKey($payment->id)->toBase()->update(['invoice->' . self::MOVED => null]);
-        $invoice = $payment->invoice ?? [];
-        unset($invoice[self::MOVED]);
-        $payment->setAttribute('invoice', $invoice)->syncOriginalAttribute('invoice');
+        self::write($payment, [self::MOVED => null]);
     }
 
     /**
-     * Keeps CLOSED_UNPAID on a payment failed or cancelled already that its gateway then said was not paid — one write of
-     * that key alone, no news of the payment (its updated_at as it was: a failed one is open, and its order's idle time
-     * runs from it, PayDeadline).
+     * Writes these of the shop's marks on the payment (null: taken off), in its turn — each key alone, the rest of its
+     * invoice as another call left it —, and no news of the payment: its updated_at stays (a failed one is open, and its
+     * order's idle time runs from it, PayDeadline). In one statement (JsonKeys), so another process writing another key at
+     * that moment loses nothing. A mark that must not come beside a hold is mark()'s.
+     *
+     * @param array<string, bool|int|list<string>|list<array<string, int|string|null>>|null> $marks
      */
-    private static function markClosedUnpaid(Payment $payment): void
+    private static function write(Payment $payment, array $marks): void
     {
-        $payment->newQuery()->whereKey($payment->id)->toBase()->update(['invoice->' . self::CLOSED_UNPAID => true]);
-        $payment->setAttribute('invoice', [self::CLOSED_UNPAID => true] + ($payment->invoice ?? []))->syncOriginalAttribute('invoice');
+        JsonKeys::write($payment->newQuery()->whereKey($payment->id)->toBase(), 'invoice', $marks);
+        $invoice = array_filter($marks, static fn(bool|int|array|null $value): bool => $value !== null) + array_diff_key($payment->invoice ?? [], $marks);
+        $payment->setAttribute('invoice', $invoice)->syncOriginalAttribute('invoice');
+    }
+
+    /** Inside a transaction: the payment's row locked, and the payment as it holds it now. */
+    private static function lock(Payment $payment): void
+    {
+        $row = $payment->newQuery()->whereKey($payment->id)->lockForUpdate()->first();
+        if ($row !== null) {
+            $payment->setRawAttributes($row->getAttributes(), true);
+        }
     }
 
     /**
@@ -972,13 +1421,14 @@ final class OnlinePayments
     /**
      * Writes the shop's `$marks` into the payment's invoice (and `$more` beside it) in one conditional update, while it
      * holds none of them nor a hold and is still unpaid — of two at once one writes, a hold is never written over, a
-     * settled payment never marked. `$grown`: marks that are lists written longer, by how many items each held as read —
-     * written over only while it still holds that many (none: absent), so an item another call added meanwhile is never
-     * lost. Any other mark writes the words heard (`heard`) back as read, so only while they are as read — absent, or a
-     * list as long (a single word, once kept, is never written again) —: one refused only for a word heard meanwhile is
-     * written again over the payment as it is now, TRIES times at most. A list of words written over or back is as read
-     * only while as many of its returns' words were dropped for newer ones (DROPPED, keep(): a list of five written over
-     * by another five). The one mark written outside the payment's turn, its customer led on to a page that opens once
+     * settled payment never marked —; how many words were dropped (DROPPED) and until when they are followed (stamp())
+     * are written over, going with the words. `$grown`: marks that are lists written longer, by how many items each held
+     * as read — written over only while it still holds that many (none: absent), so an item another call added meanwhile
+     * is never lost. Any other mark writes the words heard (`heard`) back as read, so only while they are as read —
+     * absent, or a list as long (a single word, once kept, is never written again) —: one refused only for a word heard
+     * meanwhile is written again over the payment as it is now, TRIES times at most. A list of words written over or back
+     * is as read only while as many of its returns' words were dropped for newer ones (DROPPED, keep(): a list of five
+     * written over by another five). The one mark written outside the payment's turn, its customer led on to a page that opens once
      * (`led`, CallbackController::gatewayPage()), is held to alike: written meanwhile, it is read and written back with
      * the rest, never lost. True when this call did; the payment is read afresh otherwise. Marking is news of it: its
      * updated_at moves.
@@ -989,7 +1439,7 @@ final class OnlinePayments
      */
     private static function mark(Payment $payment, array $marks, array $more = [], array $grown = []): bool
     {
-        $absent = array_unique(['held', ...array_keys(array_diff_key($marks, $grown, [self::DROPPED => true]))]);
+        $absent = array_unique(['held', ...array_keys(array_diff_key($marks, $grown, [self::DROPPED => true, self::NAMED_UNTIL => true, self::NAMED_ANSWERED => true]))]);
         for ($try = 1; ; $try++) {
             $heard = $payment->invoice['heard'] ?? null;
             $dropped = $payment->invoice[self::DROPPED] ?? null;

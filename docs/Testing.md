@@ -2,9 +2,9 @@
 
 # Testing
 
-How to run the tests, how to write one of each kind, and what the suite will ask of your change. Nothing here can be tried
-against a live VPN panel, a payment gateway or Telegram, so the tests are the only proof the shop works: some 11,100 in
-PHP, and 1,100 for the panels' logic.
+How to run the tests, how to write one of each kind, and what the suite will ask of your change. Nothing here can be
+tried against a live VPN panel, a payment gateway or Telegram, so the tests are the only proof the shop works: some
+14,600 in PHP, and over 1,000 for the panels' logic.
 
 ## Running them
 
@@ -136,6 +136,23 @@ first. Then its lines in `GatewayAnswersLostTest`, which walks every online gate
 timeout, an empty 200, a proxy's page, another site's JSON, an error after the work was done —: none is the gateway's word,
 and the next ask settles the payment once. `answerLost($path, $instead)` plays one in any test.
 
+A new online gateway has these lines there, all under one name, that of its maker in `Fixtures` without `Method`
+(`payStar` for `payStarMethod()`): its fake in `GATEWAYS`, the credential that must never reach the log in `KEYS`, one
+`yield` in `asks()` for each call its `check()` makes, one in `bareYeses()` for a yes that names no payment or no sum, and
+its place in `gateway()`, where the customer pays on the fake. `testEveryOnlineGatewayTheShopHasIsAskedHere` fails until
+the first and the third are there. Two more lists ask for it: `Unit\Payments\GatewayRegistryTest` (every driver's key, in
+order) and, for one with a webhook, `Updates\HeldRequestsTest` (`HeldRequests::WEBHOOKS`).
+
+A [network](Drivers.md#payments-straight-on-a-blockchain) of payments made straight on a blockchain is asked the same,
+and repeats nothing of what every network does alike: that is `ChainGatewayTest`'s, on `FakeNetwork`, a chain of no
+particular kind, and what must happen once `ChainBookTest`'s. Its own test, as `TronChainPaymentsTest` is, is how it
+reads its wallet — a list cut short, one that stands still, a row nobody can read, a transfer that only looks like one
+— and one life of a payment. `LateCoinPaymentTest` walks what comes after the shop's asks ended, over days: it moves
+the clock and runs `OnlinePaymentsTask::run()`, as the scheduler would. Everything above the gateway — a screen, an
+endpoint, a report — is tested with no network at all: the trait `Tests\Support\PaysOnChain` puts a driver under the
+shop (`Support\ChainDriver`) whose transfer and whose network's word the test sets. A wallet read a moment ago is not
+read again, and the clock stands still: move it on more than ten seconds for the next check to read it anew.
+
 ### A VPN panel's connector
 
 Its contract test holds each call to the panel's own description (`PanelDescription`, over
@@ -199,7 +216,10 @@ offline again after. The gateways' and most others have a helper that does it.
 | `Support\FakePanel` | any other outgoing HTTP: a VPN panel, Resend | `panelHttp()` — `ok()`, `fail()`, `raw()`, `refuse()`, `calls()`, `request()`, `params()`, `options()`; a request nothing was queued for fails the test, unless `$obliging` |
 | `Fakes\FakePanelDriver`, `Fakes\FakeProvider` | a VPN panel's connector, for everything above it | `fakePanel()`, then a server with `driver: fake`; `$failing` fails before the work, `$unanswered` after it |
 | `Support\FakeCustomPanel`, `FakePackagePanel` | a «پنل سفارشی» like Marzban, and a reseller's panel of fixed packages | `outgoingFake(FakeCustomPanel::class)`; each is broken on purpose by its public switches |
-| `Support\FakeCubePay`, `FakeZarinpal`, `FakeAtlasPay`, `FakeAban`, `FakeAqayePardakht`, `FakeVariza`, `FakeBluepal`, `FakeRialit`, `FakeRikhtam`, `FakeNowPayments`, `FakeZibal`, `FakeNextPay`, `FakeBitPayIr`, `FakeVandar`, `FakePayPing` | each payment gateway's API | a helper of its name — `cubePay()`, `zarinpal()` … —, PayPing's by `outgoingFake(FakePayPing::class)`. Each pays, closes or refuses as its gateway does, and `down()` takes it out of reach; the ones that call the shop write their webhook for the test to send (`FakeVariza::webhook()`, `FakeNowPayments::ipn()`, `FakeRikhtam::deposit()`) |
+| `Support\FakeCubePay`, `FakeZarinpal`, `FakeAtlasPay`, `FakeAban`, `FakeAqayePardakht`, `FakeVariza`, `FakeBluepal`, `FakeRialit`, `FakeRikhtam`, `FakeNowPayments`, `FakeZibal`, `FakeNextPay`, `FakeBitPayIr`, `FakeVandar`, `FakePayPing`, `FakePayStar`, `FakeOxaPay`, `FakeCryptoPay`, `FakeCoinPayments` | each payment gateway's API | a helper of its name — `cubePay()`, `zarinpal()`, `oxaPay()`, `coinPayments()` … —, those of PayPing, PayStar and Crypto Pay by `outgoingFake(FakePayStar::class)`. Each pays, closes or refuses as its gateway does, and `down()` takes it out of reach; the ones that call the shop write their webhook for the test to send (`FakeVariza::webhook()`, `FakeCryptoPay::webhook()`, `FakeNowPayments::ipn()`, `FakeRikhtam::deposit()`), and `FakeOxaPay::notice()` and `FakeCoinPayments::notice()` the body of a notice. `FakePayStar::pay()` gives back what the customer's return carries, for `OnlinePayments::heardReturn()`; `FakeCoinPayments::clockAhead()` sets its clock off the shop's, since it refuses a signature over a minute old |
+| `Support\FakeStars` | a bot's Telegram Stars: the links it made, its list of transactions | `FakeStars::under($this->telegram())` — `pay()` a link by its payload, `refund()`, `fill()` the list with other sales, `$leftOut` entries Telegram leaves out of a page. For an answer lost, `outgoingFake(FakeStars::class)` with `telegramAsOutgoing()`, which sends the Bot API's calls through the outgoing client. The fixture `starsMethod()` leaves the shop's bot polled, for a bot nobody hears asks no Stars |
+| `Support\FakeTronGrid`, `FakeBscNodes`, `FakeToncenter` | what the three blockchains are read from: TronGrid, the public nodes of BNB Smart Chain with one of the owner's own, toncenter — each over a small chain of the test's own | `outgoingFake(FakeTronGrid::class)`, its method from `tronChainMethod()`, `bscChainMethod()`, `tonChainMethod()`. `pay()` sends what a payment asks, `transfer()`, `gram()` and `usdt()` anything else, final or not, failed, or of a token that only bears the name; `down()` takes it out of reach (of the nodes, `$down` one by its host), `stall()` leaves an index answering with an old list |
+| `Support\FakeNetwork` | a blockchain of no particular kind, a `Network` and no HTTP: a list cut short, a gap, a transaction it is silent about | made in the test and given to a `ChainGateway` |
 | `Support\FakeTelegramLogin`, `FakeGoogleLogin` | the OpenID providers | `telegramLogin()`, `googleLogin()` |
 | `Support\FakeTurnstile`, `AltchaWidget` | Cloudflare's check; a browser solving ALTCHA | `turnstile()`; `AltchaWidget::solve()` |
 | `Fakes\RecordingMailTransport`, `RecordingSmsSender` | the mail server, the SMS provider | `mail()`, `sms()` |
@@ -209,7 +229,8 @@ offline again after. The gateways' and most others have a helper that does it.
 | `Fakes\NullSleeper`, `RecordingSleeper` | waiting | in place from the boot; the recording one when a test asserts the waits |
 
 A gateway's fake is written from its documentation, not from recorded answers: where the documentation is silent, the
-fake's docblock says what it assumes.
+fake's docblock says what it assumes. The three blockchains' have the shapes read off the live services, and say the
+same of what those did not show.
 
 ## Guards beyond the tests
 
@@ -270,9 +291,15 @@ why.
 
 - **A live panel, gateway or Telegram.** The fakes are written from documentation. A change to a connector or a gateway is
   tried on a real one before anyone relies on it — say in the pull request whether it was.
-- **MySQL and MariaDB.** The suite runs on SQLite, which has no row locks, no deadlocks and looser column types. What two
-  processes really do to one row, and an upgrade on a full database, have to be tried on a throwaway database of your own
-  (never a shop's). Only an import's database source has a test for it, run when `AMOBOT_TEST_MYSQL` names one.
+- **MySQL and MariaDB.** The suite runs on SQLite, which has no row locks, no deadlocks and looser column types. What
+  two processes really do to one row, and an upgrade on a full database, have to be tried on a throwaway database of
+  your own (never a shop's). Only an import's database source has a test for it, run when `AMOBOT_TEST_MYSQL` names one.
+  The rules that hold a payment on a blockchain to once were tried so for 0.15.0, on MariaDB 10.11 with processes racing
+  each other. They held, and the trial found two faults the suite passes over: two writes that waited for each other,
+  and a JSON update MariaDB refuses ([Database](Database.md#what-the-schema-must-keep)). `Unit\Database\JsonKeysTest`
+  now stands for the second, by reading the SQL made for MySQL. Both cures were then tried there again and hold: no
+  deadlock in 6,000 forced rounds, every kind of value written and read back, and `LateCoinPaymentTest` and
+  `TronChainPaymentsTest` passing in full. The JSON statement has not been run on a real MySQL 8.
 - **How a screen looks.** No test draws a page: look at it.
 - **A few things on Windows** — file permissions, links, a web server's PHP — are skipped there; CI runs on Linux. Read the
   skipped count: a skipped test proves nothing.

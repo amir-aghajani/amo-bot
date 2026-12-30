@@ -13,7 +13,8 @@ export function PaymentStatusCell({ payment, decided = false }: { payment: Payme
   return (
     // The spaces between the lines keep them words apart for assistive tech («ناموفق توسط …»), not one.
     <div className="grid justify-items-start gap-0.5">
-      <StatusBadge status={PAYMENT_STATUS[payment.status]} /> {decided && payment.auto_approved && <span className="text-caption text-faint">تایید خودکار</span>}{' '}
+      {/* In its own column (from `md`) never narrower than its words: a column whose other lines may wrap would else cut the badge, which hides what overflows it. */}
+      <StatusBadge status={PAYMENT_STATUS[payment.status]} className="md:min-w-max" /> {decided && payment.auto_approved && <span className="text-caption text-faint">تایید خودکار</span>}{' '}
       {payment.to_wallet && <span className="text-caption text-warning">{toWallet(payment)}</span>} {payment.held && <span className="text-caption text-warning">{HELD}</span>}{' '}
       {payment.status === 'awaiting_review' && payment.same_receipt !== null && <span className="text-caption text-warning">رسید تکراری</span>}{' '}
       {decided && payment.reviewer && !payment.auto_approved && (

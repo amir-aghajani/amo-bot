@@ -384,7 +384,7 @@ final class EmojiMap
         }
 
         return TelegramHtml::mapWords($wording, static function (string $words) use ($map, $met): string {
-            return (string) preg_replace_callback('/\X/u', static function (array $grapheme) use ($map, $met): string {
+            return (string) preg_replace_callback('/' . TelegramHtml::GRAPHEME . '/u', static function (array $grapheme) use ($map, $met): string {
                 [$emoji, $tail] = self::untailed($grapheme[0]);
                 $key = self::key($emoji);
                 if (($map !== null && !isset($map[$key])) || !TelegramHtml::isEmoji($emoji)) {
@@ -399,7 +399,7 @@ final class EmojiMap
 
     /**
      * A grapheme and the zero-width joiners or non-joiners it ends in, apart — a half-space typed right after an emoji
-     * belongs to the reading, so `\X` takes it in, but it is no part of the emoji: kept outside its tag.
+     * belongs to the reading, so TelegramHtml::GRAPHEME takes it in, but it is no part of the emoji: kept outside its tag.
      *
      * @return array{string, string}
      */

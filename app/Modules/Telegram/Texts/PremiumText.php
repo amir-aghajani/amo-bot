@@ -87,7 +87,7 @@ final readonly class PremiumText implements \Stringable
     /** The emoji a name starts with — one as a reader sees it, its modifiers and joiners with it —, or null. */
     public static function leadingEmoji(string $name): ?string
     {
-        return preg_match('/^\X/u', $name, $first) === 1 && TelegramHtml::isEmoji($first[0]) ? $first[0] : null;
+        return preg_match('/^' . TelegramHtml::GRAPHEME . '/u', $name, $first) === 1 && TelegramHtml::isEmoji($first[0]) ? $first[0] : null;
     }
 
     /**

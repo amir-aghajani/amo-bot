@@ -19,12 +19,14 @@ Paths are under the [base address](Store-API.md#the-base-address); every one her
    was shown, as `expected_amount` ([the price shown](#the-price-shown)), a renewal with what it was shown it
    replaces, as `expected_replaces` ([a renewal](#a-renewal)), and a plan's purchase or renewal with the gifts shown and
    picked, as `expected_gifts` and `gift_picks` ([the gifts shown](#the-gifts-shown)).
-5. Act on the outcome: delivered, a card to pay, an online gateway's page to pay on, or a delivery under way
+5. Act on the outcome: delivered, a card to pay, an online gateway's page to pay on or a coin to send, or a delivery
+   under way
    ([what a checkout answers](#what-a-checkout-answers)).
 6. For a card transfer, upload the receipt ([card transfer and the receipt](#card-transfer-and-the-receipt)) and wait
    for the review ([the review](#the-review)) — or, while `transfer.auto_confirmed`, wait for the bank's SMS of the
    exact sum ([confirmed by the bank's SMS](#confirmed-by-the-banks-sms)); for an online gateway, send the customer to
-   its page and wait for its word ([paying online](#paying-online)).
+   its page and wait for its word ([paying online](#paying-online)) — or, for a way paid straight on a blockchain, show
+   them what to send ([there](#a-payment-made-straight-on-a-blockchain)).
 
 Nothing is ordered until the way to pay is picked: browsing plans and opening a checkout cost nothing.
 
@@ -55,14 +57,17 @@ made again too. There are two reasons:
     { "id": 1, "label": "کیف پول", "kind": "instant", "min_amount": null, "max_amount": "5000000.00", "currency": "IRT", "currency_amount": null },
     { "id": 2, "label": "کارت به کارت (ملت)", "kind": "manual", "min_amount": "10000.00", "max_amount": null, "currency": "IRT", "currency_amount": null },
     { "id": 3, "label": "پرداخت آنلاین", "kind": "online", "min_amount": null, "max_amount": null, "currency": "IRT", "currency_amount": null },
-    { "id": 4, "label": "NOWPayments", "kind": "online", "min_amount": null, "max_amount": null, "currency": "USD", "currency_amount": "1.20" }
+    { "id": 4, "label": "NOWPayments", "kind": "online", "min_amount": null, "max_amount": null, "currency": "USD", "currency_amount": "1.20" },
+    { "id": 5, "label": "ستاره‌های تلگرام", "kind": "online", "min_amount": null, "max_amount": null, "currency": "XTR", "currency_amount": "93" },
+    { "id": 6, "label": "تتر (TRC20)", "kind": "online", "min_amount": null, "max_amount": null, "currency": "USDT", "currency_amount": "1.20" }
   ]
 }
 ```
 
 In checkout order, as the bot offers them. `kind: "instant"` is the wallet — paid at once from the balance (an agent's
 credit counting); `"manual"` is a card-to-card transfer and its receipt; `"online"` is an online gateway, paid on its own
-page ([paying online](#paying-online)). A way of paying whose driver is no longer installed is never offered (an earlier
+page ([paying online](#paying-online)) — or a coin sent straight to the shop's own wallet, with no gateway between
+([a payment made straight on a blockchain](#a-payment-made-straight-on-a-blockchain)). A way of paying whose driver is no longer installed is never offered (an earlier
 payment made with one shows it in its order with `kind: null`). The wallet pays every kind of order but a top-up.
 A gateway whose payer is a Telegram account (Rialit) is never listed for a customer without one — signed in by SMS
 alone —, and paying with it anyway is a `422` on `method_id`, nothing ordered. `for` is required: anything but the six
@@ -92,9 +97,14 @@ Each way is offered for the amounts between its `min_amount` and `max_amount` (T
 An empty list means the shop takes no way to pay that kind of order, or that amount, now: say so, as the bot does
 («برای این مبلغ روش پرداختی نیست؛ مبلغ دیگری انتخاب کنید یا به پشتیبانی پیام بدهید.»).
 
-`currency` is what the way's gateway asks in — `IRT`, Toman, for every way but one in another currency (NOWPayments
-asks in US dollars, `USD`) — and `currency_amount` what it would ask for `amount` there (above: 120,000 Toman at
-100,000 a dollar); both are read as [prices in another currency](#prices-in-another-currency) says.
+`currency` is what the way asks in, and `currency_amount` what it would ask for `amount` there (above: 120,000 Toman at
+100,000 a dollar, 1,300 a Star and 100,000 a Tether); both are read as
+[prices in another currency](#prices-in-another-currency) says:
+
+- `IRT`, Toman, for most;
+- `USD`, US dollars, for NOWPayments, OxaPay, Crypto Pay and CoinPayments, whose customer pays the dollars in a coin;
+- `XTR`, Telegram Stars, for the way of that name: whole Stars, paid in Telegram;
+- a coin — `USDT`, `TRX` or `TON` — for a way paid straight on a blockchain.
 
 ## Prices in another currency
 
@@ -110,18 +120,22 @@ to in Toman at the shop's rate, so `price`, `offer_price`, a quote's `amount`, `
   preview and its plans, an extra's offer and each of its options, and the order made (`order.priced`). The dollar and
   Tether are two currencies: a Tether price is no dollar price.
 - **A way to pay in another currency** — its `currency` and, given `amount`, its `currency_amount`: that Toman
-  converted at the shop's rate of the currency without the owner's markup (or the way's own rate, NOWPayments'
-  «نرخ هر دلار»), rounded up to the currency's decimals. Its order asks it `priced[currency]` when it has one, else its
+  converted at the shop's rate of the currency without the owner's markup (or the way's own rate: NOWPayments'
+  «نرخ هر دلار», a Star's worked out of the dollar's), rounded up to the currency's decimals. Its order asks it `priced[currency]` when it has one, else its
   Toman converted. Show the same beside the way: `priced[currency]` of what is on screen when there is one, else
   `currency_amount` — the list knows the Toman alone, so a renewal of 500,000 Toman with 7.00 dollars fixed, under a
-  20% sale, lists `4.00` where its order asks `5.60` —, as the API writes it with its code after it («5.60 USD»), set
-  apart left to right ([showing a price](Store-API-Shop.md#showing-a-price)). `currency_amount` is `null` for Toman,
+  20% sale, lists `4.00` where its order asks `5.60` —, as the API writes it with its code after it («5.60 USD»; the
+  two whose code nobody knows them by, `XTR` and `TON`, as «93 Stars» and «1.2345 GRAM»), set
+  apart left to right ([showing a price](Store-API-Shop.md#showing-a-price)). Nothing is priced in Stars: `priced` never
+  has `XTR`, and an order asks its Toman converted. `currency_amount` is `null` for Toman,
   without `amount` and for 0. A way whose currency has no usable rate now, and no rate of its own, is not listed — a free
   order still lists it, asking nothing.
 
 `expected_amount` holds the Toman alone ([the price shown](#the-price-shown)). A sum converted moves with the rate —
 the same Toman, a cent more or less asked, and no `409` —; what the customer pays is what the payment keeps, the
-checkout's `link.currency_amount` ([paying online](#paying-online)): show it before sending them on.
+checkout's `link.currency_amount` ([paying online](#paying-online)): show it before sending them on. One way asks a
+little more than it: a coin sent straight on a blockchain, whose exact sum is `link.coin.amount`
+([there](#a-payment-made-straight-on-a-blockchain)).
 
 **While a currency has no usable rate** — switched off, no rate read or none accepted yet, or the last one older than
 the owner's limit —, what is priced in it is not sold and no way asks in it; everything else goes on, and it sells again
@@ -166,7 +180,8 @@ first sent with (`method_id`), for a week. (`POST /wallet/transfer` takes a key 
     wallet refused: the request is tried again on that same order, at the price it was made at (its `expected_amount`,
     when sent, is held to that price, not to today's, and its gifts to the ones the order keeps:
     [the gifts shown](#the-gifts-shown)) — an online one answers the same page while it has more than
-    3 minutes left, else a new one ([paying online](#paying-online)) —, and
+    3 minutes left, else a new one ([paying online](#paying-online)), but never a new one while money is in on it
+    ([money in, not settled yet](#money-in-not-settled-yet)) —, and
     today's rules are asked again first, so a plan switched off, a location or a way to pay no longer offered, an amount
     of extra traffic, time or devices no longer sold, or a top-up outside today's bounds is a `422` although the order
     exists (look at `GET /orders`);
@@ -1041,8 +1056,8 @@ top-ups, so each transfer is a different amount and its receipt is told apart: `
 the whole of it lands on the balance once approved.
 
 Paid online, the gateway's page may ask more than `amount` — a few Toman of the gateway's own, to tell its transfers
-apart, and the gateway's fee the shop passes on to customers (`link.fee`): show `link.amount` as what to pay (Variza's,
-NextPay's, BitPay.ir's, Vandar's, NOWPayments' and Rikhtam's pages ask in their own terms: [paying online](#paying-online)). `amount` — the order's, and its
+apart, and the gateway's fee the shop passes on to customers (`link.fee`): show `link.amount` as what to pay (some pages
+ask in their own terms: [paying online](#paying-online)). `amount` — the order's, and its
 payment's — is what lands on the balance once the gateway says it was paid; the rest is the gateway's. A way asked in
 another currency asks the top-up's Toman converted (`link.currency_amount`; a top-up's `priced` is always `{}`), and
 lands what those were worth at the rate it was asked at — never more than `amount`.
@@ -1056,7 +1071,7 @@ Every ordering request answers `{ "checkout": { outcome, order, transfer, link, 
 | `settled` | `fulfilled` | paid from the wallet and delivered | show `subscription` — for a purchase the new service, for a renewal the renewed one, for extra traffic, time or devices the service with it: its link and a QR code of it, or its configs, whichever its server delivers ([services](Store-API-After-Buying.md#services)) |
 | `settled` | `failed` | paid, but not delivered: `order.failure` says why ([below](#why-an-order-failed)) — a failed delivery support finishes (the money is not lost), or an order never to be delivered whose payment support settles | by `order.failure`: "Paid — support is finishing your order", or that it will not be delivered and support will settle the payment; with a link to the order |
 | `transfer` | `pending` | pay by card: `transfer` says where | show the card and the receipt upload for `transfer.payment_id` ([the receipt](#card-transfer-and-the-receipt)) |
-| `link` | `pending` | pay on an online gateway's page: `link` says where | send the customer to `link.url`, then wait for the gateway's word ([paying online](#paying-online)) |
+| `link` | `pending` | pay on an online gateway's page: `link` says where — or, while `link.coin` is there, send that coin | send the customer to `link.url`, then wait for the gateway's word ([paying online](#paying-online)); with a `coin`, show what to send ([there](#a-payment-made-straight-on-a-blockchain)). First look at the payment in `order`: a request made again may answer one with `money_in`, not to be paid again unless the payment's own `link` is there ([money in](#money-in-not-settled-yet)) |
 | `processing` | `paid` or `processing` | paid, its delivery under way | read `GET /orders/{id}` every few seconds until `fulfilled` or `failed` — or, a renewal another overtook, `cancelled` with a payment `not_renewed` ([a renewal overtaken](#a-renewal)) |
 
 A request made again with its key answers its order as it stands now, so it may also be `settled` with a card order
@@ -1123,6 +1138,9 @@ cannot be sure nothing was delivered, or when it was paid before version 0.13.0.
           "note": null,
           "reference": null,
           "held": false,
+          "money_in": false,
+          "money_short": false,
+          "takes_transaction": false,
           "unasked": false,
           "to_wallet": false,
           "not_renewed": false,
@@ -1216,6 +1234,9 @@ cannot be sure nothing was delivered, or when it was paid before version 0.13.0.
           "note": null,
           "reference": null,
           "held": false,
+          "money_in": false,
+          "money_short": false,
+          "takes_transaction": false,
           "unasked": false,
           "to_wallet": false,
           "not_renewed": false,
@@ -1255,7 +1276,8 @@ came with it has one of its own, and so has a gift given later (`purchase_gifts`
 | `422` on `method_id`: `موجودی کیف پول کافی نیست؛ ۷۰٬۰۰۰ تومان کم است.` | the wallet (with an agent's credit) does not cover the price; nothing was ordered | offer a top-up or the card |
 | `422` on `method_id`: `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام بدهید.` (the way's own name) | support put the customer on that way's block list ([who may use a method](Payment-Methods.md#who-may-use-a-method)); nothing was ordered | read the ways to pay again — it is no longer among them — and offer the others |
 | `422` on `method_id`, other words | that way cannot pay this kind of order now — switched off, or asking an older account, for this customer —, or it refused the payment | read the ways to pay again |
-| `422` on `method_id`: `درگاه پرداخت الان در دسترس نیست؛ کمی بعد دوباره امتحان کنید یا روش دیگری را انتخاب کنید.` | an online gateway out of reach, or it would not open the payment; nothing was paid, the order stays open | offer another way, or the same a little later ([paying online](#paying-online)) |
+| `422` on `method_id`: `درگاه پرداخت الان در دسترس نیست؛ کمی بعد دوباره امتحان کنید یا روش دیگری را انتخاب کنید.` | an online gateway out of reach, or it would not open the payment; nothing was paid, the order stays open. A way paid straight on a blockchain or in Telegram Stars, which has no gateway, says `این روش پرداخت الان در دسترس نیست؛ …` | offer another way, or the same a little later ([paying online](#paying-online)) |
+| `422` on `method_id`: `در دو روز گذشته پرداخت‌های زیادی با این روش باز کرده‌اید که هنوز پولی برای آن‌ها نرسیده است. …` or `این روش الان پرداخت تازه‌ای نمی‌پذیرد؛ …` | a way paid [straight on a blockchain](#a-payment-made-straight-on-a-blockchain): the customer has 20 unpaid payments of the last two days at that wallet, or the shop has no amount left to give one; nothing was paid, the order stays open | show the message, offer the other ways |
 | `422` on `plan_id` | not on sale now (a plan sold only in renewals never is); for a renewal, no plan picked where one must be, or one not in `GET …/renewal-plans` | read the catalogue again (`GET /plans`, with the customer's token) — for a renewal, its plans |
 | `422` on `server_id` | not on that location now, while another of the plan's sells it | read the plan again (`GET /plans/{id}`) and offer its `locations` |
 | `422` on `server_id`, `plan_id` or `status`: `قیمت این مورد به تتر است و نرخ آن فعلا در دسترس نیست؛ کمی بعد دوباره امتحان کنید.` | priced in a currency with no usable rate now — or, in words of their own, a price that cannot be worked out, or passes the most, at the rate now ([prices in another currency](#prices-in-another-currency)); nothing was ordered | show the message; read the catalogue or the offer again — it sells again once the rate is back |
@@ -1272,6 +1294,9 @@ came with it has one of its own, and so has a gift given later (`purchase_gifts`
 | `422`, no field: `کیف پول شما بدهی دارد؛ …` or `یکی از سرویس‌های «پرداخت به ازای مصرف» شما به‌خاطر موجودی کیف پول خاموش است؛ …` | a plan paid as it is used, by a customer whose wallet is below zero, or one of whose such services is off for the balance; nothing was ordered | show the message, offer a top-up |
 | `422`, no field: `تاریخ پایان سرویس نمی‌تواند بعد از ۲۸ دی ۱۴۱۶ باشد؛ مدت کوتاه‌تری انتخاب کنید.` | a purchase, a service built or a renewal that would end its service after 17 January 2038 («۲۸ دی ۱۴۱۶»), the last day the shop's dates hold; nothing was ordered | offer a shorter plan or package |
 | `422` on `status`: `پرداخت سفارش #53 برای بررسی به پشتیبانی رسیده است؛ …` | the order's online payment is [held for support](#a-payment-held-for-support): it is paid no other way meanwhile; nothing was charged | show the message, send the customer to support with the order's number |
+| `422` on `status`: `پرداخت سفارش #53 به درگاه رسیده و در حال تایید است؛ …` or `تراکنش سفارش #53 پیدا شد و شبکه هنوز آن را تایید می‌کند؛ …` | [money is in](#money-in-not-settled-yet) on an earlier payment of the order with this way, not settled yet, and what it was paid on is not shown again: a page that opens once (Vandar's, PayStar's), or a coin's address; nothing was charged, no new page opened | show the message and the order, and wait: it ends by itself. Do not offer another way to pay |
+| `422` on `status`: `برای پرداخت سفارش #53 واریزی رسید که به اندازه کل مبلغ نیست و مهلت این پرداخت تمام شده است. …` | the order's payment on a blockchain got a transfer with its comment, final and [less than the sum](#money-in-not-settled-yet), and its time is over (before that, the answer is its `link`); nothing was charged | show the message, and the way to support. Do not offer another way to pay |
+| `422` on `status`: `فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ …` | money in as above, on a payment opened under a merchant code or key changed since: the shop does not ask about it, so no waiting ends it | show the message, send the customer to support |
 | `422` on `status`: `رسید سفارش #142 هنوز در حال بررسی پشتیبانی است؛ …` | a card while the shop takes one receipt at a time and the customer's last receipt (of that order) is still with support; nothing was ordered | show the message, link to that order; the wallet still pays |
 | `409` on `expected_amount`: `قیمت این سفارش تغییر کرده و الان ۱۲۰٬۰۰۰ تومان است؛ اگر هنوز می‌خواهید، دوباره پرداخت کنید.` | the price now is not the `expected_amount` sent — a sale ended, a first purchase made elsewhere ([the price shown](#the-price-shown)); nothing was ordered | read the price again, show it, and let the customer confirm: a new attempt, with a new key |
 | `409` on `expected_replaces`: `وضعیت تمدید این سرویس عوض شده است؛ پیش‌فاکتور تازه را ببینید و اگر هنوز می‌خواهید، دوباره پرداخت کنید.` | a renewal sent without the `fingerprint` of what it replaces, or with another than what it replaces now — another renewal delivered since the page was drawn ([a renewal](#a-renewal)); nothing was ordered | read the preview again, show what it replaces, and let the customer confirm: a new attempt, with a new key |
@@ -1352,6 +1377,9 @@ The answer is the order, its payment now `awaiting_review` with `receipt.sent_at
         "note": null,
         "reference": null,
         "held": false,
+        "money_in": false,
+        "money_short": false,
+        "takes_transaction": false,
         "unasked": false,
         "to_wallet": false,
         "not_renewed": false,
@@ -1473,7 +1501,9 @@ To learn the outcome, read `GET /orders/{id}` while its page is open (every 15�
 ## Paying online
 
 A way to pay of `kind: "online"` is an online gateway ([Payment methods](Payment-Methods.md)): the customer pays on the
-gateway's own page, and the gateway tells the shop. Its checkout answers `link`, the order `pending`:
+gateway's own page, and the gateway tells the shop. (One kind has no gateway and no page of one:
+[a payment made straight on a blockchain](#a-payment-made-straight-on-a-blockchain), told below with what differs.) Its
+checkout answers `link`, the order `pending`:
 
 `POST /orders` → `200`
 ```json
@@ -1490,6 +1520,7 @@ gateway's own page, and the gateway tells the shop. Its checkout answers `link`,
       "amount_rial": "1200370",
       "fee": null,
       "card": null,
+      "coin": null,
       "currency": null,
       "currency_amount": null
     },
@@ -1500,57 +1531,70 @@ gateway's own page, and the gateway tells the shop. Its checkout answers `link`,
 
 - `url` — where the customer pays. Open it for them in a new tab, so the order's page stays behind it. It is one of:
   - the gateway's own page (CubePay, Zarinpal, AbanGateway, Variza, Bluepal, Rialit, Rikhtam's crypto, NOWPayments,
-    NextPay, BitPay.ir, PayPing);
-  - for AqayePardakht, Zibal and Vandar, a short page on the shop's own address, whose button leads on to the
-    gateway's page: the gateway opens its page only for a visitor coming from the domain registered for it — the
-    shop's —, which your site is not;
-  - a Telegram link (`https://t.me/…`, AtlasPay's mini app): the customer pays in Telegram.
+    OxaPay, CoinPayments, NextPay, BitPay.ir, PayPing);
+  - for AqayePardakht, Zibal, Vandar and PayStar, a short page on the shop's own address, whose button leads on to the
+    gateway's page: such a gateway opens its page only for a visitor coming from the domain registered for it — the
+    shop's —, which your site is not, or opens it only once;
+  - a Telegram link (`https://t.me/…`): AtlasPay's mini app, an invoice in `@CryptoBot` (Crypto Pay) or Telegram's own
+    payment sheet ([Telegram Stars](#a-payment-in-telegram-stars)). The customer pays in Telegram;
+  - for a payment made straight on a blockchain, the shop's own page showing what `coin` says.
 
-  Once they have paid (or given up), Zarinpal, AqayePardakht, Variza, Bluepal, Zibal, NextPay, BitPay.ir, Vandar and
-  PayPing — and AbanGateway,
+  Once they have paid (or given up), Zarinpal, AqayePardakht, Variza, Bluepal, Zibal, NextPay, BitPay.ir, Vandar,
+  PayPing, PayStar, OxaPay and CoinPayments — and AbanGateway,
   NOWPayments (which takes only such a shop) and Rikhtam's crypto, on a shop served over `https://` — send the customer's browser back to the shop's own address (by
-  a link or a posted form alike), never to a page of your choosing (Rialit sends them back nowhere: your page, behind,
-  is where they return). That
+  a link or a posted form alike), never to a page of your choosing. Crypto Pay shows a button to it once paid; Rialit and
+  Telegram Stars send them back nowhere: your page, behind, is where they return. That
   page shows what came of it, with the way back to the bot for a customer with a Telegram account; one without is told
   to look at their account on the site, and given no link. Your own page, behind, learns the outcome with
   `POST /payments/{id}/check` or `GET /orders/{id}`.
+
+  BitPay.ir, PayPing and PayStar are asked with what that return brings: a customer who closes the page once they have
+  paid may leave the payment waiting. The API does not tell which gateways these are, so say it beside the button of
+  every gateway's page, as the mini app does: «اگر صفحه درگاه بعد از پرداخت شما را به فروشگاه برمی‌گرداند، آن را نبندید تا
+  پرداخت زودتر تایید شود.»
 - `amount` — what to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell its transfers
   apart (above: 37) or passes on its fee (`fee`). Show this one as what they pay, in full Toman whatever the shop's
   display, as the bot does: the page asks exactly this. Some gateways' pages ask in their own
   terms: Variza's asks a few Toman more of its own; NextPay's, BitPay.ir's and Vandar's add their fee when the merchant
-  has the payer pay it; and NOWPayments' and Rikhtam's ask the sum in the coin the customer picks. The order's
+  has the payer pay it; NOWPayments', OxaPay's, CoinPayments', Crypto Pay's and Rikhtam's ask the sum in the coin the
+  customer picks; and Telegram asks Stars. The order's
   `amount` is what they bought, and what a top-up adds to the wallet. `amount_rial` is the same in Rial (ten to the Toman),
   the digits a banking app takes: copy it for a transfer to `card`.
 - `fee` — of `amount`, the gateway's fee the customer pays, in Toman (`null` for none): the one the shop passes on
-  (CubePay), Zarinpal's, Rialit's or PayPing's when the merchant set the payer to pay it, or AtlasPay's markup on the order's
-  amount. Say it
-  beside the sum, in full Toman like the sum, as the bot does: «شامل ۲٬۰۰۰ تومان کارمزد درگاه».
+  (CubePay), Zarinpal's, Rialit's, PayPing's or PayStar's when the merchant set the payer to pay it, or AtlasPay's
+  markup on the order's amount. Say it beside the sum, in full Toman like the sum, as the bot does: «شامل ۲٬۰۰۰ تومان کارمزد درگاه».
 - `expires_at` — until when the page takes money: the gateway's own end, or the time the shop keeps its page when the
-  gateway gives none. A countdown may show it.
+  gateway gives none. A countdown may show it; take it from each answer anew, since a gateway may give more time (a sum
+  paid in part on AbanGateway's page).
 - `card` — `{ "number", "holder", "bank" }` when the gateway gave a card to show (CubePay's «🤖 نمایش کارت در ربات»,
   AtlasPay's «نمایش مستقیم اطلاعات پرداخت», AbanGateway's «نمایش کارت در ربات و سایت» in the shop) — `holder` and
   `bank` `null` when it did not say them —, else `null`: show it as a card transfer's
   ([the receipt](#card-transfer-and-the-receipt)), with `amount` (and `amount_rial` to copy) — the customer may transfer
   exactly that sum to it, and
   the gateway knows the transfer by the sum. No receipt is sent for it.
-- `currency`, `currency_amount` — for a gateway asked in another currency than Toman (NOWPayments: `USD`), what its
-  page asks there, as the payment keeps it: the order's `priced` amount in that currency when it has one, else its
+- `coin` — what to send, and where, for [a payment made straight on a blockchain](#a-payment-made-straight-on-a-blockchain);
+  `null` for every other.
+- `currency`, `currency_amount` — for a way asked in another currency than Toman (`USD` for NOWPayments, OxaPay, Crypto
+  Pay and CoinPayments, `XTR` for Telegram Stars, a coin for a blockchain), what it
+  asks there, as the payment keeps it: the order's `priced` amount in that currency when it has one, else its
   Toman converted when the payment was made ([prices in another currency](#prices-in-another-currency)) — `"5.60"`
   dollars, the customer then picking the coin they pay them in. Show it beside `amount`, as the API writes it with its
   code («5.60 USD», set apart left to right), as the bot's «💵 مبلغ به دلار آمریکا» line does: it is what the customer
-  pays. `amount` stays the order's Toman. Both `null` for a gateway asked in Toman.
+  pays — but with a `coin`, whose own `amount` is what they send. `amount` stays the order's Toman. Both `null` for a
+  gateway asked in Toman.
 
 **The outcome.** The gateway tells the shop by itself once the customer paid; the shop then asks the gateway what came
 of the payment — it never takes the call's word for it —, and asks it every few minutes too, until two hours after the
-page closed (48 hours while the gateway says money came in on it that it has not settled yet: a receipt in review, a
-sum paid in part; for NextPay, PayPing and Vandar, counted from the end of the minutes they give the shop to verify a
-payment) — the defaults of the owner's [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule). Variza
+page closed (48 hours while the gateway says [money came in](#money-in-not-settled-yet) on it that it has not settled
+yet: a receipt in review, a sum paid in part, a coin being confirmed; for NextPay, PayPing, PayStar and Vandar, counted
+from the end of the minutes they give the shop to verify a payment, and for a payment on a blockchain from half an hour
+after its page's end) — the defaults of the owner's [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule). Variza
 answers no question: its word is its webhook, which the shop believes only when it is signed
 with the merchant's secret; Rialit's webhook, which nothing signs, only makes the shop ask it. A payment the gateway says was paid is settled at once — the order paid and delivered, as a card
 payment approved is ([the review](#the-review)) — and the customer gets a `payment_settled` notice. Meanwhile read
 `GET /orders/{id}` every 15–30 seconds while the order's page is open, until it is `fulfilled`, `failed` or `cancelled`
-or its payment `failed`. Offer a button that asks the gateway now — the bot's is «🔄 بررسی پرداخت» —, or ask as the
-customer comes back:
+or its payment `failed` — and go on while one of its payments has `money_in`, whatever its status. Offer a button that
+asks the gateway now — the bot's is «🔄 بررسی پرداخت» —, or ask as the customer comes back:
 
 `POST /payments/{id}/check` → `200` (no body)
 ```json
@@ -1567,8 +1611,8 @@ customer comes back:
 | `state` | Meaning | The site |
 |---|---|---|
 | `paid` | the money came in: the order paid and delivered — `fulfilled` (`subscription` its service), `failed` (`failure` says why: [why an order failed](#why-an-order-failed)), `paid` or `processing` while under way —, or a renewal another overtook: `cancelled`, the money in the wallet (its payment `not_renewed`, [a renewal overtaken](#a-renewal)) | show the service, or the order |
-| `waiting` | nothing yet, and the page still takes money | "not paid yet": the page again, or wait |
-| `closed` | the page closed with nothing paid: a payment still waiting becomes `failed` (`مهلت پرداخت در درگاه تمام شد`) and its order, still `pending`, is paid again by a new attempt; one cancelled with its order stays `cancelled` | pay again, while the order is `pending` |
+| `waiting` | nothing yet, and the page still takes money — or, the payment's `money_in` true, money came in that is not settled yet. For a payment on a blockchain it may be answered after the page's end too | without `money_in`, "not paid yet": the page again while the payment has its `link`, or wait. With it, never the way to pay again: [money in, not settled yet](#money-in-not-settled-yet) |
+| `closed` | the page closed with nothing paid: a payment still waiting becomes `failed` (`مهلت پرداخت در درگاه تمام شد`, and in words of their own for Stars and a blockchain) and its order, still `pending`, is paid again by a new attempt; one cancelled with its order stays `cancelled` | pay again, while the order is `pending` |
 
 `subscription` is the order's service once delivered, as a checkout's
 ([what a checkout answers](#what-a-checkout-answers)). A payment already paid answers `paid` without asking the
@@ -1584,71 +1628,333 @@ fails all the same, its `note` saying why (`مهلت پرداخت در درگا�
 and the order's payment says `unasked: true` from then on (`GET /orders/{id}`); `unasked` is false for every other
 payment. A page the shop gave up on while its gateway did not answer fails too, its `note` saying that nobody knows
 whether it was paid (`مهلت پرداخت در درگاه تمام شد و درگاه جواب نداد؛ معلوم نیست پرداخت انجام شده است یا نه. …`): show it, and let
-the customer check again or write to support. Refusals: a `404` for a payment that is not the customer's; a `422` on `status` for one that is no online
-payment (`بررسی پرداخت فقط برای پرداخت آنلاین است.`), or for one [held for support](#a-payment-held-for-support)
-(`پرداخت سفارش #53 برای بررسی به پشتیبانی رسیده است؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.`); a
-`503` while the gateway cannot be asked (`درگاه الان جواب نمی‌دهد؛ اگر پرداخت کرده‌اید، کمی بعد دوباره بررسی کنید.`
-— nothing changed: ask again later), or for a payment opened under a merchant code or key its method has changed since,
-which the shop will not ask its gateway about (`فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید
-دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.` — asking again brings nothing: send a customer who paid to support, who
-checks it at the gateway; it is held for support once the shop's asks of it end); a `429` with `Retry-After` past 10 a minute per customer (`پرداخت را زیاد بررسی
-کرده‌اید؛ …`).
+the customer check again or write to support.
+
+What the check refuses:
+
+- `404` — a payment that is not the customer's.
+- `422` on `status` — one that is no online payment (`بررسی پرداخت فقط برای پرداخت آنلاین است.`), or one
+  [held for support](#a-payment-held-for-support), before or by this very ask
+  (`پرداخت سفارش #53 برای بررسی به پشتیبانی رسیده است؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.`).
+- `503` — the gateway cannot be asked now. Show the message, let the customer ask again later, and read the order again:
+  the gateway may have said that money is in before it failed. The words tell what is known, and so does the payment:
+  - nothing yet: `نتیجه پرداخت الان معلوم نشد. اگر پرداخت کرده‌اید، دوباره پرداخت نکنید؛ کمی بعد دوباره بررسی کنید و اگر تایید نشد، به پشتیبانی پیام بدهید.`;
+  - on a blockchain, `money_in` or not, its network does not answer: `شبکه الان جواب نمی‌دهد. اگر فرستاده‌اید، دوباره پرداخت نکنید؛ کمی بعد
+    دوباره بررسی کنید یا هش تراکنش را ثبت کنید.`;
+  - the same, with `money_short` and a `link`: `الان معلوم نیست کل مبلغ رسیده است یا نه، چون شبکه جواب نمی‌دهد. اگر کل مبلغ را فرستاده‌اید دوباره نفرستید؛ چند دقیقه دیگر دوباره بررسی کنید.` Show it beside the address, which stays;
+  - money is in on it (`money_in`): `الان جواب تازه‌ای نرسید و چیزی عوض نشد. دوباره پرداخت نکنید؛ فروشگاه خودش باز هم می‌پرسد و شما هم می‌توانید چند دقیقه دیگر دوباره بررسی کنید.` — and, while its page still takes the rest of a sum paid in part, `اگر فقط بخشی از مبلغ را
+    پرداخت کرده‌اید، بقیه آن را در همان صفحه درگاه پرداخت کنید.` after it.
+- `503` — a payment opened under a merchant code or key its method has changed since, which the shop will not ask its
+  gateway about (`فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید دوباره پرداخت نکنید و به پشتیبانی
+  پیام بدهید.`): asking again brings nothing. Send a customer who paid to support, who checks it at the gateway; it is
+  held for support once the shop's asks of it end.
+- `429` with `Retry-After` — past 10 a minute per customer (`پرداخت را زیاد بررسی کرده‌اید؛ …`), hashes given
+  ([below](#the-hash-of-a-transfer)) counted among them.
 
 **Coming back to it.** While the payment waits and its page takes money, the order shows the page too: its payment's
 `link` (`GET /orders`, `GET /orders/{id}`; `null` for any other payment, once `expires_at` has passed, for one held for
-support, and for one its checkout would not offer again — opened in the other mode, test or live, than its method is in
-now, or under another credential) — a "go on paying" button. The request made again with its `Idempotency-Key` answers
-the same page while it has more than 3 minutes left; after that, the gateway is asked about the old page first — paid
+support, for one its checkout would not offer again — opened in the other mode, test or live, than its method is in
+now, or under another credential —, for one with `money_in`, but on a page that takes [the rest of a sum paid in
+part](#money-in-not-settled-yet) and for one with `money_short`, and for one whose page opens once — Vandar's, PayStar's —
+or that is paid straight on a blockchain, while another payment of the order is `held`, whatever its way, or one with
+the same way has `money_in` without `money_short`) — a "go on paying" button. The request made
+again with its `Idempotency-Key` answers the same page while it has more than 3 minutes left; after that, the gateway is asked about the old page first — paid
 there, the answer is the order as it stands (`settled` or `processing`) and no new page opens —, else a new payment and
 a new page — the old one is still settled should the gateway take money on it after all. A page opened in the other mode
-or under another credential is never answered again: the request gets a new one. Vandar's bank page opens once: once the
-shop's page has sent the customer on to it, the request made again gets a new payment and page at once, the old one
-still asked of Vandar.
+or under another credential is never answered again: the request gets a new one. Vandar's and PayStar's pages open once: once the
+shop's page has sent the customer on to one, the request made again gets a new payment and page at once, the old one
+still asked of its gateway. None of this opens a page beside one with money in on it
+([money in, not settled yet](#money-in-not-settled-yet)).
 
 **Its tracking code.** Once its page opened, the payment's `reference` is its tracking code at the gateway, as the
 gateway gave it — its invoice, then what settled it once paid (Zarinpal's `ref_id`, AtlasPay's tracking code, Zibal's
-bank reference, NextPay's Shaparak reference, BitPay.ir's `trans_id`, Vandar's `transId`, PayPing's paid try's reference) —: show it
-on the order, for the customer to quote to the gateway or to support. Only an online payment has one: `null` for every
-other way to pay (the wallet, a card transfer), and before its page opened.
+bank reference, NextPay's Shaparak reference, BitPay.ir's `trans_id`, Vandar's `transId`, PayPing's paid try's
+reference, PayStar's tracking code, Telegram's id of a payment in Stars) —: show it on the order, for the customer to quote to the gateway or to support. Only an online payment has one: `null` for every
+other way to pay (the wallet, a card transfer), and before its page opened. A payment on a blockchain has one only once
+it is paid: its transfer's hash.
 
 **Refusals.** A gateway out of reach, or one that would not open the payment, is a `422` on `method_id` (`درگاه پرداخت
-الان در دسترس نیست؛ …`): nothing paid, the order left `pending` with that payment `failed` — try again a little later,
+الان در دسترس نیست؛ …`; on a blockchain or in Telegram Stars `این روش پرداخت الان در دسترس نیست؛ …`): nothing paid, the order left `pending` with that payment `failed` — try again a little later,
 with the same key or a new one, or another way to pay. A receipt for an online payment is a `422` on `status` (`رسید
 فقط برای پرداخت کارت به کارت فرستاده می‌شود.`).
 
 **Paid too late.** Money the gateway takes for an order that closed meanwhile — paid another way, cancelled, or expired
 — is the customer's: it goes to their wallet, the payment `paid` with `to_wallet` true and the note `سفارش پیش از رسیدن
 این پرداخت بسته شده بود؛ مبلغ به کیف پول شما واریز شد.`, and they get a `payment_credited` notice; a check answers
-`paid`, with the order as it closed.
+`paid`, with the order as it closed. A coin sent straight on a blockchain after the payment's time goes there only while
+it is still worth the sum ([the time](#a-payment-made-straight-on-a-blockchain)).
+
+### What to show for an online payment
+
+An order may have several payments (`payments`, the newest first), and the one it waits on is not always the newest: an
+older one may be held, or have money in. Pick it first, whatever else the order has:
+
+```ts
+// The payment an open order is waited on for: one with support, else one with money in, else the newest.
+const waitsOn = (order: Order): Payment | undefined =>
+  order.payments.find((payment) => payment.held) ??
+  order.payments.find((payment) => payment.money_in && payment.status !== 'cancelled') ??
+  order.payments[0]
+```
+
+Then, of an online payment, the first of these that is true says what its page shows:
+
+1. `held` — it is with support: its `note`, its `reference` and the way to support. No way to pay
+   ([held for support](#a-payment-held-for-support)).
+2. `money_in` with `money_short` — a transfer of less than the sum. While `link` is there, the warning and the way to
+   support over what 3 shows: the whole sum is to be sent again. Without `link`, support alone
+   ([money in, not settled yet](#money-in-not-settled-yet)). `money_in` alone — wait. No way to pay again; the gateway's
+   page alone, while `link` is there.
+3. `link` with a `coin` — what to send, the check's button, and the field for the transfer's hash ([a payment made
+   straight on a blockchain](#a-payment-made-straight-on-a-blockchain)).
+4. `link` — the gateway's page, the sum, a countdown and the check's button.
+5. no `link` — its time is over, or its page is not offered again: its `note` if it has one, the check's button while it
+   is `pending`, and paying again, said to be for one who has not paid. While `takes_transaction` is true, the field for
+   the transfer's hash too ([the hash of a transfer](#the-hash-of-a-transfer)).
+
+A `cancelled` order may still wait on a payment: money that comes late is found all the same, and then it says `money_in`
+or `held` until it reaches the wallet or support settles it. There, take the first payment with either, unless one of the
+order's payments is `to_wallet` already. Show 1, 2 and the hash's field there too, and no way to pay the order.
+
+### A payment in Telegram Stars
+
+Its `currency` is `XTR` and its `currency_amount` whole Stars (`"93"`: show «93 Stars»). Its `url` is a Telegram invoice's
+link, `https://t.me/$…` or `https://t.me/invoice/…`:
+
+```json
+"link": {
+  "payment_id": 91,
+  "url": "https://t.me/$Qm9vZ…",
+  "expires_at": "2026-10-07T13:20:00+00:00",
+  "amount": "120000.00",
+  "amount_rial": "1200000",
+  "fee": null,
+  "card": null,
+  "coin": null,
+  "currency": "XTR",
+  "currency_amount": "93"
+}
+```
+
+Open it as any `url`: Telegram opens, on the phone or the computer, and the customer pays there in its own sheet, with any
+Telegram account — say so beside the button, since the way is listed for a customer with no Telegram account too. Nobody
+is sent back to a page: ask with `POST /payments/{id}/check` as the customer returns to yours. The shop keeps the link for
+60 minutes. Everything else is as for any gateway.
+
+Telegram asks that a buyer agree to the shop's terms before they pay. The shop cannot write on your page, so say it beside
+your own pay button, as the bot and the mini app do: «پرداخت یعنی پذیرش شرایط فروشگاه؛ شرایط را در ربات با /terms ببینید.»
+
+### A payment made straight on a blockchain
+
+The customer sends a coin from their own wallet or exchange to the shop owner's own wallet
+([Payment methods](Payment-Methods.md#straight-to-your-own-wallet)): there is no gateway and no page of one, and the shop finds the transfer on the network by itself. The checkout's outcome is `link` all the same, with
+what to send in `link.coin`:
+
+```json
+"link": {
+  "payment_id": 92,
+  "url": "https://bot.example.com/payments/…",
+  "expires_at": "2026-10-07T13:20:00+00:00",
+  "amount": "120000.00",
+  "amount_rial": "1200000",
+  "fee": null,
+  "card": null,
+  "coin": {
+    "currency": "USDT",
+    "network": "TRON (TRC20)",
+    "address": "TNXoiA…TXc32G",
+    "amount": "1.2037",
+    "memo": null,
+    "uri": null,
+    "qr": "data:image/svg+xml;base64,PHN2ZyB4…"
+  },
+  "currency": "USDT",
+  "currency_amount": "1.20"
+}
+```
+
+| `coin` | Meaning | The site |
+|---|---|---|
+| `currency` | the coin: `USDT`, `TRX`, or `TON` — GRAM, the coin named Toncoin before | its name and unit: «تتر (USDT)», and `TON` as «گرام (GRAM)» |
+| `network` | the network it is sent on, by name: `TRON (TRC20)`, `TRON`, `TON (The Open Network)`, `BNB Smart Chain (BEP20)` | say that it is sent on this network alone: the same coin sent on another one is lost to the shop |
+| `amount` | the exact sum of the coin, every decimal of it. A little more than `currency_amount`, and this payment's own: the shop tells the transfer apart by it | with a copy button, as it is written: never rounded, never `currency_amount` in its place |
+| `address` | the shop's address there | whole, with a copy button |
+| `memo` | the comment (memo) the transfer must carry — on TON —; `null` for none | with a copy button, said to be required |
+| `uri` | a link that opens a wallet with the transfer filled in (on TON, `ton://transfer/…`); `null` for none | a button «باز کردن در کیف پول». It is no web page: open it from the customer's tap in the same tab, and only a scheme you know (`ton:`, `https:`) |
+| `qr` | the QR code of the address alone, as an SVG picture in a `data:` address | `<img src>`, on white; a Content-Security-Policy must let `data:` in `img-src`. To draw your own, put the plain `address` in it, never the amount or `uri`: every wallet's scanner reads that |
+
+Say it as the mini app does: «دقیقا همین مقدار باید به آدرس برسد، تا آخرین رقم اعشار و فقط روی همین شبکه. اگر صرافی کارمزد
+را از مقدار کم می‌کند، کارمزد را به آن اضافه کنید.» A site that does not show `coin` yet may open `url`: the shop's own page
+shows the same, with the QR code and a button that asks what came of it. None of this was tried yet on a live network or
+with real money: make one small payment through your site before its customers do.
+
+- **The time.** The shop shows a payment for 60 minutes (`expires_at`), then its `link` is `null`; a transfer is waited
+  for half an hour more, the check still `waiting`, before the payment closes with the `note` `مهلت پرداخت تمام شد و واریزی
+  برای آن پیدا نشد`. Its amount stays its own for 48 hours after the page's end, so one that comes late is found
+  by the shop itself. Sent in time, it pays whenever it is found: into the order while it is open, else into the wallet
+  ([paid too late](#paying-online)). Sent after the payment's time, it does so only while the coin sent is worth the
+  payment's Toman at the shop's rate then (up to 3 % less is taken); worth less, or with no rate the shop can go by, it
+  is [held for support](#a-payment-held-for-support), who gives the customer what it is worth.
+- **The outcome** is any online payment's: read the order, and ask with `POST /payments/{id}/check`. A network takes a few
+  minutes: "not found yet" is no word that nothing was sent, so never say only "not paid".
+- **Once the transfer is found**, though not final yet, `link` is `null` and `money_in` true: take the address and the
+  amount off the page at once, or the customer may send twice ([money in, not settled yet](#money-in-not-settled-yet)).
+- **A transfer that does not fit** pays nothing by itself. One of another amount is nobody's until its hash is given; one
+  that carries the payment's `memo` but less than the amount shows as `money_in` with `money_short`, its `link` given again
+  while the page is open. Parts are not added up: only one transfer of the whole sum, with the same comment and in time,
+  still pays it; else it is [held for support](#a-payment-held-for-support) after the payment's time.
+
+### The hash of a transfer
+
+The shop may not find a transfer by itself: an exchange took its fee off the amount, or the comment was forgotten. While
+a payment's `takes_transaction` is true — on a blockchain, not paid and not held, its page open or closed, its order open or
+cancelled — offer a field for the transfer's hash (TxID), which the customer's wallet or exchange shows in the withdrawal's
+details:
+
+`POST /payments/92/transaction`
+```json
+{ "transaction": "https://tronscan.org/#/transaction/7c2d4206c03a883dd9066d620335dc1be272a8dc733cfa3f6d10308faa37facc" }
+```
+
+`transaction` is what the customer pasted, up to 2000 characters: the hash, or an explorer's link with it. The shop keeps
+it on the payment, asks the network with it at once and answers as the check does:
+
+The answer, `200`:
+```json
+{
+  "check": {
+    "state": "waiting",
+    "asked": true,
+    "order": { "id": 54, "status": "pending", "…": "…", "payments": [{ "id": 92, "status": "pending", "…": "…", "held": false, "money_in": true, "money_short": false, "takes_transaction": true, "link": null }] },
+    "subscription": null
+  }
+}
+```
+
+| Answer | Meaning | The site |
+|---|---|---|
+| `paid` | the transfer fits the payment and is final: settled, as by any check | show the service, or the order |
+| `waiting`, the payment's `money_in` true | found, and it has not settled the payment: not final yet, or — its `money_short` `true` — less than the sum. With `money_short` and a `link`, the hash is kept and the whole sum is not found yet, whether it is the short transfer's hash or the whole sum's | what [`money_in` and `money_short`](#money-in-not-settled-yet) say. With `money_short` and a `link`: one who sent the whole sum waits a few minutes, one who did not still sends it — never "do not pay again" |
+| `waiting`, `money_in` false | not found: the network does not know it (answered so after the payment's time too), or it did not pay this payment. The hash is kept | keep what was typed for the customer to check, the network too; not to pay again; the shop goes on looking |
+| `closed` | the network knows the transaction, it brought this payment nothing, and the payment's time is over | a customer who sent it checks the hash and the network, and writes to support with the hash |
+| `422` on `transaction`: `این هش تراکنش نیست. …` | not a hash (an address, a part of one, a link with none); nothing kept | the message under the field |
+| `422` on `status`: `پرداخت سفارش #54 برای بررسی به پشتیبانی رسیده است؛ …` | held for support — before, or by this very hash: it names a transfer to the shop's wallet that is not this payment's by its amount or its time, or one sent after the payment's time and worth less by now | show it, and the way to support ([held for support](#a-payment-held-for-support)) |
+| `422` on `status`: `برای این پرداخت هش تراکنش ثبت نمی‌شود.` or `بررسی پرداخت فقط برای پرداخت آنلاین است.` | a payment that takes none | offer the field by `takes_transaction` alone |
+| `503` with `kept` `true` | the network gave no answer, or the shop could not read all of its wallet's transfers yet; the hash is kept and asked about for 24 hours | show the message as news, not as an error, with the way to support; close the field. Read the order again: `money_in` may be true now. With `money_short` and a `link` the message is another: one who sent the whole sum does not send it again, one who did not still sends it, so keep the address on screen |
+| `503` with `kept` `false` | no answer, and the hash was not kept; the message is under `errors.transaction` too | show it under the field, and let the customer send it again in a few minutes |
+| `503` without `kept` | another failure (the shop's database, a host's page): nothing is known of the hash | an error, the field left open; never say that the hash was kept |
+| `404` | a payment that is not the customer's | — |
+| `429` with `Retry-After` | past 5 hashes a payment in 10 minutes, the bot's included (`برای این پرداخت چند هش پشت هم فرستاده‌اید؛ …`), or past the check's 10 a minute | hold the button that long |
+
+`kept` is a field of the error itself, beside `message`, and only this `503` has it. Go by it, never by the words:
+
+```json
+{
+  "message": "شبکه الان جواب نمی‌دهد. هش ثبت شد و فروشگاه تا ۲۴ ساعت خودش دوباره بررسی می‌کند و اگر واریز را پیدا کند به شما پیام می‌دهد؛ دوباره پرداخت نکنید. اگر تا آن موقع خبری نشد، با همین هش به پشتیبانی پیام بدهید.",
+  "kept": true,
+  "request_id": "9b27c41e0fd85a36"
+}
+```
+
+- **How long the shop looks.** A hash kept is asked about for 24 hours, by the shop itself; given again, they start anew.
+  What it finds is told in a notice — `payment_settled`, or `payment_credited` when the order had closed, or `payment_held`
+  ([notifications](Store-API-Notifications.md)) — and in the bot. A network that gave no answer in all of them leaves the
+  payment held for support; one that answered, and never knew the transfer, brings no notice: tell the customer to write
+  to support with the hash if they hear nothing by then.
+- **It does not keep the order open.** The order expires as any other (`pay_until`), and a transfer found after that puts
+  its money in the wallet — one sent late, only while it is worth the sum ([the time](#a-payment-made-straight-on-a-blockchain)).
+- **A hash proves a transfer, never who made it.** Everybody can read it on the network. Never deliver, credit or show
+  anything as paid because a customer has a hash, and do not look it up on your side: only the shop's answer — `paid`, the
+  order `fulfilled` — says that this payment was paid.
+
+### Money in, not settled yet
+
+A payment's `money_in` is `true` while money came in on it that is not settled: a receipt in the gateway's review, a part
+of the sum, a coin its network or the gateway is still confirming, a transfer on a blockchain that is less than the sum, a
+payment PayStar or PayPing has and the shop could not confirm yet, the customer not back from its page, say. It is `true` whatever became of the payment's page, or of its order,
+and `false` again once it is paid or held.
+
+- Say that the payment came in and is being confirmed, and that they must not pay again — but for `money_short` with a
+  `link`, below. Offer **no** other way to pay the order, the wallet among them: the shop refuses only the same way, and an order paid another way meanwhile has the first
+  money go to the wallet as it settles.
+- **`link` still there** — only on a gateway that takes a sum in parts (AbanGateway, AtlasPay and CoinPayments), while its
+  page is open —: one who paid only a part of the sum pays the rest on that same page, or it never settles (AbanGateway
+  splits a large sum so). The API does not tell a part from a whole sum in review, so say both, as the mini app does, and
+  put the page behind a second button: «پولی برای این پرداخت به
+  درگاه رسیده و هنوز نهایی نشده است. اگر همه مبلغ را پرداخته‌اید، دوباره پرداخت نکنید و منتظر بمانید؛ اگر بخشی از آن مانده
+  است، باقی را در همان صفحه درگاه بپردازید.» Show neither `amount` nor `card` then: the whole sum is not what is left.
+- **`link` `null`, on any other gateway** — there is nothing more to pay: only wait.
+- **On a blockchain** (`takes_transaction` true) the payment's `money_short`, sent on every payment, says what came. It can
+  be `true` only where the payment had a `memo` (TON), goes back to `false` once the whole sum is seen on its way, and
+  is `false` whenever `money_in` is. Once it is `true`, a network that does not answer (the check's `503`)
+  changes neither it nor `link`: they stay as the last answer left them. Say what the mini app says for each:
+  - `false` — a transfer came and is not known to be short: as a rule it is not final yet. `link` is `null`. Only wait, and send nothing again: «تراکنش شما پیدا شد و شبکه هنوز آن را تایید می‌کند؛ دوباره پرداخت نکنید.»
+  - `true` with a `link` — what came is final and less than the sum, and the page is open: the customer **does** pay again.
+    It stays so when a check fails; the address goes only when a new transfer is seen on its way, or the page's time is over.
+    Show what `link.coin` says to send, as for a payment not made yet, until `expires_at` — its `amount` is the whole sum,
+    nothing taken off it —, under a warning, not good news, with the way to support: «واریزی برای این پرداخت رسید که به اندازه کل مبلغ نیست و واریزها با هم جمع نمی‌شوند. تا پایان مهلت، کل مقدار را یک‌جا به همان آدرس و با همان کامنت بفرستید و باقی را جدا نفرستید؛ اگر کل آن را تازه فرستاده‌اید، چند دقیقه صبر کنید. اگر نمی‌خواهید دوباره بفرستید یا درباره واریز قبلی سوالی دارید، به پشتیبانی پیام بدهید.»
+  - `true` without a `link` — the page's time is over: no address, nothing more to send, and the way to support: «واریزی برای این پرداخت رسید که به اندازه کل مبلغ نیست و مهلت این پرداخت تمام شده است. دیگر چیزی برای آن نفرستید و با شماره سفارش به پشتیبانی پیام بدهید.»
+- Its order does not expire meanwhile (`pay_until` `null`). Go on reading it. It ends by itself: `paid`, or held for
+  support — when the gateway closes it, or keeps it unsettled for 48 hours by default, or, a transfer less than the sum,
+  about half an hour after its page's end.
+
+A checkout of such an order with the same way — the request made again with its key, or a new one for the same thing —
+opens no second page. It answers the page the customer is on (`link`, however little of its time is left, or none) — send
+them there only while the payment's own `link`, in `order`, is not `null`: a gateway that takes no rest answers its page
+too. A payment with `money_short` answers its `link`, the same payment, while its page is open. Where the page is not shown
+again, the answer is a `422` on `status`:
+
+```json
+{
+  "message": "تراکنش سفارش #54 پیدا شد و شبکه هنوز آن را تایید می‌کند؛ دوباره پرداخت نکنید. وقتی نهایی شود، پرداخت خودکار ثبت می‌شود. اگر طول کشید، با شماره سفارش به پشتیبانی پیام بدهید.",
+  "errors": { "status": ["تراکنش سفارش #54 پیدا شد و شبکه هنوز آن را تایید می‌کند؛ دوباره پرداخت نکنید. وقتی نهایی شود، پرداخت خودکار ثبت می‌شود. اگر طول کشید، با شماره سفارش به پشتیبانی پیام بدهید."] },
+  "request_id": "5d1f0c9a7be24e63"
+}
+```
+
+A `422` on `status` has several reasons ([refusals and what to do](#refusals-and-what-to-do)); do not tell them apart by
+the words. Show the message, read the order and let its payment's `held`, `money_in` and `money_short` say what the page shows.
 
 ### A payment held for support
 
 The shop does not settle a payment it cannot take at its gateway's word — one the gateway confirmed for another order or
 amount, one paid another amount that the gateway would not verify, one on which it kept money unsettled for 48 hours by
-default, or one opened under a merchant code or key changed since, once the shop's asks of it end —: the payment is held
+default, one it closed, or gave the money of back, after saying it was paid or money came in, or one opened under a
+merchant code or key changed since, once the shop's asks of it end; one whose transaction, named by the customer's
+return or by its hash, the gateway or the network never answered about; on a blockchain, one a transfer of another
+amount was named on by its hash, one a transfer with its comment brought less than the sum for, or one whose transfer
+was sent after its time and is worth less by now, or has no rate to say what —: the payment is held
 for support ([Payment methods](Payment-Methods.md#a-payment-held-for-you)), and nothing more is asked of the gateway
 about it. Its `note` says so in the customer's words, whatever its `status` — `پرداخت سفارش #53 برای بررسی به پشتیبانی
 رسیده است؛ …`, or, for one its gateway never verified and gives the money back, `درگاه پرداخت سفارش #53 را تایید نکرد و
-مبلغ آن را به حساب شما برمی‌گرداند؛ …` (the check's and the checkout's `422` below say the same) —, in place of the
+مبلغ آن را به حساب شما برمی‌گرداند؛ …`, and on a gateway asked in another currency (NOWPayments, OxaPay, CoinPayments)
+`درگاه پرداخت سفارش #53 را تایید نکرد و مبلغ آن را برمی‌گرداند. اگر در صفحه درگاه ایمیل داده‌اید، ایمیلتان را ببینید؛ …`
+(the check's and the checkout's `422` below say the same) —, in place of the
 shop's words to support on why. While it still waits — `pending`, or `failed` with its page — its `held` is `true`
-(`false` for every other payment, and for this one once support cancelled it), and its order stays `pending` and never
+(`false` for every other payment, and for this one once support cancelled it, unless the shop holds it for something
+new after that), and its order stays `pending` and never
 expires. Branch on `held`, not on the words. Meanwhile:
 
 - `POST /payments/{id}/check` is a `422` on `status`: `پرداخت سفارش #53 برای بررسی به پشتیبانی رسیده است؛ دوباره
   پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.`;
-- its `link` is `null`: offer no "go on paying";
+- its `link` is `null`: offer no "go on paying" — nor the hash's field, its `takes_transaction` being `false`;
 - the order is paid no other way: a checkout of it — the request made again with its key, or another way to pay the
   same thing — is the same `422` on `status`, nothing charged.
 
 Show the message and send the customer to support with the order's number; support settles it at the gateway. Once
 support cancelled it, it holds nothing more: its check answers as for any closed page.
 
+The customer is told once, by a `payment_held` notice ([notifications](Store-API-Notifications.md)), when the shop held
+the payment by itself — or as support asked about it. When their own request held it, its `422` is what tells them, and no
+notice comes.
+
 **Held after its order closed.** The gateway may report money on a payment whose order had closed already — dropped
 unpaid, or paid another way —, so that the payment is `cancelled` with the order `cancelled` (or paid); a payment
 opened under a merchant code or key changed since, which the shop never asked about, may be so too when its asks end. It
-is held all the same: its `held` is `true` and its `note` the same words until support settles it, and the customer gets a
-`payment_held` notice ([notifications](Store-API-Notifications.md)) — their payment reached support's review. Nothing is
-paid by it: show the note and send them to support. One the gateway gives the money back on — never verified (Vandar,
-NextPay or PayPing paid another amount), or given back by PayPing after it said money came in — brings no notice: none
-of the customer's money reached the shop. Nor does one opened under a merchant code or key changed since: most such
+is held all the same: its `held` is `true` and its `note` the same words until support settles it. Nothing is
+paid by it: show the note and send them to support. The notice comes then only when money reached the shop, or when the
+customer's return or hash had named a transaction: one the gateway gives the money back on — never verified (Vandar,
+NextPay, PayPing or PayStar paid another amount), or given back after it said the payment was paid or money came in —
+brings none otherwise.
+Nor does one opened under a merchant code or key changed since, `failed` or `cancelled` by then: most such
 customers never paid that page, and support looks it up at the gateway.

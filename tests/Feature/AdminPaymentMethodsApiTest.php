@@ -20,15 +20,23 @@ use App\Modules\Payments\Drivers\AqayePardakht\AqayePardakhtGateway;
 use App\Modules\Payments\Drivers\AtlasPay\AtlasPayGateway;
 use App\Modules\Payments\Drivers\BitPayIr\BitPayIrGateway;
 use App\Modules\Payments\Drivers\Bluepal\BluepalGateway;
+use App\Modules\Payments\Drivers\Chain\Bsc\BscChainDriver;
+use App\Modules\Payments\Drivers\Chain\Ton\TonChainDriver;
+use App\Modules\Payments\Drivers\Chain\Tron\TronChainDriver;
+use App\Modules\Payments\Drivers\CoinPayments\CoinPaymentsGateway;
+use App\Modules\Payments\Drivers\CryptoPay\CryptoPayGateway;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
 use App\Modules\Payments\Drivers\InToman;
 use App\Modules\Payments\Drivers\Manual\ManualGateway;
 use App\Modules\Payments\Drivers\NextPay\NextPayGateway;
 use App\Modules\Payments\Drivers\NowPayments\NowPaymentsGateway;
 use App\Modules\Payments\Drivers\Outside\OutsideGateway;
+use App\Modules\Payments\Drivers\OxaPay\OxaPayGateway;
 use App\Modules\Payments\Drivers\PayPing\PayPingGateway;
+use App\Modules\Payments\Drivers\PayStar\PayStarGateway;
 use App\Modules\Payments\Drivers\Rialit\RialitGateway;
 use App\Modules\Payments\Drivers\Rikhtam\RikhtamGateway;
+use App\Modules\Payments\Drivers\Stars\StarsGateway;
 use App\Modules\Payments\Drivers\Vandar\VandarGateway;
 use App\Modules\Payments\Drivers\Variza\VarizaGateway;
 use App\Modules\Payments\Drivers\Wallet\WalletGateway;
@@ -58,12 +66,19 @@ use Tests\Support\FakeAqayePardakht;
 use Tests\Support\FakeAtlasPay;
 use Tests\Support\FakeBitPayIr;
 use Tests\Support\FakeBluepal;
+use Tests\Support\FakeBscNodes;
+use Tests\Support\FakeCoinPayments;
+use Tests\Support\FakeCryptoPay;
 use Tests\Support\FakeCubePay;
 use Tests\Support\FakeNextPay;
 use Tests\Support\FakeNowPayments;
+use Tests\Support\FakeOxaPay;
 use Tests\Support\FakePayPing;
+use Tests\Support\FakePayStar;
 use Tests\Support\FakeRialit;
 use Tests\Support\FakeRikhtam;
+use Tests\Support\FakeToncenter;
+use Tests\Support\FakeTronGrid;
 use Tests\Support\FakeVandar;
 use Tests\Support\FakeVariza;
 use Tests\Support\FakeZarinpal;
@@ -97,7 +112,7 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
         self::assertSame([WalletGateway::key(), WalletGateway::label(), true, true, 'instant', null, null], [$methods[0]['driver'], $methods[0]['label'], $methods[0]['builtin'], $methods[0]['enabled'], $methods[0]['kind'], $methods[0]['min_amount'], $methods[0]['max_amount']]);
 
         $drivers = array_column($this->decode($this->get('/api/admin/payment-methods/drivers'))['drivers'], null, 'key');
-        self::assertSame([WalletGateway::key(), ManualGateway::key(), CubePayGateway::key(), ZarinpalGateway::key(), AtlasPayGateway::key(), AbanGateway::key(), AqayePardakhtGateway::key(), VarizaGateway::key(), BluepalGateway::key(), RialitGateway::key(), RikhtamGateway::key(), NowPaymentsGateway::key(), NextPayGateway::key(), VandarGateway::key(), PayPingGateway::key(), BitPayIrGateway::key(), ZibalGateway::key()], array_keys($drivers), 'in the order they are registered');
+        self::assertSame([WalletGateway::key(), ManualGateway::key(), CubePayGateway::key(), ZarinpalGateway::key(), AtlasPayGateway::key(), AbanGateway::key(), AqayePardakhtGateway::key(), VarizaGateway::key(), BluepalGateway::key(), RialitGateway::key(), RikhtamGateway::key(), NowPaymentsGateway::key(), NextPayGateway::key(), VandarGateway::key(), PayPingGateway::key(), BitPayIrGateway::key(), ZibalGateway::key(), CryptoPayGateway::key(), PayStarGateway::key(), OxaPayGateway::key(), CoinPaymentsGateway::key(), StarsGateway::key(), TronChainDriver::KEY, BscChainDriver::KEY, TonChainDriver::KEY], array_keys($drivers), 'in the order they are registered');
         self::assertSame([WalletGateway::label(), [], ['kind' => 'instant', 'builtin' => true]], [$drivers['wallet']['label'], $drivers['wallet']['fields'], $drivers['wallet']['traits']], 'the wallet: nothing to set');
         self::assertSame(['کارت به کارت', ['kind' => 'manual', 'builtin' => false]], [$drivers['manual']['label'], $drivers['manual']['traits']]);
         self::assertSame(['instructions', 'auto_approve_after'], array_column($drivers['manual']['fields'], 'name'), "a card method's settings are its driver's form; its cards a list of their own");
@@ -629,6 +644,148 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
         self::assertSame(NowPaymentsGateway::key(), $method->driver);
     }
 
+    /** OxaPay through the panels' API: its key kept encrypted and never shown; the test mode said on its row. */
+    public function testAnOxaPayMethodKeepsItsKeyEncryptedAndSaysWhenItIsInTestMode(): void
+    {
+        $add = fn(array $form) => $this->postJson('/api/admin/payment-methods', $form + ['driver' => 'oxapay', 'label' => 'OxaPay', 'clear_api_key' => false, 'sandbox' => false]);
+
+        self::assertSame(['api_key' => ["کلید \u{2068}Merchant API\u{2069} درگاه \u{2068}OxaPay\u{2069} را وارد کنید."]], $this->decode($add([]))['errors']);
+        self::assertSame(['api_key'], array_keys($this->decode($add(['api_key' => 'کلید من']))['errors']));
+
+        $response = $add(['api_key' => FakeOxaPay::KEY]);
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['oxapay', 'online', null], [$row['driver'], $row['kind'], $row['summary']]);
+        self::assertSame(['api_key' => ['set' => true, 'hint' => '••••••FG5J'], 'sandbox' => false], $row['config']);
+        $method = PaymentMethod::query()->findOrFail($row['id']);
+        self::assertStringNotContainsString(FakeOxaPay::KEY, json_encode($method->config, JSON_THROW_ON_ERROR), 'kept encrypted');
+
+        // Saved again with its key left blank: the kept one stays.
+        $response = $this->putJson("/api/admin/payment-methods/{$method->id}", ['label' => 'OxaPay', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'api_key' => '', 'clear_api_key' => false, 'sandbox' => true]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['حالت آزمایشی: پولی جابه‌جا نمی‌شود', ['api_key' => ['set' => true, 'hint' => '••••••FG5J'], 'sandbox' => true]], [$row['summary'], $row['config']]);
+    }
+
+    /** TRON through the panels' API: a mistyped address is refused; the key is optional, kept encrypted and may be cleared. */
+    public function testATronMethodTakesOnlyAnAddressOfTheNetwork(): void
+    {
+        $add = fn(array $form) => $this->postJson('/api/admin/payment-methods', $form + ['driver' => 'tronchain', 'label' => 'تتر', 'coin' => 'USDT', 'clear_api_key' => false]);
+        $mistyped = substr(FakeTronGrid::WALLET, 0, -1) . 'H';
+
+        self::assertSame(['address' => ['آدرس کیف پول را وارد کنید.']], $this->decode($add(['address' => '']))['errors']);
+        self::assertSame(['address'], array_keys($this->decode($add(['address' => $mistyped]))['errors']));
+
+        $response = $add(['address' => ' ' . FakeTronGrid::WALLET . ' ', 'api_key' => FakeTronGrid::KEY]);
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['tronchain', 'online', "\u{2068}USDT · TNXoiA…TXc32G\u{2069}"], [$row['driver'], $row['kind'], $row['summary']]);
+        self::assertSame(['address' => FakeTronGrid::WALLET, 'coin' => 'USDT', 'api_key' => ['set' => true, 'hint' => '••••••7a10']], $row['config']);
+        self::assertStringNotContainsString(FakeTronGrid::KEY, json_encode(PaymentMethod::query()->findOrFail($row['id'])->config, JSON_THROW_ON_ERROR), 'kept encrypted');
+
+        $response = $this->putJson("/api/admin/payment-methods/{$row['id']}", ['label' => 'ترون', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'address' => FakeTronGrid::WALLET, 'coin' => 'TRX', 'api_key' => '', 'clear_api_key' => true]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame(['address' => FakeTronGrid::WALLET, 'coin' => 'TRX', 'api_key' => ['set' => false, 'hint' => '']], $this->decode($response)['method']['config']);
+    }
+
+    /** BNB Smart Chain through the panels' API: the wallet kept in one spelling, the node's address kept encrypted whole, for its key is in it. */
+    public function testABscMethodKeepsItsNodesAddressEncrypted(): void
+    {
+        $add = fn(array $form) => $this->postJson('/api/admin/payment-methods', $form + ['driver' => 'bscchain', 'label' => 'تتر', 'clear_node_url' => false]);
+        self::assertSame(['address' => ['آدرس کیف پول را وارد کنید.']], $this->decode($add(['address' => '']))['errors']);
+        self::assertSame(['address'], array_keys($this->decode($add(['address' => FakeTronGrid::WALLET]))['errors']));
+        self::assertSame(['node_url'], array_keys($this->decode($add(['address' => FakeBscNodes::TYPED, 'node_url' => 'http://node.example/key']))['errors']));
+
+        $response = $add(['address' => FakeBscNodes::TYPED, 'node_url' => FakeBscNodes::NODE]);
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['bscchain', 'online', "\u{2068}USDT · 0x5aae…1beaed\u{2069}"], [$row['driver'], $row['kind'], $row['summary']]);
+        self::assertSame(['address' => FakeBscNodes::WALLET, 'node_url' => ['set' => true, 'hint' => '••••••2846']], $row['config']);
+        self::assertStringNotContainsString(FakeBscNodes::KEY, json_encode(PaymentMethod::query()->findOrFail($row['id'])->config, JSON_THROW_ON_ERROR), 'kept encrypted');
+
+        $response = $this->putJson("/api/admin/payment-methods/{$row['id']}", ['label' => 'تتر', 'enabled' => true, 'min_amount' => '500000', 'max_amount' => '', 'address' => FakeBscNodes::OTHER_WALLET, 'node_url' => '', 'clear_node_url' => true]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame(['address' => FakeBscNodes::OTHER_WALLET, 'node_url' => ['set' => false, 'hint' => '']], $this->decode($response)['method']['config']);
+    }
+
+    /** TON through the panels' API: a wallet's address is kept in the form customers are shown; a test network's is refused. */
+    public function testATonMethodKeepsItsAddressInTheFormCustomersAreShown(): void
+    {
+        $add = fn(string $address) => $this->postJson('/api/admin/payment-methods', ['driver' => 'tonchain', 'label' => 'گرام', 'coin' => 'TON', 'address' => $address, 'api_key' => FakeToncenter::KEY, 'clear_api_key' => false]);
+
+        self::assertSame(['address'], array_keys($this->decode($add('0QCZZcZoXzNTcvwf_iyrQkg5e1pegA5FYmruyC7NAkZ2bYQ6'))['errors']));
+        $response = $add(FakeToncenter::WALLET_BOUNCEABLE);
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['tonchain', ['address' => FakeToncenter::WALLET, 'coin' => 'TON', 'api_key' => ['set' => true, 'hint' => '••••••0a99']]], [$row['driver'], $row['config']]);
+        self::assertStringNotContainsString(FakeToncenter::KEY, json_encode(PaymentMethod::query()->findOrFail($row['id'])->config, JSON_THROW_ON_ERROR), 'kept encrypted');
+    }
+
+    /** Crypto Pay through the panels' API: its token kept encrypted, never shown and asked for again on the other network; its coins tidied. */
+    public function testACryptoPayMethodKeepsItsTokenEncryptedAndAsksForTheOtherNetworks(): void
+    {
+        $add = fn(array $form) => $this->postJson('/api/admin/payment-methods', $form + ['driver' => 'cryptopay', 'label' => 'کریپتوبات', 'testnet' => false, 'clear_token' => false, 'assets' => '']);
+
+        self::assertSame(['token' => ['توکن کریپتوبات را وارد کنید.']], $this->decode($add([]))['errors']);
+        self::assertSame(['token', 'assets'], array_keys($this->decode($add(['token' => 'not-a-token', 'assets' => 'DOGE']))['errors']));
+
+        $response = $add(['token' => FakeCryptoPay::TOKEN, 'assets' => 'usdt ton']);
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['cryptopay', 'online', "\u{2068}USDT, TON\u{2069}"], [$row['driver'], $row['kind'], $row['summary']]);
+        self::assertSame(['testnet' => false, 'token' => ['set' => true, 'hint' => '••••••KryC'], 'assets' => 'USDT,TON'], $row['config']);
+        $method = PaymentMethod::query()->findOrFail($row['id']);
+        self::assertStringNotContainsString(FakeCryptoPay::TOKEN, json_encode($method->config, JSON_THROW_ON_ERROR), 'kept encrypted');
+
+        $save = fn(array $form) => $this->putJson("/api/admin/payment-methods/{$method->id}", $form + ['label' => 'کریپتوبات', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'testnet' => false, 'token' => '', 'clear_token' => false, 'assets' => '']);
+        self::assertSame(200, $save([])->getStatusCode(), 'the kept token stays');
+        self::assertSame(['token' => ['توکن شبکه اصلی و شبکه آزمایشی جداست؛ با عوض کردن حالت آزمایشی، توکن همان شبکه را وارد کنید.']], $this->decode($save(['testnet' => true]))['errors']);
+        $response = $save(['testnet' => true, 'token' => FakeCryptoPay::TEST_TOKEN]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame('حالت آزمایشی: پولی جابه‌جا نمی‌شود', $this->decode($response)['method']['summary']);
+    }
+
+    /** Telegram Stars through the panels' API: no key to keep; what a Star is counted as, tidied and held to its bounds. */
+    public function testAStarsMethodIsAddedAndEditedByWhatAStarIsCountedAs(): void
+    {
+        $add = fn(string $usd) => $this->postJson('/api/admin/payment-methods', ['driver' => 'stars', 'label' => 'ستاره تلگرام', 'star_usd' => $usd]);
+
+        self::assertSame(['star_usd' => ['ارزش هر ستاره باید بین 0.001 و 0.1 دلار باشد.']], $this->decode($add('13'))['errors']);
+        self::assertSame(['star_usd' => ['ارزش هر ستاره را به دلار و با عدد بنویسید، مثل 0.013.']], $this->decode($add('سیزده'))['errors']);
+
+        $response = $add('۰٫۰۱۳');
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['stars', 'online', 'هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»', ['star_usd' => '0.013'], false], [$row['driver'], $row['kind'], $row['summary'], $row['config'], $row['registers_webhook']]);
+
+        $response = $this->putJson("/api/admin/payment-methods/{$row['id']}", ['label' => 'ستاره', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'star_usd' => '0.0125']);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame(['star_usd' => '0.0125'], $this->decode($response)['method']['config']);
+    }
+
+    /** CoinPayments through the panels' API: its instance and client id shown, its secret kept encrypted and never shown. */
+    public function testACoinPaymentsMethodKeepsItsSecretEncryptedAndShowsItsAccount(): void
+    {
+        $add = fn(array $form) => $this->postJson('/api/admin/payment-methods', $form + ['driver' => 'coinpayments', 'label' => 'CoinPayments', 'instance' => 'a', 'client_id' => FakeCoinPayments::CLIENT, 'clear_client_secret' => false]);
+
+        self::assertSame(['client_secret'], array_keys($this->decode($add([]))['errors']));
+        self::assertSame(['client_id', 'client_secret'], array_keys($this->decode($add(['client_id' => '', 'client_secret' => 'کلید من']))['errors']));
+
+        $response = $add(['client_secret' => FakeCoinPayments::SECRET]);
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['coinpayments', 'online', null], [$row['driver'], $row['kind'], $row['summary']]);
+        $secret = ['set' => true, 'hint' => '••••••' . substr(FakeCoinPayments::SECRET, -4)];
+        self::assertSame(['instance' => 'a', 'client_id' => FakeCoinPayments::CLIENT, 'client_secret' => $secret], $row['config']);
+        $method = PaymentMethod::query()->findOrFail($row['id']);
+        self::assertStringNotContainsString(FakeCoinPayments::SECRET, json_encode($method->config, JSON_THROW_ON_ERROR), 'kept encrypted');
+
+        // The instance put right with the secret left blank: the kept one stays, which CoinPayments shows only once.
+        $response = $this->putJson("/api/admin/payment-methods/{$method->id}", ['label' => 'CoinPayments', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'instance' => 'b', 'client_id' => FakeCoinPayments::CLIENT, 'client_secret' => '', 'clear_client_secret' => false]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame(['instance' => 'b', 'client_id' => FakeCoinPayments::CLIENT, 'client_secret' => $secret], $this->decode($response)['method']['config']);
+    }
+
     /** AqayePardakht through the panels' API: its pin kept encrypted and never shown; the sandbox's said on its row. */
     public function testAnAqayePardakhtMethodKeepsItsPinEncryptedAndSaysWhenItIsTheSandbox(): void
     {
@@ -778,6 +935,32 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
         $response = $this->putJson("/api/admin/payment-methods/{$method->id}", ['label' => 'پی‌پینگ', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'token' => '', 'clear_token' => false, 'foreign_server' => true]);
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
         self::assertSame(['token' => ['set' => true, 'hint' => '••••••e1f0'], 'foreign_server' => true], $this->decode($response)['method']['config']);
+    }
+
+    /** PayStar through the panels' API: its gateway id and sign key both required, kept encrypted and never shown. */
+    public function testAPayStarMethodKeepsBothSecretsEncrypted(): void
+    {
+        $add = fn(array $form) => $this->postJson('/api/admin/payment-methods', $form + ['driver' => 'paystar', 'label' => 'پی‌استار', 'clear_gateway_id' => false, 'clear_sign_key' => false]);
+
+        self::assertSame([
+            'gateway_id' => ['شناسه درگاه پی‌استار را وارد کنید.'],
+            'sign_key' => ['کلید امضای درگاه پی‌استار را وارد کنید.'],
+        ], $this->decode($add([]))['errors']);
+
+        $response = $add(['gateway_id' => FakePayStar::GATEWAY, 'sign_key' => FakePayStar::SIGN_KEY]);
+        self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
+        $row = $this->decode($response)['method'];
+        self::assertSame(['paystar', 'online', null], [$row['driver'], $row['kind'], $row['summary']]);
+        $config = ['gateway_id' => ['set' => true, 'hint' => '••••••' . substr(FakePayStar::GATEWAY, -4)], 'sign_key' => ['set' => true, 'hint' => '••••••' . substr(FakePayStar::SIGN_KEY, -4)]];
+        self::assertSame($config, $row['config']);
+        $kept = json_encode(PaymentMethod::query()->findOrFail($row['id'])->config, JSON_THROW_ON_ERROR);
+        self::assertStringNotContainsString(FakePayStar::GATEWAY, $kept, 'kept encrypted');
+        self::assertStringNotContainsString(FakePayStar::SIGN_KEY, $kept, 'kept encrypted');
+
+        // Saved again with both left blank: the kept ones stay.
+        $response = $this->putJson("/api/admin/payment-methods/{$row['id']}", ['label' => 'پی‌استار', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'gateway_id' => '', 'clear_gateway_id' => false, 'sign_key' => '', 'clear_sign_key' => false]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame($config, $this->decode($response)['method']['config']);
     }
 
     /** Variza through the panels' API: its key and webhook secret kept encrypted and never shown; its card said on its row. */

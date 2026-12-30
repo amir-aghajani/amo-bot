@@ -132,8 +132,9 @@ app/
     Notifications  what the shop tells a customer: kept for their website, sent to Telegram or by email
     Orders         the order's lifecycle
     Payments       gateways (wallet, card-to-card, CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza,
-                   Bluepal, Rialit, Rikhtam's crypto, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar, PayPing, and
-                   "outside": money support took for an order it made),
+                   Bluepal, Rialit, Rikhtam's crypto, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar, PayPing,
+                   PayStar, OxaPay, Crypto Pay, CoinPayments, Telegram Stars, a coin straight to the owner's wallet on
+                   TON, TRON or BNB Smart Chain, and "outside": money support took for an order it made),
                    the bank deposits that approve card payments (ForApp, Rikhtam), the checkout, the settlement
     Providers      the VPN panels: the contract, 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel,
                    Hiddify Manager, S-UI, Guard, Zagros, F-UI, W-UI, VPN-UI, Marzneshin, Eylandoo, WGDashboard,

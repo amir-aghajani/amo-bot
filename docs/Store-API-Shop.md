@@ -174,11 +174,14 @@ test for a site's own formatting.
 - **A sum paid to the digit stays full Toman**, as the bot shows it: a card transfer's `amount` (and `amount_rial`, to
   copy), an online payment's `amount` and the gateway's `fee` inside it
   ([the card transfer](Store-API-Buying.md#card-transfer-and-the-receipt), [paying online](Store-API-Buying.md#paying-online)).
-  Format those in the default display, whatever `price_display` says.
+  Format those in the default display, whatever `price_display` says. A coin the customer sends themselves is written
+  exactly as `link.coin.amount` says it, every decimal
+  ([a payment made straight on a blockchain](Store-API-Buying.md#a-payment-made-straight-on-a-blockchain)).
 - **An amount in another currency is never in this display**: `priced`, and a way to pay's, a payment's and a pay
   link's `currency_amount`, are decimal text at that currency's decimals (`"5.00"`, `"0.00012000"` for bitcoin). Show
   one as the API writes it — Latin digits, every decimal — with the currency's code after it, «5.00 USD», set apart
-  left to right in Persian text (`<bdi dir="ltr">`), as the bot and the mini app do
+  left to right in Persian text (`<bdi dir="ltr">`), as the bot and the mini app do. Two are written by another name than
+  their code: `XTR`, the Telegram Star a payment may be asked in, «250 Stars», and `TON`, «1.2345 GRAM»
   ([prices in another currency](Store-API-Buying.md#prices-in-another-currency)).
 - **What a customer types is read in the unit they see, and sent as whole Toman.** The API reads every amount as whole
   Toman ([conventions](Store-API.md#conventions)), so «۸۸۰» typed in a shop that shows «۸۸۰ ت» and sent as it is would

@@ -95,6 +95,29 @@ account; otherwise the customer is asked to sign in their own way and add Google
 
 What the site's developer does with each: [Store API: signing in](Store-API-Sign-In.md#what-the-owner-sets-up).
 
+## Paying with a coin
+
+A method that takes a coin [straight to your own wallet](Payment-Methods.md#straight-to-your-own-wallet) (TON, TRON, BNB
+Smart Chain) is offered on the website as every online method is. What its customer sees there is the site developer's
+to build: the shop gives the site the exact amount, the network, the address and its QR code, on TON the comment, and
+until when ([Store API: buying](Store-API-Buying.md)).
+
+- **A site that is not ready for it** still works if it opens the payment's link, as it does for a gateway: the link
+  opens a page of the shop's with all of these on it — the QR code, and on TON «باز کردن در کیف پول» —, and «پرداخت
+  کردم؛ بررسی کن» looks for the transfer.
+- **The transaction's hash** can be given on a site that has a place for it. On one that has none, the customer sends
+  the hash to support, and you give it on the payment ([Orders and
+  payments](Orders-And-Payments.md#giving-a-transactions-hash)).
+- **Money in, not settled yet**: the shop tells the site so, for a coin and for any gateway, and refuses a second
+  payment of the order with the same method. A site built before this may go on saying that nothing was paid.
+- **A transfer of less than the sum**, on TON: while the payment's time lasts the shop gives the site the address again,
+  for the whole sum to be sent once more; the shop's own page does the same under «⚠️ واریز شما کامل نیست».
+- What the shop tells a customer by itself — a payment held for support, a transfer found late — is among their notices
+  on the site too.
+
+Before you switch such a method on, try it from your own website, and send its developer the release's notes
+([Releases](Releases.md)).
+
 ## Reviews
 
 «نظرات», card «نظرات مشتریان در وب‌سایت» — customers write about the shop on the website, and it shows the reviews you

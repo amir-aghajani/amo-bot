@@ -272,6 +272,32 @@ final class BotPollerTest extends BotTestCase
         self::assertStringContainsString('409 Conflict', $tester->getDisplay());
     }
 
+    /** Telegram drops a payment whose question waits ten seconds: a batch's questions are answered before its messages. */
+    public function testTheQuestionsBeforeAPaymentAreAnsweredFirstAndEveryUpdateIsPassed(): void
+    {
+        $first = $this->message('/start')->raw;
+        $question = ['update_id' => $this->message(null)->id(), 'pre_checkout_query' => ['id' => 'q1', 'from' => ['id' => self::CHAT], 'currency' => 'XTR', 'total_amount' => 5, 'invoice_payload' => 'nope']];
+        $batches = [[$first, $question], []];
+        $offsets = [];
+        $this->answer(main: [], agent: []);
+        $this->telegram()->on('getUpdates', static function (array $params) use (&$batches, &$offsets): array {
+            $offsets[] = (int) $params['offset'];
+
+            return array_shift($batches) ?? [];
+        });
+        $rounds = 0;
+
+        $this->service(Poller::class)->run(new BufferedOutput(), 1, once: false, dropPending: false, schedule: false, stop: static function () use (&$rounds): bool {
+            return ++$rounds > 2;
+        });
+
+        $calls = $this->telegram()->calls();
+        self::assertLessThan(array_search('sendMessage', $calls, true), array_search('answerPreCheckoutQuery', $calls, true));
+        self::assertCount(1, array_keys($calls, 'answerPreCheckoutQuery', true));
+        self::assertSame([0, $question['update_id'] + 1], $offsets, 'the question passed too');
+        self::assertContains('pre_checkout_query', json_decode($this->telegram()->params((int) array_search('getUpdates', $calls, true))['allowed_updates'], true));
+    }
+
     public function testABatchThatCannotBeServedIsLoggedAndTheOtherBotsAreStillServed(): void
     {
         $this->agentBot();

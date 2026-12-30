@@ -1,11 +1,14 @@
-import type { ComponentType, ReactNode } from 'react'
+import { useState, type ComponentType, type ReactNode } from 'react'
 import { CircleCheckBig, CircleX, LoaderCircle, PackageX, TriangleAlert, Undo2, Wallet } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
+import { lateHashOf, mayPayAgain, stillSaid, type Answered } from '@/apps/app/lib/coin'
 import { formatPrice, priceBalance } from '@/apps/app/lib/prices'
 import { useAccount, useShownPriceStyle } from '@/apps/app/lib/session'
 import { STARTS_OFF_DELIVERED } from '@/apps/app/lib/usage'
 import { OrderGifts } from '@/apps/app/parts/gifts'
+import { HashForm } from '@/apps/app/screens/pay/parts/coin'
 import { orderAgain, orderNumber, orderSubject } from '@/apps/app/screens/pay/parts/order-words'
+import { SaidWords } from '@/apps/app/screens/pay/parts/said'
 import { useSupportDoor } from '@/apps/app/screens/pay/parts/support'
 import { HandedOver } from '@/apps/app/screens/services/parts/configs'
 import { Button, MainAction } from '@/apps/app/ui/button'
@@ -33,13 +36,16 @@ interface OutcomeProps {
   text?: ReactNode
 }
 
-/** A payment's state, large: its icon in a 64px circle of its tone, a title and a line — centred as one block. */
+/**
+ * A payment's state, large: its icon in a 64px circle of its tone, a title and a line — centred as one block. The line is
+ * no secondary text: it is where «دوباره پرداخت نکنید» is said.
+ */
 export function Outcome({ tone, icon, title, text }: OutcomeProps) {
   return (
     <section className="animate-rise flex flex-col items-center gap-2 px-6 pt-2 text-center" role="status">
       <IconTile icon={icon} size="2xl" color={TONES[tone]} look="soft" round className="mb-2" />
       <h2 className="text-title font-bold">{title}</h2>
-      {text !== undefined && <p className="text-hint max-w-sm text-body">{text}</p>}
+      {text !== undefined && <p className="max-w-sm text-body">{text}</p>}
     </section>
   )
 }
@@ -235,10 +241,17 @@ const AGAIN: Partial<Record<OrderType, string>> = { wallet_topup: 'شارژ دو
 /**
  * Cancelled — unpaid, or by support; or paid and its money put in the wallet (`to_wallet`: a payment that came once it
  * had closed, or a renewal not made — `not_renewed`: a renewal ahead it did not show came first) — or refunded: the
- * payment's note, and the way to order it again.
+ * payment's note, and the way to order it again. One whose payment was made straight on a blockchain still takes the hash
+ * of its transfer (`takes_transaction`): money that came late, or for another amount, is found so — and once it is found,
+ * or held for support, the order is its payment's screen again (lib/coin's awaitedOn()), not this one.
  */
 export function Closed({ order }: { order: StoreOrder }) {
   const navigate = useNavigate()
+  const toSupport = useSupportDoor(order)
+  const [answer, setAnswer] = useState<Answered | null>(null)
+  const [hashOpen, setHashOpen] = useState(false)
+  const onChain = lateHashOf(order)
+  const told = stillSaid(answer, onChain)
   const note = order.payments[0]?.note ?? null
   // A cancelled order's payment whose money went to the wallet paid nothing of it.
   const landed = order.status === 'cancelled' ? order.payments.find((payment) => payment.to_wallet) : undefined
@@ -279,8 +292,15 @@ export function Closed({ order }: { order: StoreOrder }) {
         text={unasked ? 'مهلت صفحه درگاه تمام شد، ولی نتیجه پرداخت از درگاه پرسیده نشد.' : 'پرداختی برای آن کامل نشد، یا پشتیبانی آن را لغو کرد.'}
       />
       {note !== null && <Notice tone="warning">{note}</Notice>}
+      {onChain !== undefined && (
+        <>
+          <SaidWords said={told.said} toSupport={toSupport} />
+          <HashForm orderId={order.id} payment={onChain} open={hashOpen} onOpen={setHashOpen} kept={told.given?.hash === 'kept'} onSaid={setAnswer} />
+        </>
+      )}
       <OrderFacts order={order} />
-      <PayAgain order={order} label={AGAIN[order.type] ?? 'خرید دوباره'} />
+      {/* The hash's form, open, brings the screen's main action with it; one who gave a hash is not to pay again. */}
+      {mayPayAgain(told, onChain !== undefined && hashOpen) && <PayAgain order={order} label={AGAIN[order.type] ?? 'خرید دوباره'} />}
     </>
   )
 }

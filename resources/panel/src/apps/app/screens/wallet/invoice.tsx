@@ -3,6 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { ImageDown, ReceiptText, Wifi } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
+import { awaitedOn, lateHashOf } from '@/apps/app/lib/coin'
 import { formatPrice, paymentAsked } from '@/apps/app/lib/prices'
 import { keys } from '@/apps/app/lib/query'
 import { useShop, useShownPriceStyle } from '@/apps/app/lib/session'
@@ -29,7 +30,8 @@ import { cn } from '@/lib/utils'
  * what was bought, its gifts, the amounts with each discount, and the payment with its gateway's tracking code when it
  * has one —; the gifts there is something to do with (a code to copy, a free service to open);
  * every payment tried for it, by number, with the shop's note on each; «ذخیره تصویر», the invoice drawn as a picture to
- * keep; and «پرداخت» while it awaits one (not while support holds or reviews its payment).
+ * keep; and «پرداخت» while it awaits one (not while support holds or reviews its payment) — or, cancelled with a payment
+ * made straight on a blockchain, the way to the form for its transfer's hash, which is on its payment's screen alone.
  */
 
 /** A row's hairline across the receipt's text column alone, edge to edge of it, as the picture draws it. */
@@ -130,7 +132,8 @@ function Payments({ order }: { order: StoreOrder }) {
         return (
           <div key={payment.id} className="list-row flex flex-col gap-1 px-4 py-3">
             <div className="flex items-center justify-between gap-3">
-              <span className="min-w-0 truncate text-body">{payment.method.label}</span>
+              {/* Never cut: two ways may differ in the label's last word alone. */}
+              <span className="min-w-0 text-body wrap-anywhere">{payment.method.label}</span>
               <Badge tone={status.tone}>{status.label}</Badge>
             </div>
             <div className="text-hint flex items-start justify-between gap-3 text-footnote">
@@ -216,12 +219,17 @@ export default function InvoiceScreen() {
   // An online payment held for support: the order is paid no more meanwhile — said in the shop's words on it (its money
   // on its way back, when its gateway hands it back).
   const held = invoice.payments.find((payment) => payment.held)
-  const payable = invoice.status === 'pending' && !reviewing && held === undefined
+  // Money in on one of its payments, not settled yet: no word that nothing was paid — its payment's screen says where it stands.
+  const moneyIn = held === undefined && awaitedOn(invoice) !== undefined
+  const payable = invoice.status === 'pending' && !reviewing && held === undefined && !moneyIn
+  const takesLateHash = lateHashOf(invoice) !== undefined
 
   return (
     <Screen back title="فاکتور" subtitle={`سفارش ${invoiceNumber(invoice)}`}>
       {invoice.failure !== null && <Notice tone="danger">{FAILURE[invoice.failure]}</Notice>}
       {payable && <Notice tone="warning">این سفارش هنوز پرداخت نشده است؛ سفارشی که مدتی پرداخت نشود لغو می‌شود.</Notice>}
+      {moneyIn && <Notice tone="warning">پولی برای این سفارش رسیده و هنوز نهایی نشده است؛ پیش از هر پرداخت دیگری، وضعیت پرداخت را ببینید.</Notice>}
+      {takesLateHash && <Notice>اگر مبلغ این سفارش لغوشده را فرستاده‌اید، دوباره پرداخت نکنید و هش تراکنش را ثبت کنید تا فروشگاه واریز را در شبکه پیدا کند.</Notice>}
       {reviewing && <Notice>رسید پرداخت این سفارش در حال بررسی پشتیبانی است.</Notice>}
       {held !== undefined && <Notice tone="warning">{held.note ?? 'پرداخت این سفارش در حال بررسی پشتیبانی است؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.'}</Notice>}
 
@@ -251,6 +259,8 @@ export default function InvoiceScreen() {
       </Sheet>
 
       {payable && <MainAction text="پرداخت" shine onClick={() => navigate(`/pay/${invoice.id}`)} />}
+      {moneyIn && <MainAction text="وضعیت پرداخت" onClick={() => navigate(`/pay/${invoice.id}`)} />}
+      {takesLateHash && <MainAction text="ثبت هش تراکنش" onClick={() => navigate(`/pay/${invoice.id}`)} />}
     </Screen>
   )
 }

@@ -276,7 +276,7 @@ final class NowPaymentsPaymentsTest extends HttpTestCase
             $payment->refresh();
             self::assertSame([$status, $moneyIn, $held], [$payment->status, OnlinePayments::hasMoneyIn($payment), OnlinePayments::awaitsSupport($payment)], $case);
             if ($held) {
-                self::assertSame(PaymentService::NOTE_HELD, $payment->note, $case);
+                self::assertSame($case === 'partially_paid' ? PaymentService::NOTE_HELD : PaymentService::NOTE_HELD_UNCONFIRMED, $payment->note, "{$case}: over is no confirmation");
             }
         }
 
@@ -310,6 +310,30 @@ final class NowPaymentsPaymentsTest extends HttpTestCase
         $payment->refresh();
         self::assertTrue(OnlinePayments::awaitsSupport($payment));
         self::assertStringContainsString("NOWPayments said payment {$id} is in a state the shop does not know (wrong_asset_confirmed) with money on it (" . $this->now->payments[$id]['actually_paid'] . ' usdttrc20)', (string) $payment->invoice['held']);
+        self::assertSame(PaymentService::NOTE_HELD_UNCONFIRMED, $payment->note);
+    }
+
+    /** A deposit sent again is held whatever it came to; that NOWPayments confirmed it is said only of one it did. */
+    public function testADepositSentAgainIsHeldAsConfirmedOnlyWhenItIs(): void
+    {
+        $cases = [
+            'finished' => [fn(int $id) => null, PaymentService::NOTE_HELD],
+            'partially_paid' => [fn(int $id) => $this->now->payShort($id, 0.2), PaymentService::NOTE_HELD],
+            'expired with money' => [fn(int $id) => $this->now->expire($id, withMoney: true), PaymentService::NOTE_HELD_UNCONFIRMED],
+            'a state the shop does not know' => [fn(int $id) => $this->now->state($id, 'wrong_asset_confirmed'), PaymentService::NOTE_HELD_UNCONFIRMED],
+        ];
+        $n = 0;
+        foreach ($cases as $case => [$move, $note]) {
+            $payment = $this->topUp((string) (50_000 + 1_000 * ++$n), $this->nowPaymentsMethod('NOWPayments ' . $n))->payment()->refresh();
+            $parent = $this->now->pick((string) $payment->reference);
+            $this->now->expire($parent);
+            $child = $this->now->repeat($parent, 0.6);
+            $move($child);
+
+            self::assertSame(200, $this->webhook($this->now->ipn($child))->getStatusCode(), $case);
+            self::assertStringContainsString("payment {$child} of invoice {$payment->refresh()->reference} is a deposit sent again", (string) ($payment->invoice['held'] ?? ''), $case);
+            self::assertSame($note, $payment->note, $case);
+        }
     }
 
     /**
@@ -431,6 +455,34 @@ final class NowPaymentsPaymentsTest extends HttpTestCase
             self::assertStringContainsString("NOWPayments said payment {$id} is of invoice", (string) $payment->invoice['held'], $case);
         }
         self::assertSame('0.00', $this->customer->balance());
+    }
+
+    /** Of a payment not as it was asked: confirmed is said only of one NOWPayments confirmed, and one with no money on it holds nothing. */
+    public function testAnAnswerForAnotherInvoiceIsHeldForWhatNowPaymentsSaysOfItsMoney(): void
+    {
+        $cases = [
+            'finished' => [fn(int $id) => $this->now->finish($id), PaymentService::NOTE_HELD],
+            'partially_paid' => [fn(int $id) => $this->now->payShort($id, 0.2), PaymentService::NOTE_HELD],
+            'confirming' => [fn(int $id) => $this->now->confirmed($id), PaymentService::NOTE_HELD_UNCONFIRMED],
+            'expired with money' => [fn(int $id) => $this->now->expire($id, withMoney: true), PaymentService::NOTE_HELD_UNCONFIRMED],
+            'refunded' => [function (int $id): void {
+                $this->now->finish($id);
+                $this->now->refund($id);
+            }, PaymentService::NOTE_HELD_MONEY_BACK],
+            'waiting' => [static fn(int $id) => null, null],
+            'expired' => [fn(int $id) => $this->now->expire($id), null],
+        ];
+        $n = 0;
+        foreach ($cases as $case => [$move, $note]) {
+            $payment = $this->topUp((string) (50_000 + 1_000 * ++$n), $this->nowPaymentsMethod('NOWPayments ' . $n))->payment()->refresh();
+            $id = $this->now->pick((string) $payment->reference);
+            $move($id);
+            $notice = $this->now->ipn($id);
+            $this->now->payments[$id] = ['invoice_id' => 1234567890] + $this->now->payments[$id];
+
+            self::assertSame(200, $this->webhook($notice)->getStatusCode(), $case);
+            self::assertSame([PaymentStatus::Pending, $note, $note !== null], [$payment->refresh()->status, $payment->note, OnlinePayments::isHeld($payment)], $case);
+        }
     }
 
     public function testAPaymentFinishedShortOrADepositSentAgainIsHeld(): void
@@ -899,7 +951,7 @@ final class NowPaymentsPaymentsTest extends HttpTestCase
         $this->now->finish($late);
         $this->now->down();
         self::assertSame(503, $this->webhook($this->now->ipn($late))->getStatusCode());
-        self::assertTrue($logs->hasWarningThatContains("Online payment {$payment->id} was paid; what a signed webhook named after could not be asked about"));
+        self::assertTrue($logs->hasWarningThatContains("Online payment {$payment->id} was paid; what its signed webhook named after could not be asked about"));
         $this->now->up();
         self::assertSame(200, $this->webhook($this->now->ipn($late))->getStatusCode());
         self::assertSame(4, ReportMessage::query()->where('topic', Topic::Errors->value)->count());

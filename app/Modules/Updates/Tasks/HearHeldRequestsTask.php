@@ -102,7 +102,8 @@ final class HearHeldRequestsTask implements Task
         $request = (new ServerRequestFactory())
             ->createServerRequest($kept['method'], $address . ($kept['query'] === '' ? '' : '?' . $kept['query']), ['REMOTE_ADDR' => self::ADDRESS])
             ->withBody((new StreamFactory())->createStream($kept['body']));
-        foreach ($kept['headers'] as $name => $value) {
+        // A browser that asked for a page is gone: with nobody to read the answer, what comes of it is told to the customer.
+        foreach (array_diff_key($kept['headers'], ['accept' => true]) as $name => $value) {
             $request = $request->withHeader($name, $value);
         }
         // PHP parses a form as it takes a request; here nobody has.

@@ -228,6 +228,7 @@ case). با این، کار در «زمان‌بندی کارها» دیده م�
 | آدرسی که مالک می‌نویسد | `Security\TypedAddressesTest` |
 | سوالی از ربات که مقدار محرمانه می‌پرسد | `BotAdmin\TypedSecretsTest` |
 | مقدار محرمانه در فرم یک کانکتور، یا درگاه آنلاین | `Unit\Providers\PanelSecretsTest` و `GatewayAnswersLostTest` |
+| درایور درگاه پرداخت (درایور یک [بلاکچین](Drivers.md#پرداخت-مستقیم-روی-بلاکچین) هم همین است)، و درگاهی که Webhook خودش را دارد | `Unit\Payments\GatewayRegistryTest`، و `HeldRequests::WEBHOOKS` (`Updates\HeldRequestsTest`) |
 | متن رباتی که مبلغ دارد | `PriceLeakWalkTest` |
 | ستونی که کاربری را نام می‌برد، جدول، یا تغییر اسکیما | `AccountMergerReferencesTest`، `BackupTablesTest` و `UpgradesTest` |
 

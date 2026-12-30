@@ -18,7 +18,7 @@ trait NamedRows
      * account or an emoji by, and the servers and their inbounds — the installation's, what the owner keeps from an
      * agent's shop being AgentHiddenOffersTest's.
      */
-    private const NO_SHOPS_ROW = ['emoji_id', 'merchant_id', 'clear_merchant_id', 'telegram_client_id', 'google_client_id', 'server_id', 'server_ids', 'inbound_ids', 'server'];
+    private const NO_SHOPS_ROW = ['emoji_id', 'merchant_id', 'clear_merchant_id', 'gateway_id', 'clear_gateway_id', 'client_id', 'telegram_client_id', 'google_client_id', 'server_id', 'server_ids', 'inbound_ids', 'server'];
 
     /** What a number that names a row is called when it does not end in `id`: a row's kind, a role a customer has. */
     private const CALLED = '/^(?:plan|category|group|user|customer|method|payment_method|card|gift|offer|item|platform|guide|media|channel|prize|order|payment|ticket|subscription|server|referrer|referred_by|recipient)s?\z/';

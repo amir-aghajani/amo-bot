@@ -203,6 +203,38 @@ final class BitPayIrPaymentsTest extends HttpTestCase
         self::assertSame('50000.00', $this->customer->balance());
     }
 
+    /**
+     * BitPay names a transaction on a refused card's return as well, and its answer of it is all there will be: asked about
+     * for the shop's usual hours, not a day, which would keep the asks of payments that may have been paid waiting. While
+     * BitPay cannot be asked it goes on.
+     */
+    public function testARefusedCardIsAskedAboutNoLongerThanAnyOther(): void
+    {
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $trans = $this->bitpay->fail((string) $payment->reference);
+        $this->service(OnlinePayments::class)->heardReturn($payment, ['trans_id' => $trans]);
+        $this->travel(ScheduleSettings::LATE_HOURS + 1);
+        self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_LINK_CLOSED], [$payment->refresh()->status, $payment->note]);
+        $asked = $this->verifiesOf($trans);
+
+        $this->travel(4);
+        self::assertSame($asked, $this->verifiesOf($trans));
+
+        // Named again long after, BitPay out of reach: asked until it answers, then no more.
+        $this->bitpay->down();
+        try {
+            $this->service(OnlinePayments::class)->heardReturn($payment, ['trans_id' => $trans]);
+            self::fail('answered');
+        } catch (GatewayUnavailableException) {
+        }
+        $this->travel(4);
+        $asked = $this->verifiesOf($trans);
+        $this->bitpay->up();
+        $this->travel(4);
+        self::assertSame($asked + 1, $this->verifiesOf($trans));
+        self::assertSame([PaymentStatus::Failed, false], [$payment->refresh()->status, OnlinePayments::isHeld($payment)]);
+    }
+
     public function testVerifiedBeforeIsPaidAndAnAnswerNotShownToBeThisPaymentsIsHeld(): void
     {
         $payment = $this->topUp('50000')->payment()->refresh();
@@ -870,6 +902,15 @@ final class BitPayIrPaymentsTest extends HttpTestCase
     {
         $driver = $this->service(GatewayRegistry::class)->find(BitPayIrGateway::key()) ?? throw new \LogicException('BitPay.ir is not registered.');
         ($method ?? $this->method)->forceFill(['config' => $this->service(MethodSettings::class)->write($driver, ['api' => $api])])->save();
+    }
+
+    /** The task run every ten minutes for `$hours`, as the scheduler does by itself. */
+    private function travel(int $hours): void
+    {
+        for ($run = 0; $run < $hours * 6; $run++) {
+            Carbon::setTestNow(now()->addMinutes(10));
+            $this->service(OnlinePaymentsTask::class)->run();
+        }
     }
 
     /** How many times BitPay was asked about transaction `$trans`. */

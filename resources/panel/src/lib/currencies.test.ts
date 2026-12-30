@@ -143,8 +143,13 @@ describe('an amount typed in a currency', () => {
 describe('a currency shown', () => {
   it('is Latin with its code beside Persian words; Toman as money', () => {
     expect(formatForeign('5.00', 'USD')).toBe('5.00 USD')
+    expect(formatForeign('1.2345', 'TON')).toBe('1.2345 GRAM')
     expect(formatIn('0.00012000', { code: 'BTC' })).toBe('0.00012000 BTC')
     expect(formatIn('120000.00', { code: 'IRT' })).toBe('۱۲۰٬۰۰۰ تومان')
+  })
+
+  it('says the Star by what Telegram calls it, never by its code', () => {
+    expect(formatForeign('250', 'XTR')).toBe('250 Stars')
   })
 
   it('shows a rate in Persian digits as kept, its decimals too', () => {

@@ -621,7 +621,8 @@ final class ZibalPaymentsTest extends HttpTestCase
 
     /**
      * The same of one cancelled as its order was paid on another page meanwhile, held by the task's ask: the report says
-     * the gateway spoke of money on it, never the old code's words, and its customer is told.
+     * to give nothing until its money, never confirmed, is seen at the gateway — and by hand once it is —, never the old
+     * code's words, and its customer is told.
      */
     public function testAHeldAnswerUnderItsOwnCodeOnACancelledPaymentIsNoOldCodesHold(): void
     {
@@ -634,7 +635,8 @@ final class ZibalPaymentsTest extends HttpTestCase
         $report = (string) ReportMessage::query()->where('topic', Topic::Errors->value)->latest('id')->value('text');
         self::assertStringContainsString(sprintf("پرداخت \u{200E}#%d", $cancelled->id), $report);
         self::assertStringNotContainsString('با کد یا کلید قبلی درگاه باز شده بود', $report);
-        self::assertStringContainsString('از پولی خبر داده است', $report, 'the gateway spoke of money on it');
+        self::assertStringContainsString('تا پولش را در پنل درگاه ندیده‌اید چیزی به مشتری ندهید؛ اگر رسیده بود، حقش را دستی بدهید', $report, 'Zibal confirmed nothing');
+        self::assertStringNotContainsString('از پولی خبر داده است', $report);
         self::assertContains(self::text(BotText::PaymentHeld, ['order' => $cancelled->order_id]), $this->telegram()->sentTo((int) $this->customer->telegram_id), 'its customer told');
     }
 

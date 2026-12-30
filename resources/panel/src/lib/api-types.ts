@@ -12,6 +12,8 @@ export interface ErrorResponse {
   errors?: Record<string, string[]>
   /** Only when settings changed since their form was opened (OpenedSettings): what each changed one holds now, by the name its field is refused by. */
   now?: Record<string, unknown>
+  /** Only in the 503 of `POST /payments/{id}/transaction` whose network could not be asked: whether the hash was kept on the payment. True: the shop goes on asking with it by itself, so it is no failure and nothing is to be sent again. False: it is to be given again (`errors.transaction` says so too). A 503 without it says nothing of the hash. */
+  kept?: boolean
   /** The request's id, the same as the `X-Request-Id` header and the id on every log line of the request. The panel shows it on a server failure («کد پیگیری») so the request can be found in the log. */
   request_id: string
   /** Debug details. Only on a server failure (a 500, or the 503 of a database out of reach; never a refusal), with APP_DEBUG on, and only for a request made directly from the server's own machine (never one forwarded by a proxy or tunnel). Paths are relative to the app's folder; call arguments are never included. */
@@ -87,8 +89,11 @@ export interface CurrenciesResponse {
   rounding_step: number
 }
 
-/** A currency of the shop's catalog by its code: IRT is the Toman, the shop's own; the others are priced from the rates (`GET /rates`). USD is the cash market's dollar, USDT Tether — two currencies. */
+/** A currency of the shop's catalog by its code: IRT is the Toman, the shop's own; the others are priced from the rates (`GET /rates`). USD is the cash market's dollar, USDT Tether — two currencies. What a price may be written in; a payment's is a `PaymentCurrencyCode`. */
 export type CurrencyCode = 'IRT' | 'USD' | 'EUR' | 'GBP' | 'AED' | 'TRY' | 'USDT' | 'USDC' | 'BTC' | 'ETH' | 'TRX' | 'TON' | 'LTC' | 'DOGE'
+
+/** A currency a payment may be asked in, by its code: those of the catalog (`CurrencyCode`), and XTR, the Telegram Star, outside it — whole Stars, shown as «250 Stars»; nothing is priced in it and it has no rate in `GET /rates`. */
+export type PaymentCurrencyCode = 'IRT' | 'USD' | 'EUR' | 'GBP' | 'AED' | 'TRY' | 'USDT' | 'USDC' | 'BTC' | 'ETH' | 'TRX' | 'TON' | 'LTC' | 'DOGE' | 'XTR'
 
 /** An amount in a currency as a form sends it: a JSON number, or text (Persian or Arabic digits and thousands separators accepted). Toman (IRT) are whole numbers ("120000.00" accepted); another currency takes at most its decimals (`scale` of `GET /rates`: 2 for the dollar and Tether, 8 for BTC). */
 export type CurrencyAmountInput = number | string
@@ -943,7 +948,7 @@ export interface PaymentRow {
   id: number
   status: PaymentStatus
   amount: string
-  /** Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", "zibal", "nextpay", "bitpayir", "vandar", "payping", or "outside": money support took outside the shop for an order it made). */
+  /** Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", "oxapay", "coinpayments", "cryptopay", "zibal", "nextpay", "bitpayir", "vandar", "payping", "paystar", "stars", "tronchain", "tonchain", "bscchain", or "outside": money support took outside the shop for an order it made). */
   gateway: string
   /** The driver's name («کارت به کارت», «کیف پول», «CubePay»); null when the driver is no longer installed. */
   gateway_label: string | null
@@ -951,9 +956,11 @@ export interface PaymentRow {
   kind: GatewayKind | null
   /** The payment method's label ("کارت به کارت (ملت)"). A method with payments is never deleted. */
   method: string
-  /** What the customer was told to pay to: a card transfer's card, the one of its method's cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support's private chat (`BotSettingsData.card_to_support`); for any other, its method's one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Variza's card, Rikhtam's coin, NOWPayments' dollar rate and coin); null when its method has none (the wallet, an online method with none of these). */
+  /** What the customer was told to pay to: a card transfer's card, the one of its method's cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support's private chat (`BotSettingsData.card_to_support`); for any other, its method's one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Variza's card, Rikhtam's coin, NOWPayments' dollar rate and coin, a blockchain method's coin and wallet, what a Star is counted as); null when its method has none (the wallet, an online method with none of these). */
   summary: string | null
-  /** The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid; Zibal: its track id, then the bank's reference (`refNumber`) once paid; NextPay: its transaction's id (`trans_id`), then Shaparak's reference (`Shaparak_Ref_Id`) once paid; BitPay.ir: its payment's id (`id_get`), then its transaction's (`trans_id`) once paid; Vandar: its token, then its `transId` once paid; PayPing: its payment code, then the paid try's reference once paid. Null when it has none (a card transfer, an online payment its gateway would not open). */
+  /** What a payment made straight on a blockchain asked its customer to send, to look the transfer up by; its `amount`, not `currency_amount`, is what had to arrive. The transaction id its gateway takes (`actions.transaction`) is the transfer's hash. Null for any other. */
+  coin: PaymentCoin | null
+  /** The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid; OxaPay: its invoice's track id; CoinPayments: its invoice's id; Zibal: its track id, then the bank's reference (`refNumber`) once paid; NextPay: its transaction's id (`trans_id`), then Shaparak's reference (`Shaparak_Ref_Id`) once paid; BitPay.ir: its payment's id (`id_get`), then its transaction's (`trans_id`) once paid; Vandar: its token, then its `transId` once paid; PayPing: its payment code, then the paid try's reference once paid; PayStar: its `ref_num`, then the bank's tracking code once paid; Telegram Stars: the shop's id of the payment, then Telegram's id of the transaction once paid. Null when it has none (a card transfer, an online payment its gateway would not open). */
   reference: string | null
   /** The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, or closed without its gateway ever asked, or with its gateway not answering whether it was paid — «مهلت پرداخت در درگاه تمام شد و درگاه جواب نداد؛ معلوم نیست پرداخت انجام شده است یا نه. …» —, one opened in its gateway's test mode closed once its method is live — «در حالت آزمایشی باز شده بود» —, a page that opens once replaced by a new one for the order — «صفحه تازه‌ای برای این سفارش باز شد؛ …»: asked of its gateway a while yet, settled should it confirm money paid on it, and given back by its gateway if not —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet. */
   description: string | null
@@ -1014,8 +1021,20 @@ export interface PaymentRow {
   to_wallet: boolean
   /** A renewal's payment whose money went to the customer's wallet (`to_wallet` too) because another renewal of the service was delivered after its checkout was drawn and the checkout had not shown it: its order is cancelled and nothing was delivered for it — no delivery to retry, no refund to give. */
   not_renewed: boolean
-  /** An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, would not verify it for another amount or would not say whether it had (the shop never verified it: its money may go back to the payer), kept money on it unsettled for two days (by default) after its page closed, closed it or gave its money back after saying money had come in on it (held at once), named payments in its webhooks or in the customer's returns it could not say what came of by then, or its driver is no longer installed. `description` says why, and whether the gateway confirmed it. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves. */
+  /** An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, would not verify it for another amount or would not say whether it had (the shop never verified it: its money may go back to the payer), kept money on it unsettled for two days (by default) after its page closed, closed it or gave its money back after saying money had come in on it (held at once), named payments in its webhooks or in the customer's returns it could not say what came of by then, or its driver is no longer installed; made straight on a blockchain, what came is not the sum it asked, may be anyone's, or was sent after its time and is worth less by now (`held_transfers`). `description` says why, and whether the gateway confirmed it. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves. */
   held: boolean
+  /** Where support sees an online payment's money with their own eyes, in words to put after «در»: the gateway's panel, the network it was sent on, or the bot's Star transactions in Telegram. Null for a payment that is not online. */
+  money_place: string | null
+  /** Who says what came of an online payment, in a word to put into a sentence or a button («استعلام از …»): «درگاه», «شبکه» for one made straight on a blockchain, or «تلگرام» for one in Telegram Stars. Null for a payment that is not online. */
+  money_teller: string | null
+  /** An unpaid online payment whose gateway has money on it that it has not settled yet, or — made straight on a blockchain — whose transfer was found and has not settled it (not final yet, or less than the sum: `money_short`): a check's `waiting` is no word that nothing was paid, and it is not to be cancelled as unpaid. False once held for support (`held`). */
+  money_in: boolean
+  /** With `money_in`, for a payment made straight on a blockchain: what came is final and less than the sum, so waiting completes nothing. Transfers are not added up: the whole sum sent at once before its page ends still settles it by itself, and without that it is held for support. */
+  money_short: boolean
+  /** What came on the blockchain that a payment held for support (`held`) is held for, and what came for it while it was held, the oldest first: what support looks up before anything is given. A few of those that are less than its sum at the most, as the report group is told of them. Still there once support has settled it. Empty for a payment held for anything else, and for any other. */
+  held_transfers: HeldTransfer[]
+  /** The transactions named on an online payment, the oldest kept first: their numbers at its gateway, or the hashes of transfers made straight on a blockchain — by its customer's return from the gateway's page, by its payer, or by support (`POST …/transaction`). Named only: whether one paid it is its gateway's or its network's word. The newest few are kept. Empty for none, and for a gateway that names nothing so. */
+  named_transactions: string[]
   created_at: string | null
   /** Which operations its current state allows (the server decides). */
   actions: {
@@ -1028,13 +1047,13 @@ export interface PaymentRow {
     refund: boolean
     /** Ask its online gateway what came of it (`POST …/check`): an online payment opened on its gateway and not paid — pending, its page closed, or cancelled. */
     check: boolean
-    /** Give its gateway the transaction id its panel shows (`POST …/transaction`): one `check` is offered for, of a gateway that takes such an id (BitPay.ir). */
+    /** Give its gateway the transaction id its panel shows (`POST …/transaction`): one `check` is offered for, of a gateway that takes such an id (BitPay.ir) — or the hash of a transfer made straight on a blockchain (`coin`). */
     transaction: boolean
     /** Attach a deposit Rikhtam holds to it (`GET`/`POST …/rikhtam`): a payment that may be approved, in a shop whose Rikhtam is connected. Refused as an approval is (on the website, a receipt in review first). */
     rikhtam: boolean
   }
-  /** The currency its gateway was asked in when it is not Toman (NOWPayments' USD); null for Toman. `amount` is always the order's Toman. */
-  currency: CurrencyCode | null
+  /** The currency its gateway was asked in when it is not Toman; null for Toman. `amount` is always the order's Toman. */
+  currency: PaymentCurrencyCode | null
   /** What the gateway was asked in `currency` (decimal text at its scale): the order's exact price in it, or its Toman at `currency_rate`; null for Toman. */
   currency_amount: string | null
   /** The Toman per unit of `currency` (without the owner's markup) the payment was converted at — or, for the order's exact price in it, what that price was worth: money it brings back (a late payment or a renewal not delivered credited to the wallet, a refund) is never more than `currency_amount` at this rate, nor more than `amount`. Null for Toman. */
@@ -1125,7 +1144,7 @@ export interface PaymentCheckResponse {
 }
 
 export interface PaymentTransactionRequest {
-  /** The transaction id as the gateway's panel shows it for this payment (Persian digits are read as digits). */
+  /** The transaction id as the gateway's panel shows it for this payment (Persian digits are read as digits) — or the hash of the transfer on its blockchain, bare or in an explorer's link. */
   transaction: string
 }
 
@@ -1227,7 +1246,7 @@ export interface OrderPayment {
   id: number
   status: PaymentStatus
   amount: string
-  /** Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", "zibal", "nextpay", "bitpayir", "vandar", "payping", or "outside": money support took outside the shop for an order it made). */
+  /** Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", "oxapay", "coinpayments", "cryptopay", "zibal", "nextpay", "bitpayir", "vandar", "payping", "paystar", "stars", "tronchain", "tonchain", "bscchain", or "outside": money support took outside the shop for an order it made). */
   gateway: string
   /** The payment method's label. A method with payments is never deleted. */
   method: string
@@ -5975,6 +5994,7 @@ export type PaymentMethodRow =
   | AqayePardakhtMethodRow
   | BitPayIrMethodRow
   | PayPingMethodRow
+  | PayStarMethodRow
   | NextPayMethodRow
   | VandarMethodRow
   | VarizaMethodRow
@@ -5982,6 +6002,13 @@ export type PaymentMethodRow =
   | RialitMethodRow
   | RikhtamMethodRow
   | NowPaymentsMethodRow
+  | OxaPayMethodRow
+  | CoinPaymentsMethodRow
+  | CryptoPayMethodRow
+  | StarsMethodRow
+  | TronChainMethodRow
+  | BscChainMethodRow
+  | TonChainMethodRow
   | UnregisteredMethodRow
 
 /** The wallet, the built-in method. */
@@ -5995,7 +6022,7 @@ export interface WalletMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   /** Nothing to configure. */
   config: Record<string, never>
@@ -6031,7 +6058,7 @@ export interface ManualMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: ManualGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6070,7 +6097,7 @@ export interface CubePayMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: CubePayGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6105,7 +6132,7 @@ export interface ZarinpalMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: ZarinpalGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6140,7 +6167,7 @@ export interface ZibalMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: ZibalGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6175,7 +6202,7 @@ export interface AtlasPayMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: AtlasPayGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6210,7 +6237,7 @@ export interface AbanMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: AbanGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6245,7 +6272,7 @@ export interface AqayePardakhtMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: AqayePardakhtGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6280,7 +6307,7 @@ export interface BitPayIrMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: BitPayIrGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6315,9 +6342,44 @@ export interface PayPingMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: PayPingGatewayConfig
+  /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
+  min_amount: string | null
+  /** The most amount to pay it is offered for, in Toman; null for no most. */
+  max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
+  enabled: boolean
+  sort: number
+  counts: {
+    /** The number of payments made with it. A method with payments cannot be deleted. */
+    payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
+  }
+  created_at: string | null
+  updated_at: SavedAt
+}
+
+/** A PayStar method (paystar.ir), an online gateway: the customer pays with any bank card on the page PayStar opens and is sent back to the shop; PayStar confirms it, with no receipt and no review. A payment whose customer does not come back within 10 minutes PayStar gives back to their card. */
+export interface PayStarMethodRow {
+  id: number
+  driver: 'paystar'
+  driver_label: string
+  kind: GatewayKind
+  builtin: boolean
+  /** Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. */
+  registers_webhook: boolean
+  /** The button text customers see, such as "کارت به کارت (ملت)". */
+  label: string
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
+  summary: string | null
+  config: PayStarGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
@@ -6350,7 +6412,7 @@ export interface NextPayMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: NextPayGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6385,7 +6447,7 @@ export interface VandarMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: VandarGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6420,7 +6482,7 @@ export interface VarizaMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: VarizaGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6455,7 +6517,7 @@ export interface BluepalMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: BluepalGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6490,7 +6552,7 @@ export interface RialitMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: RialitGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6525,7 +6587,7 @@ export interface RikhtamMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: RikhtamGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
@@ -6560,9 +6622,254 @@ export interface NowPaymentsMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   config: NowPaymentsGatewayConfig
+  /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
+  min_amount: string | null
+  /** The most amount to pay it is offered for, in Toman; null for no most. */
+  max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
+  enabled: boolean
+  sort: number
+  counts: {
+    /** The number of payments made with it. A method with payments cannot be deleted. */
+    payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
+  }
+  created_at: string | null
+  updated_at: SavedAt
+}
+
+/** A Crypto Pay method (Telegram's @CryptoBot), an online gateway for crypto: the customer pays an invoice in the bot from their balance there, in a coin they pick, and Crypto Pay confirms it at once, with no receipt and no review. An order is asked of it in US dollars: its exact dollar price when it has one (`OrderRow.priced`), else its Toman at the shop's dollar rate («نرخ ارز»). Its webhook, signed with the app's token, comes to `/payments/webhooks/cryptopay` once the owner sets that address in the bot; without it the shop asks by itself. */
+export interface CryptoPayMethodRow {
+  id: number
+  driver: 'cryptopay'
+  driver_label: string
+  kind: GatewayKind
+  builtin: boolean
+  /** Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. */
+  registers_webhook: boolean
+  /** The button text customers see, such as "کارت به کارت (ملت)". */
+  label: string
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
+  summary: string | null
+  config: CryptoPayGatewayConfig
+  /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
+  min_amount: string | null
+  /** The most amount to pay it is offered for, in Toman; null for no most. */
+  max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
+  enabled: boolean
+  sort: number
+  counts: {
+    /** The number of payments made with it. A method with payments cannot be deleted. */
+    payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
+  }
+  created_at: string | null
+  updated_at: SavedAt
+}
+
+/** An OxaPay method (oxapay.com), an online gateway for crypto: the customer pays a coin of their choice on OxaPay's page and OxaPay confirms it on its chain, with no receipt and no review. An order is asked of OxaPay in US dollars: its exact dollar price when it has one (`OrderRow.priced`), else its Toman at the shop's dollar rate («نرخ ارز»); while that rate is not usable, the method is not offered. A payment that comes short is held for support, never delivered by itself. */
+export interface OxaPayMethodRow {
+  id: number
+  driver: 'oxapay'
+  driver_label: string
+  kind: GatewayKind
+  builtin: boolean
+  /** Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. */
+  registers_webhook: boolean
+  /** The button text customers see, such as "کارت به کارت (ملت)". */
+  label: string
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
+  summary: string | null
+  config: OxaPayGatewayConfig
+  /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
+  min_amount: string | null
+  /** The most amount to pay it is offered for, in Toman; null for no most. */
+  max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
+  enabled: boolean
+  sort: number
+  counts: {
+    /** The number of payments made with it. A method with payments cannot be deleted. */
+    payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
+  }
+  created_at: string | null
+  updated_at: SavedAt
+}
+
+/** A method paid straight on BNB Smart Chain, with no gateway between: the customer sends USDT (BEP20) to the shop owner's own wallet, the exact amount shown — it has a few decimals of its own that tell its transfer apart —, and the shop finds the transfer on the network by itself, with no receipt. An order is asked in USDT: its exact price in it when it has one (`OrderRow.priced`), else its Toman at the shop's rate for it («نرخ ارز»); while that rate is not usable, the method is not offered. A transfer of another amount settles nothing: named by its hash, it holds the payment for support. */
+export interface BscChainMethodRow {
+  id: number
+  driver: 'bscchain'
+  driver_label: string
+  kind: GatewayKind
+  builtin: boolean
+  /** Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. */
+  registers_webhook: boolean
+  /** The button text customers see, such as "کارت به کارت (ملت)". */
+  label: string
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
+  summary: string | null
+  config: BscChainGatewayConfig
+  /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
+  min_amount: string | null
+  /** The most amount to pay it is offered for, in Toman; null for no most. */
+  max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
+  enabled: boolean
+  sort: number
+  counts: {
+    /** The number of payments made with it. A method with payments cannot be deleted. */
+    payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
+  }
+  created_at: string | null
+  updated_at: SavedAt
+}
+
+/** A method paid straight on the TRON network, with no gateway between: the customer sends USDT (TRC20) or TRX to the shop owner's own wallet, the exact amount shown — it has a few decimals of its own that tell its transfer apart —, and the shop finds the transfer on the network by itself, with no receipt. An order is asked in that coin: its exact price in it when it has one (`OrderRow.priced`), else its Toman at the shop's rate for it («نرخ ارز»); while that rate is not usable, the method is not offered. A transfer of another amount settles nothing: named by its hash, it holds the payment for support. */
+export interface TronChainMethodRow {
+  id: number
+  driver: 'tronchain'
+  driver_label: string
+  kind: GatewayKind
+  builtin: boolean
+  /** Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. */
+  registers_webhook: boolean
+  /** The button text customers see, such as "کارت به کارت (ملت)". */
+  label: string
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
+  summary: string | null
+  config: TronChainGatewayConfig
+  /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
+  min_amount: string | null
+  /** The most amount to pay it is offered for, in Toman; null for no most. */
+  max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
+  enabled: boolean
+  sort: number
+  counts: {
+    /** The number of payments made with it. A method with payments cannot be deleted. */
+    payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
+  }
+  created_at: string | null
+  updated_at: SavedAt
+}
+
+/** A method paid straight on the TON network, with no gateway between: the customer sends USDT or GRAM (the coin named Toncoin before; `TON` as stored) to the shop owner's own wallet, with the memo shown — the exact amount shown tells its transfer apart too, when the memo is left out —, and the shop finds the transfer on the network by itself, with no receipt. An order is asked in that coin: its exact price in it when it has one (`OrderRow.priced`), else its Toman at the shop's rate for it («نرخ ارز»); while that rate is not usable, the method is not offered. A transfer with the memo and less than the order asks settles nothing: the payment waits for the whole sum once more (`money_short`) while its time lasts, half an hour past its page, and is held for support after it. Nor does one of another amount named by its hash: it holds the payment for support. */
+export interface TonChainMethodRow {
+  id: number
+  driver: 'tonchain'
+  driver_label: string
+  kind: GatewayKind
+  builtin: boolean
+  /** Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. */
+  registers_webhook: boolean
+  /** The button text customers see, such as "کارت به کارت (ملت)". */
+  label: string
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
+  summary: string | null
+  config: TonChainGatewayConfig
+  /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
+  min_amount: string | null
+  /** The most amount to pay it is offered for, in Toman; null for no most. */
+  max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
+  enabled: boolean
+  sort: number
+  counts: {
+    /** The number of payments made with it. A method with payments cannot be deleted. */
+    payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
+  }
+  created_at: string | null
+  updated_at: SavedAt
+}
+
+/** A CoinPayments method (coinpayments.net, its new platform), an online gateway for crypto: the customer pays a coin of their choice on CoinPayments' page and CoinPayments confirms it and credits it, with no receipt and no review. An order is asked of it in US dollars: its exact dollar price when it has one (`OrderRow.priced`), else its Toman at the shop's dollar rate («نرخ ارز»). */
+export interface CoinPaymentsMethodRow {
+  id: number
+  driver: 'coinpayments'
+  driver_label: string
+  kind: GatewayKind
+  builtin: boolean
+  /** Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. */
+  registers_webhook: boolean
+  /** The button text customers see, such as "کارت به کارت (ملت)". */
+  label: string
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
+  summary: string | null
+  config: CoinPaymentsGatewayConfig
+  /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
+  min_amount: string | null
+  /** The most amount to pay it is offered for, in Toman; null for no most. */
+  max_amount: string | null
+  /** «حداقل عمر حساب (روز)»: a customer whose account (`UserRow.created_at`: for a customer brought by an import, the day they joined the other bot) is younger than this many days is not offered it — unless they are on its allow list. Null or 0: no age rule. A website's guest, not signed in, is offered a method only while it asks no age; the checkout, the customer known, decides. */
+  min_account_days: number | null
+  /** Its switch. Off, it is offered to no customer but those on its allow list (`counts.allowed`); the screens say so: «خاموش · برای ۳ مشتری لیست سفید روشن». */
+  enabled: boolean
+  sort: number
+  counts: {
+    /** The number of payments made with it. A method with payments cannot be deleted. */
+    payments: number
+    /** Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). */
+    allowed: number
+    /** Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). */
+    blocked: number
+  }
+  created_at: string | null
+  updated_at: SavedAt
+}
+
+/** A Telegram Stars method: the customer pays whole Stars in Telegram on a link the shop's own bot makes, and the bot's own list of transactions confirms it, with no receipt and no review. The Stars are the bot owner's — an agent's bot earns for the agent. An order is asked its Toman at `star_usd` times the shop's dollar rate («نرخ ارز»), a Star rounded up; while that rate is not usable, the method is not offered. */
+export interface StarsMethodRow {
+  id: number
+  driver: 'stars'
+  driver_label: string
+  kind: GatewayKind
+  builtin: boolean
+  /** Whether the shop registers its webhook address with the method's gateway itself (Rialit): its state and the offer to register or replace it are `GET`/`POST /payment-methods/{id}/webhook`'s. From the driver alone, nothing asked of the gateway; false for a driver no longer installed. */
+  registers_webhook: boolean
+  /** The button text customers see, such as "کارت به کارت (ملت)". */
+  label: string
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
+  summary: string | null
+  config: StarsGatewayConfig
   /** The least amount to pay it is offered for, in Toman; null for no least. Checkouts of less do not offer it. */
   min_amount: string | null
   /** The most amount to pay it is offered for, in Toman; null for no most. */
@@ -6596,7 +6903,7 @@ export interface UnregisteredMethodRow {
   registers_webhook: boolean
   /** The button text customers see, such as "کارت به کارت (ملت)". */
   label: string
-  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar and PayPing (none with a test mode the shop can tell) always. */
+  /** The driver's one-line summary of the method from its settings, never a secret: CubePay's fee passed on to customers («کارمزد مشتری: ۳٪ + ۵۰۰ تومان»); the test mode of Zarinpal (its sandbox), AbanGateway (a test key), AqayePardakht (its sandbox pin), OxaPay (its test invoices), Crypto Pay (its test network), Zibal (its test account: the switch, or the merchant `zibal`) or BitPay.ir (its published test key) («حالت آزمایشی: پولی جابه‌جا نمی‌شود»); Variza's card («کارت مقصد: تصادفی»), always; Rikhtam's coin («ارز: تتر روی شبکه TON»), always; the coin and wallet of a method paid straight on a blockchain — TRON, TON or BNB Smart Chain — («USDT · TNXoiA…TXc32G»), always; NOWPayments' dollar rate and its coin, if set («هر دلار ۹۵٬۰۰۰ تومان · usdttrc20»), always; what a Star is counted as («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»»), always. Null when it has none: the wallet; a card method, whose cards are listed under `cards`; an online method with no fee passed on and no test mode; AtlasPay, Rialit (whose fee is set in its own dashboard), NextPay, Vandar, PayPing, PayStar and CoinPayments (none with a test mode the shop can tell) always. */
   summary: string | null
   /** Not shown, since without the driver it is unknown which settings are secrets. */
   config: Record<string, never>
@@ -6700,6 +7007,12 @@ export interface PayPingGatewayConfig {
   foreign_server: boolean
 }
 
+/** A PayStar method's settings (`PayStarMethodRow.config`): the gateway's id and its sign key, both kept encrypted and never shown — only whether each is kept and a hint to recognise it. */
+export interface PayStarGatewayConfig {
+  gateway_id: SecretState
+  sign_key: SecretState
+}
+
 /** A NextPay method's settings (`NextPayMethodRow.config`): the gateway's api_key, kept encrypted and never shown — only whether one is kept and a hint to recognise it. */
 export interface NextPayGatewayConfig {
   api_key: SecretState
@@ -6710,6 +7023,15 @@ export interface VandarGatewayConfig {
   api_key: SecretState
 }
 
+/** A Crypto Pay method's settings (`CryptoPayMethodRow.config`): whether it works on the test network, the app's token, kept encrypted and never shown — only whether one is kept and a hint to recognise it —, and the coins its invoices take. */
+export interface CryptoPayGatewayConfig {
+  /** Crypto Pay's test network (@CryptoTestnetBot): no money moves; a payment there still delivers its order. */
+  testnet: boolean
+  token: SecretState
+  /** The coins an invoice may be paid in, in Crypto Pay's names with a comma between ("USDT,TON"); "" for every coin it takes. */
+  assets: string
+}
+
 /** A NOWPayments method's settings (`NowPaymentsMethodRow.config`): the merchant's API key and IPN secret, kept encrypted and never shown — only whether each is kept and a hint to recognise it —, how many Toman a US dollar is, and the one coin its page asks for. */
 export interface NowPaymentsGatewayConfig {
   api_key: SecretState
@@ -6718,6 +7040,53 @@ export interface NowPaymentsGatewayConfig {
   usd_rate: number
   /** The one coin its page asks for, by NOWPayments' ticker ("usdttrc20", "btc"); "" for the customer to pick among the coins switched on in NOWPayments' dashboard. */
   coin: string
+}
+
+/** A CoinPayments method's settings (`CoinPaymentsMethodRow.config`): the instance the account is on, its API integration's client id, and the client secret, kept encrypted and never shown — only whether one is kept and a hint to recognise it. */
+export interface CoinPaymentsGatewayConfig {
+  /** The CoinPayments server the account is on: the letter its dashboard's address starts with. */
+  instance: 'a' | 'b' | 'c'
+  /** The API integration's client id as CoinPayments' dashboard shows it (Integrations › API Integrations). */
+  client_id: string
+  client_secret: SecretState
+}
+
+/** A Telegram Stars method's settings (`StarsMethodRow.config`): what a Star is counted as. */
+export interface StarsGatewayConfig {
+  /** The US dollars a Star is counted as ("0.013", what Telegram pays a bot's owner for one). */
+  star_usd: string
+}
+
+/** An OxaPay method's settings (`OxaPayMethodRow.config`): the merchant API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it —, and whether it opens OxaPay's test invoices (no real money). */
+export interface OxaPayGatewayConfig {
+  api_key: SecretState
+  /** OxaPay's test invoices, opened with the same key: no money moves, while a payment there still delivers its order. */
+  sandbox: boolean
+}
+
+/** A BNB Smart Chain method's settings (`BscChainMethodRow.config`): the owner's wallet address, and the address of a node of the owner's own, kept encrypted and never shown — only whether one is kept and a hint to recognise it. A node of one's own is the main shop's alone: an agent's shop's method has no `node_url`. */
+export interface BscChainGatewayConfig {
+  /** The owner's wallet on BNB Smart Chain the customers send to: `0x` and 40 hex digits, in small letters. */
+  address: string
+  node_url?: SecretState
+}
+
+/** A TRON method's settings (`TronChainMethodRow.config`): the owner's wallet address, the coin it takes, and the TronGrid API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it. */
+export interface TronChainGatewayConfig {
+  /** The owner's wallet on TRON the customers send to, in base58. */
+  address: string
+  /** The coin it takes: USDT (TRC20) or TRX. */
+  coin: 'USDT' | 'TRX'
+  api_key: SecretState
+}
+
+/** A TON method's settings (`TonChainMethodRow.config`): the owner's wallet address, the coin it takes, and the toncenter API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it. */
+export interface TonChainGatewayConfig {
+  /** The owner's wallet on TON the customers send to, in its friendly form for wallets ("UQ…"). */
+  address: string
+  /** The coin it takes: USDT, or `TON`: GRAM, named Toncoin before. */
+  coin: 'USDT' | 'TON'
+  api_key: SecretState
 }
 
 /** An AbanGateway method's settings (`AbanMethodRow.config`): the merchant's API key, kept encrypted and never shown — only whether one is kept and a hint to recognise it —, and whether the bot and the site show the card under the page. */
@@ -7047,6 +7416,52 @@ export interface PayPingMethodRequest {
   foreign_server: boolean
 }
 
+/** A Crypto Pay method's form: the label customers pick it by, its switch, the amounts it is offered for, whether it works on the test network, the app's token from @CryptoBot, and the coins its invoices take. It names `token` (blank keeps the kept one) or `clear_token`, as the panels' form does with every save. */
+export interface CryptoPayMethodRequest {
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label?: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** Crypto Pay's test network (@CryptoTestnetBot): no money moves; a payment there still delivers its order. It has tokens of its own: a save that changes it needs that network's `token` with it (a 422 on `token`). */
+  testnet: boolean
+  /** The API token of the owner's app, as @CryptoBot (Crypto Pay › Create App) — or @CryptoTestnetBot, for the test network — shows it: digits, a colon, and 30 to 100 Latin letters and digits. Not the shop's bot token. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `token`). */
+  token?: string
+  /** True empties the kept token, which is refused: a Crypto Pay method cannot go without one (type another instead). */
+  clear_token?: boolean
+  /** The coins an invoice may be paid in, among USDT, TON, BTC, ETH, LTC, BNB, TRX and USDC, with a comma or a space between — any case, kept as "USDT,TON"; blank for every coin Crypto Pay takes. */
+  assets?: string
+}
+
+/** A PayStar method's form: the label customers pick it by, its switch, the amounts it is offered for (PayStar documents 10,000 to 50,000,000 Toman), and the gateway's id and sign key from PayStar's panel. It names each secret (blank keeps the kept one) or its `clear_*`, as the panels' form does with every save. */
+export interface PayStarMethodRequest {
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label?: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The gateway's id («شناسه درگاه») as PayStar's panel shows it: 4 to 512 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `gateway_id`). Payments opened under another id are not asked about until it is back. */
+  gateway_id?: string
+  /** True empties the kept id, which is refused: a PayStar method cannot go without one (type another instead). */
+  clear_gateway_id?: boolean
+  /** The gateway's sign key («کلید امضا»), which PayStar gives as the gateway is made: 4 to 512 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `sign_key`). */
+  sign_key?: string
+  /** True empties the kept key, which is refused: a PayStar method cannot go without one (type another instead). */
+  clear_sign_key?: boolean
+}
+
 /** A NOWPayments method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key and IPN secret from NOWPayments' dashboard (Settings › Payments), how many Toman a dollar is, and the one coin its page asks for. It names each secret (blank keeps the kept one) or its `clear_*`, as the panels' form does with every save. */
 export interface NowPaymentsMethodRequest {
   updated_at?: OpenedAt
@@ -7072,6 +7487,111 @@ export interface NowPaymentsMethodRequest {
   usd_rate: WholeNumberInput
   /** NOWPayments' ticker of the one coin its page asks for, 2 to 20 Latin letters and digits — any case, kept in lower case ("USDTTRC20" is "usdttrc20"); blank for the customer to pick among the coins switched on in NOWPayments' dashboard. */
   coin?: string
+}
+
+/** A CoinPayments method's form: the label customers pick it by, its switch, the amounts it is offered for, the instance the account is on, and its API integration's client id and client secret. It names `client_secret` (blank keeps the kept one) or `clear_client_secret`, as the panels' form does with every save. */
+export interface CoinPaymentsMethodRequest {
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label?: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The CoinPayments server the account is on: the letter its dashboard's address starts with (`a-dashboard.coinpayments.net`). The API's host follows from it. Another word is a 422 on `instance`. */
+  instance: 'a' | 'b' | 'c'
+  /** The API integration's client id as CoinPayments' dashboard shows it (Integrations › API Integrations): up to 255 Latin letters, digits and signs, no spaces. A 422 on `client_id` without one. Payments opened under another client id or instance are not asked about until it is back. */
+  client_id: string
+  /** The integration's client secret, which CoinPayments' dashboard shows once, as it is made: 8 to 255 Latin letters, digits and signs, no spaces. It signs the shop's calls and is never sent. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `client_secret`). */
+  client_secret?: string
+  /** True empties the kept secret, which is refused: a CoinPayments method cannot go without one (type another instead). */
+  clear_client_secret?: boolean
+}
+
+/** A Telegram Stars method's form: the label customers pick it by, its switch, the amounts it is offered for, and what a Star is counted as. It has no key: the shop's own bot takes the payments. */
+export interface StarsMethodRequest {
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label?: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The US dollars a Star is counted as, 0.001 to 0.1 with at most six decimals (Persian digits accepted): 0.013 is what Telegram pays a bot's owner for one. Toman are turned into Stars at it times the shop's dollar rate. */
+  star_usd: string
+}
+
+/** An OxaPay method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant API key from OxaPay's dashboard (Merchant Service), and the test switch. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save. */
+export interface OxaPayMethodRequest {
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label?: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The merchant API key as OxaPay's dashboard shows it (Merchant Service › Generate Merchant API Key), not its payout or general key: 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
+  api_key?: string
+  /** True empties the kept key, which is refused: an OxaPay method cannot go without one (type another instead). */
+  clear_api_key?: boolean
+  /** OxaPay's test invoices, opened with the same key: no money moves — a payment there still delivers its order. Only for trying it out. */
+  sandbox: boolean
+}
+
+/** A BNB Smart Chain method's form: the label customers pick it by, its switch, the amounts it is offered for, the owner's wallet address, and optionally the address of a node of the owner's own. It names `node_url` (blank keeps the kept one) or `clear_node_url`, as the panels' form does with every save. A payment opened before the wallet's address changed is still looked for at the address it showed. */
+export interface BscChainMethodRequest {
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label?: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The owner's own receiving address on BNB Smart Chain: `0x` and 40 hex digits, in any case — of mixed case, held to its checksum. One mistyped, the zero address and USDT's own contract are refused (a 422 on `address`). Never a private key or a recovery phrase. */
+  address: string
+  /** The address of a BNB Smart Chain node of the owner's own, optional: `https://` and a host, with whatever its provider writes after it. The wallet's transfers are then read from it first, and from the public nodes while it fails; it bears a transfer out alone when neither of the first two of BNB Chain's own nodes answers. It must answer `eth_getLogs` over 4,000 blocks; nothing is asked of it as it is saved, and while it does not answer, no payment is opened. Its key is part of it, so all of it is kept encrypted, never shown back. Left blank or out: the kept one stays. The main shop's alone: sent to an agent's shop, it is refused (a 422 on `address`, the one field of that form). */
+  node_url?: string
+  /** True empties the kept address: the public nodes are then asked. */
+  clear_node_url?: boolean
+}
+
+/** The form of a TRON and of a TON method, one shape for both: the label customers pick it by, its switch, the amounts it is offered for, the owner's wallet address, the coin it takes, and optionally an API key of what its network is read through (TronGrid, toncenter). It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save. A payment opened before the address changed is still looked for at the address it showed. */
+export interface ChainMethodRequest {
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label?: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The owner's own receiving address on the method's network, its checksum checked: on TRON in base58 (34 characters from "T"); on TON in its friendly form (48 characters, usually from "UQ" or "EQ"), kept as "UQ…". One mistyped, of another or a test network, or USDT's own contract, is refused (a 422 on `address`). Never a private key or a recovery phrase. */
+  address: string
+  /** The coin it takes, one a method: USDT on either network, TRX on TRON, `TON` (GRAM, named Toncoin before) on TON; another network's is refused (a 422 on `coin`). */
+  coin: 'USDT' | 'TRX' | 'TON'
+  /** The owner's API key, optional: TronGrid's (trongrid.io), or toncenter's (the @toncenter bot, for mainnet). 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays. */
+  api_key?: string
+  /** True empties the kept key: the network is then read without one. */
+  clear_api_key?: boolean
 }
 
 /** An AbanGateway method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key from AbanGateway's panel, and whether the card is shown in the bot and on the site. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save. */
@@ -7343,6 +7863,30 @@ export interface PayPingMethodCreateRequest {
   foreign_server: boolean
 }
 
+/** A new PayStar method: its driver and its form (PayStarMethodRequest), with the label, the gateway's id and its sign key required. */
+export interface PayStarMethodCreateRequest {
+  /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
+  driver: 'paystar'
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The gateway's id («شناسه درگاه») as PayStar's panel shows it: 4 to 512 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Required: a new method is refused without one (a 422 on `gateway_id`). */
+  gateway_id?: string
+  /** True empties the id, which is refused: a PayStar method cannot go without one. */
+  clear_gateway_id?: boolean
+  /** The gateway's sign key («کلید امضا»), which PayStar gives as the gateway is made: 4 to 512 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Required: a new method is refused without one (a 422 on `sign_key`). */
+  sign_key?: string
+  /** True empties the key, which is refused: a PayStar method cannot go without one. */
+  clear_sign_key?: boolean
+}
+
 /** A new NextPay method: its driver and its form (the one AtlasPayMethodRequest describes), with the label and the api_key required. */
 export interface NextPayMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
@@ -7381,6 +7925,31 @@ export interface VandarMethodCreateRequest {
   api_key?: string
   /** True empties the key, which is refused: a Vandar method cannot go without one. */
   clear_api_key?: boolean
+}
+
+/** A new Crypto Pay method: its driver and its form (CryptoPayMethodRequest), with the label and the token required. */
+export interface CryptoPayMethodCreateRequest {
+  /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
+  driver: 'cryptopay'
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** Crypto Pay's test network (@CryptoTestnetBot): no money moves; a payment there still delivers its order. It has tokens of its own: a save that changes it needs that network's `token` with it (a 422 on `token`). */
+  testnet: boolean
+  /** The API token of the owner's app, as @CryptoBot (Crypto Pay › Create App) — or @CryptoTestnetBot, for the test network — shows it: digits, a colon, and 30 to 100 Latin letters and digits. Not the shop's bot token. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `token`). */
+  token?: string
+  /** True empties the kept token, which is refused: a Crypto Pay method cannot go without one (type another instead). */
+  clear_token?: boolean
+  /** The coins an invoice may be paid in, among USDT, TON, BTC, ETH, LTC, BNB, TRX and USDC, with a comma or a space between — any case, kept as "USDT,TON"; blank for every coin Crypto Pay takes. */
+  assets?: string
 }
 
 /** A new NOWPayments method: its driver and its form (NowPaymentsMethodRequest), with the label, both secrets and the dollar's rate required. */
@@ -7435,6 +8004,146 @@ export interface RikhtamMethodCreateRequest {
   coin: 'any' | 'gram' | 'usdt_ton' | 'usdt_trc20' | 'trx'
 }
 
+/** A new CoinPayments method: its driver and its form (CoinPaymentsMethodRequest), with the label, the instance, the client id and the client secret required. */
+export interface CoinPaymentsMethodCreateRequest {
+  /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
+  driver: 'coinpayments'
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The CoinPayments server the account is on: the letter its dashboard's address starts with (`a-dashboard.coinpayments.net`). The API's host follows from it. Another word is a 422 on `instance`. */
+  instance: 'a' | 'b' | 'c'
+  /** The API integration's client id as CoinPayments' dashboard shows it (Integrations › API Integrations): up to 255 Latin letters, digits and signs, no spaces. A 422 on `client_id` without one. Payments opened under another client id or instance are not asked about until it is back. */
+  client_id: string
+  /** The integration's client secret, which CoinPayments' dashboard shows once, as it is made: 8 to 255 Latin letters, digits and signs, no spaces. It signs the shop's calls and is never sent. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `client_secret`). */
+  client_secret?: string
+  /** True empties the kept secret, which is refused: a CoinPayments method cannot go without one (type another instead). */
+  clear_client_secret?: boolean
+}
+
+/** A new Telegram Stars method: its driver and its form (StarsMethodRequest), with the label and what a Star is counted as required. */
+export interface StarsMethodCreateRequest {
+  /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
+  driver: 'stars'
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The US dollars a Star is counted as, 0.001 to 0.1 with at most six decimals (Persian digits accepted): 0.013 is what Telegram pays a bot's owner for one. Toman are turned into Stars at it times the shop's dollar rate. */
+  star_usd: string
+}
+
+/** A new OxaPay method: its driver and its form (OxaPayMethodRequest), with the label and the merchant API key required. */
+export interface OxaPayMethodCreateRequest {
+  /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
+  driver: 'oxapay'
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The merchant API key as OxaPay's dashboard shows it (Merchant Service › Generate Merchant API Key), not its payout or general key: 16 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `api_key`). */
+  api_key?: string
+  /** True empties the kept key, which is refused: an OxaPay method cannot go without one (type another instead). */
+  clear_api_key?: boolean
+  /** OxaPay's test invoices, opened with the same key: no money moves — a payment there still delivers its order. Only for trying it out. */
+  sandbox: boolean
+}
+
+/** A new BNB Smart Chain method: its driver and its form (BscChainMethodRequest), with the label and the wallet address required. */
+export interface BscChainMethodCreateRequest {
+  /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
+  driver: 'bscchain'
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The owner's own receiving address on BNB Smart Chain: `0x` and 40 hex digits, in any case — of mixed case, held to its checksum. One mistyped, the zero address and USDT's own contract are refused (a 422 on `address`). Never a private key or a recovery phrase. */
+  address: string
+  /** The address of a BNB Smart Chain node of the owner's own, optional: `https://` and a host, with whatever its provider writes after it. The wallet's transfers are then read from it first, and from the public nodes while it fails; it bears a transfer out alone when neither of the first two of BNB Chain's own nodes answers. It must answer `eth_getLogs` over 4,000 blocks; nothing is asked of it as it is saved, and while it does not answer, no payment is opened. Its key is part of it, so all of it is kept encrypted, never shown back. Left blank or out: the kept one stays. The main shop's alone: sent to an agent's shop, it is refused (a 422 on `address`, the one field of that form). */
+  node_url?: string
+  /** True empties the kept address: the public nodes are then asked. */
+  clear_node_url?: boolean
+}
+
+/** A new TRON method: its driver and its form (ChainMethodRequest), with the label, the wallet address and the coin required. */
+export interface TronChainMethodCreateRequest {
+  /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
+  driver: 'tronchain'
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The owner's own receiving address on TRON, in base58 (34 characters from "T"), its checksum checked: one mistyped, or USDT's own contract, is refused (a 422 on `address`). Never a private key or a recovery phrase. */
+  address: string
+  /** The coin it takes, one a method: USDT (TRC20) or TRX. */
+  coin: 'USDT' | 'TRX'
+  /** The owner's TronGrid API key (trongrid.io), optional: 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays. */
+  api_key?: string
+  /** True empties the kept key: TronGrid is then asked without one. */
+  clear_api_key?: boolean
+}
+
+/** A new TON method: its driver and its form (ChainMethodRequest), with the label, the wallet address and the coin required. */
+export interface TonChainMethodCreateRequest {
+  /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
+  driver: 'tonchain'
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
+  label: string
+  /** Left out: on for a new method, unchanged for an existing one. */
+  enabled?: boolean
+  /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
+  min_amount?: AmountInput | null
+  /** The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. */
+  max_amount?: AmountInput | null
+  /** «حداقل عمر حساب (روز)»: offered only to customers whose account is at least this many days old (those on its allow list whatever their age): 0 to 3650, blank, 0 or null for no age rule. Left out on an update: unchanged. */
+  min_account_days?: WholeNumberInput | null
+  /** The owner's own receiving address on TON in its friendly form (48 characters, usually from "UQ" or "EQ"), its checksum checked; kept and shown as "UQ…". One mistyped, a raw or test-network one, or USDT's own contract is refused (a 422 on `address`). Never a private key or a recovery phrase. */
+  address: string
+  /** The coin it takes, one a method: USDT, or `TON`: GRAM, named Toncoin before. */
+  coin: 'USDT' | 'TON'
+  /** The owner's toncenter API key (from the @toncenter bot in Telegram, for mainnet), optional: 8 to 255 Latin letters, digits and signs, no spaces. Kept encrypted, never shown back. Left blank or out: the kept one stays. */
+  api_key?: string
+  /** True empties the kept key: toncenter is then asked without one. */
+  clear_api_key?: boolean
+}
+
 /** A new AbanGateway method: its driver and its form (AbanMethodRequest), with the label and the API key required. */
 export interface AbanMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
@@ -7469,6 +8178,7 @@ export type PaymentMethodCreateRequest =
   | AqayePardakhtMethodCreateRequest
   | BitPayIrMethodCreateRequest
   | PayPingMethodCreateRequest
+  | PayStarMethodCreateRequest
   | NextPayMethodCreateRequest
   | VandarMethodCreateRequest
   | VarizaMethodCreateRequest
@@ -7476,6 +8186,13 @@ export type PaymentMethodCreateRequest =
   | BluepalMethodCreateRequest
   | RialitMethodCreateRequest
   | NowPaymentsMethodCreateRequest
+  | OxaPayMethodCreateRequest
+  | CoinPaymentsMethodCreateRequest
+  | CryptoPayMethodCreateRequest
+  | StarsMethodCreateRequest
+  | TronChainMethodCreateRequest
+  | BscChainMethodCreateRequest
+  | TonChainMethodCreateRequest
 
 /** A payment method's form, as its driver takes it. One closed shape per driver, checked against its form by tests/Unit/Drivers/DriverFormsTest. A method whose driver is no longer installed cannot be updated (switch it off or delete it). */
 export type PaymentMethodUpdateRequest =
@@ -7489,10 +8206,17 @@ export type PaymentMethodUpdateRequest =
   | AqayePardakhtMethodRequest
   | BitPayIrMethodRequest
   | PayPingMethodRequest
+  | PayStarMethodRequest
   | VarizaMethodRequest
   | RikhtamMethodRequest
   | BluepalMethodRequest
   | NowPaymentsMethodRequest
+  | OxaPayMethodRequest
+  | CoinPaymentsMethodRequest
+  | CryptoPayMethodRequest
+  | StarsMethodRequest
+  | ChainMethodRequest
+  | BscChainMethodRequest
 
 /** A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code, a sale or a gift offer. A JSON boolean only (a 422 on `enabled` otherwise). */
 export interface PaymentMethodSwitchRequest {
@@ -10328,7 +11052,7 @@ export interface RateCurrency {
   code: string
   /** Its Persian name. The dollar (the cash market's) and Tether are two currencies. */
   name: string
-  /** Its sign in Latin script: $, €, £, ₺, or its code. */
+  /** Its sign in Latin script: $, €, £, ₺, or its ticker — its code, but `GRAM` for TON. */
   symbol: string
   /** Decimals an amount of it carries (2 for money and most coins, 4 TON, 8 BTC, ETH and LTC): what a customer pays in it is rounded up to them. */
   scale: number
@@ -12576,22 +13300,28 @@ export interface StorePayment {
   receipt: {
     sent_at: string
   } | null
-  /** The note on its latest decision, as the bot shows it to the customer: support's (a rejection's reason, or a cancellation or refund note) or the shop's own (the order paid another way, left unpaid, or its service handed to another customer; an online payment whose page closed unpaid, or that came in once its order had closed and went to the wallet; one whose page opens once (Vandar) replaced by a new one for the order — «صفحه تازه‌ای برای این سفارش باز شد؛ …»: paid on it after all, it is settled once its gateway confirms it, else the gateway gives the money back —; for one held for support, whatever its status, that it is with support and not to be paid again — or, its gateway handing the money back, that the money is on its way back — in place of the shop's words to support on why); null if none. */
+  /** The note on its latest decision, as the bot shows it to the customer: support's (a rejection's reason, or a cancellation or refund note) or the shop's own (the order paid another way, left unpaid, or its service handed to another customer; an online payment whose page closed unpaid, or that came in once its order had closed and went to the wallet; one whose page opens once (such as Vandar's and PayStar's) replaced by a new one for the order — «صفحه تازه‌ای برای این سفارش باز شد؛ …»: paid on it after all, it is settled once its gateway confirms it, else the gateway gives the money back —; for one held for support, whatever its status, that it is with support and not to be paid again — or, its gateway handing the money back, that the gateway gives it back: to their account, for a gateway asked in Toman; for one asked in another currency, to look in the email they typed on its page if they did, as some (CoinPayments) have them claim it from there — in place of the shop's words to support on why); null if none. */
   note: string | null
-  /** An online payment's tracking code at its gateway, as the gateway gave it — its invoice once opened, or what settled it (Zarinpal's ref_id, AtlasPay's tracking code; Zibal's track id, then refNumber; NextPay's trans_id, then Shaparak_Ref_Id; BitPay.ir's id_get, then trans_id; Vandar's token, then transId; PayPing's payment code, then the paid try's reference): what the customer quotes to the gateway or to support. Null for every other payment, and before its page is opened. */
+  /** An online payment's tracking code at its gateway, as the gateway gave it — its invoice once opened, or what settled it (Zarinpal's ref_id, AtlasPay's tracking code; Zibal's track id, then refNumber; NextPay's trans_id, then Shaparak_Ref_Id; BitPay.ir's id_get, then trans_id; Vandar's token, then transId; PayPing's payment code, then the paid try's reference; PayStar's ref_num, then its tracking_code; Telegram Stars' is the shop's own reference on the invoice, then Telegram's id of the transaction): what the customer quotes to the gateway or to support. Made straight on a blockchain, a payment has none until it is paid: then the hash of the transfer that paid it. Null for every other payment, and before its page is opened. */
   reference: string | null
   /** An online payment held for support that support has not settled yet (its `note` says so) — its order still waiting, or closed since with money the gateway reported or a payment opened under a merchant code or key changed since, which may have been paid: its order is paid no more meanwhile — send the customer to support. False otherwise. */
   held: boolean
+  /** An unpaid online payment whose gateway has money on it that it has not settled yet: a receipt in its review, a part of the sum — or, made straight on a blockchain, a transfer found and not settling it yet —, whatever became of its order. Tell the customer to wait and not to pay again. While `link` is there, the gateway takes a sum in parts (AbanGateway, AtlasPay and CoinPayments do) and its page is open: tell them too that one who paid only a part pays the rest on that same page, as it never becomes final without it. No `link`: nothing more is to be paid there. One still on the gateway's page is to come back to the shop by it: some gateways (PayStar, PayPing) confirm the payment with what that return brings, and give the money back when it was not confirmed in ten minutes. A payment on a blockchain has none while its transfer is not final yet; `money_short` says of one that is less than the sum, whose `link` is there to pay it whole. False once it is held for support (`held` speaks of it then), and after support settled that. */
+  money_in: boolean
+  /** With `money_in`, for a payment made straight on a blockchain whose transfer carries a comment (`memo` of what was to be sent): what came is final and less than the sum, so waiting completes nothing. While its page is open `link` is there with its `coin`: show it as for a payment not made yet, under a warning — a transfer came that is not the whole sum, transfers are not added up, so the whole of `coin.amount` is to be sent at once with the same comment before `expires_at`, never the rest apart; whoever does not want to send it again, or asks after the earlier transfer, writes to support. Without `link` its time is over: nothing more is to be sent, and the customer writes to support, whom it is held for then. A payment settled so has support told of the earlier transfer. An ask that failed (a 503) is no news: while the network is silent it stays true, and `link` with it, as the last answer left them. False with `money_in` true: a transfer is not final yet — the whole sum seen on its way after one of less, too —, or the network answered and was not read whole: wait, and send nothing again. False whenever `money_in` is. */
+  money_short: boolean
+  /** A payment made straight on a blockchain and not paid, whose payer may give the hash of the transfer they made (`POST /payments/{id}/transaction`) — while its page takes money, and after (`link` null): a transfer that came late, or for another amount, is found so. False once held for support. */
+  takes_transaction: boolean
   /** An online payment whose page closed without its gateway ever being asked what came of it (its `note` says so): a gateway that answers only with what the customer's return from its page names (BitPay.ir), and none came. It is no word that nothing was paid: tell the customer the gateway was not asked (not that no payment was made), and send one who paid to support rather than pay again. False otherwise — and once a return from its page, or support, named something on it since, asked about or not yet. */
   unasked: boolean
   /** Its money went to the customer's wallet instead of its order (its `note` says why): paid after the order had closed — paid another way, cancelled or left unpaid —, a renewal not delivered (`not_renewed`), or an order refused at its delivery: no longer a first purchase, or its service handed to another customer. Nothing was delivered for it; the wallet holds the money. */
   to_wallet: boolean
   /** A renewal not delivered because another renewal of the service was delivered after its checkout was drawn and the checkout had not shown it (`replaces` of the preview): its order is cancelled and its money is in the wallet (`to_wallet`). Offer to renew again: the new checkout shows what it would replace. */
   not_renewed: boolean
-  /** An online payment still waiting on its gateway (`pending`), while its page takes money: where to pay it, as the checkout gave it. Null for any other payment, once `expires_at` has passed, for one held for support (`POST /payments/{id}/check` says so): its order is paid no more meanwhile, and for one its checkout would not offer again — opened in the other mode, test or live, than its method is in now, or under another credential. */
+  /** An online payment still waiting on its gateway (`pending`), while its page takes money: where to pay it, as the checkout gave it. Null for any other payment, once `expires_at` has passed, for one held for support (`POST /payments/{id}/check` says so): its order is paid no more meanwhile, for one its checkout would not offer again — opened in the other mode, test or live, than its method is in now, or under another credential —, and for one with `money_in`: there is nothing more to pay, and the address and amount of one made straight on a blockchain are not to be shown while its transfer is on its way. Two are paid again, and keep it while their page is open: one on a gateway that takes a sum in parts (AbanGateway, AtlasPay and CoinPayments do), for the rest, and one with `money_short`, for the whole sum — whether its network answers just now or not. Null too for one whose page opens once (such as Vandar's and PayStar's), or made straight on a blockchain, while another payment of the order is `held` for support, whatever its method, or one with the same method has `money_in` without `money_short`: that one is waited for. */
   link: StorePayLink | null
   /** The currency its gateway was asked in when not Toman; null for Toman. `amount` is the order's Toman. */
-  currency: CurrencyCode | null
+  currency: PaymentCurrencyCode | null
   /** What its gateway was asked in `currency`; null for Toman. */
   currency_amount: string | null
 }
@@ -12600,15 +13330,15 @@ export interface StorePayment {
 export interface StorePayLink {
   /** The payment it pays: the one to ask about (`POST /payments/{id}/check`). */
   payment_id: number
-  /** The gateway's page: open it (a link or a redirect) for the customer to pay there. For AqayePardakht, Zibal and Vandar, a page on the shop's own address that leads on to the gateway's (the gateway opens its page only for a visitor coming from the gateway's verified address). */
+  /** The gateway's page: open it (a link or a redirect) for the customer to pay there. For a gateway whose page must be entered from the shop's own address (AqayePardakht, Zibal, Vandar and PayStar among them), a page of the shop's that leads on to the gateway's. Tell the customer to come back to the shop from the gateway's page once they paid, before closing it: PayStar and BitPay.ir confirm a payment only with what that return brings, PayPing sooner with it (the shop's page before PayStar's says so too). For a payment made straight on a blockchain, the shop's own page showing what `coin` says. For Telegram Stars (`currency` `XTR`), Telegram's invoice: Telegram asks that a buyer agree to the shop's terms before they pay, so say it beside your own pay button, which the shop cannot draw on your page — «پرداخت یعنی پذیرش شرایط فروشگاه؛ شرایط را در ربات با /terms ببینید.», as the bot and the mini app do. */
   url: string
-  /** Until when the page takes money: the gateway's own end, or the time the shop keeps its page when the gateway gives none. A request made again with its `Idempotency-Key` answers the same page while it has more than 3 minutes left, else a new one — a new one too for a page that opens once (Vandar) the customer was led on to, and for one opened in another mode or under another credential than its method has now. */
+  /** Until when the page takes money: the gateway's own end, or the time the shop keeps its page when the gateway gives none. A request made again with its `Idempotency-Key` answers the same page while it has more than 3 minutes left, else a new one — a new one too for a page that opens once (such as Vandar's and PayStar's) the customer was led on to, and for one opened in another mode or under another credential than its method has now. Never a new one while a payment of the order with the same method has `money_in`: the answer is that payment's own page, however little time it has left, or a 422 on `status` where it is not shown again. */
   expires_at: string | null
-  /** The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own; NextPay's, BitPay.ir's and Vandar's add their fee when the merchant has the payer pay it; NOWPayments' asks the sum in a coin the customer picks there (at the shop's dollar rate), Rikhtam's in the coin set or picked there (at Rikhtam's rate). */
+  /** The sum to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell transfers apart (CubePay, AbanGateway) or the customer pays the gateway's fee (`fee`). Show this one as what to pay. A page may still ask it otherwise: Variza's asks a few Toman more of its own; NextPay's, BitPay.ir's and Vandar's add their fee when the merchant has the payer pay it; that of a gateway asked in dollars and paid in digital coins (NOWPayments, OxaPay, CoinPayments, Crypto Pay) asks `currency_amount` in a coin the customer picks there; Rikhtam's asks the sum in the coin set or picked there (at Rikhtam's rate). */
   amount: string
   /** `amount` in Rial — ten to the Toman, as Iran's banks count —: whole, in Latin digits, no separators. What a banking app takes: the digits to copy for a transfer to `card`. */
   amount_rial: string
-  /** Of `amount`, the gateway's fee the customer pays: the one the shop passes on (CubePay), Zarinpal's, Rialit's or PayPing's when its merchant set the payer to pay it, or what AtlasPay puts on the order's amount; null for none. The order is still paid, delivered and credited at its own amount. */
+  /** Of `amount`, the gateway's fee the customer pays: the one the shop passes on (CubePay), Zarinpal's, Rialit's, PayPing's or PayStar's when its merchant set the payer to pay it, or what AtlasPay puts on the order's amount; null for none. The order is still paid, delivered and credited at its own amount. */
   fee: string | null
   /** The card that sum goes to, when the gateway gave one to show (CubePay's «🤖 نمایش کارت در ربات», AtlasPay's «نمایش مستقیم اطلاعات پرداخت», AbanGateway's «نمایش کارت در ربات و سایت» in the shop): the customer may transfer the exact `amount` to it rather than open the page. Null otherwise. */
   card: {
@@ -12619,9 +13349,11 @@ export interface StorePayLink {
     /** The card's bank, as the gateway gave it; null when it gave none. */
     bank: string | null
   } | null
-  /** The currency the gateway asks on its page when it is not Toman (NOWPayments: USD); null for Toman. `amount` stays the order's Toman. */
-  currency: CurrencyCode | null
-  /** What the gateway asks in `currency`: the order's exact price in it, or its Toman converted; null for Toman. */
+  /** What to send, and where, for a payment made straight on a blockchain: there is no gateway's page, so show this in place of a way to one. Null for any other. */
+  coin: StoreCoinTransfer | null
+  /** The currency the gateway asks in when it is not Toman; null for Toman. `amount` stays the order's Toman. */
+  currency: PaymentCurrencyCode | null
+  /** What the gateway asks in `currency`: the order's exact price in it, or its Toman converted; null for Toman. For a payment with a `coin`, the customer sends `coin.amount`, a little more: never show this one as what to send. */
   currency_amount: string | null
 }
 
@@ -12734,8 +13466,8 @@ export interface StorePaymentMethod {
   min_amount: string | null
   /** The most amount to pay it takes, in Toman; null for no most. An order outside the bounds is a 422 on `method_id`. */
   max_amount: string | null
-  /** The currency it asks in: IRT (Toman) for every method but a foreign gateway's (NOWPayments: USD). Shown beside its button so the customer knows what they will pay in. */
-  currency: CurrencyCode
+  /** The currency it asks in, its gateway's: IRT (Toman) for most. Shown beside its button so the customer knows what they will pay in. */
+  currency: PaymentCurrencyCode
   /** With `amount` asked and a currency other than Toman: what it would ask for that Toman, at the currency's rate without the owner's markup (or the method's own), rounded up to the currency's decimals. An order priced exactly in its currency (`priced` of the quote) asks that instead. Null for Toman or without `amount`. */
   currency_amount: string | null
 }
@@ -13036,9 +13768,9 @@ export interface StoreReceiptRequest {
   note?: string
 }
 
-/** The outcome of a checkout (a purchase, renewal, extra traffic, time or devices, or top-up). A checkout that paid nothing is a refusal instead: a method support blocked for this customer (a 422 on `method_id`, naming it, e.g. `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام بدهید.`), a wallet short of the price (a 422 on `method_id`, saying how much is missing), a price another than the website showed (a 409 on `expected_amount`, saying the price now), an online gateway that would not open the payment (a 422 on `method_id`, in the customer's words; the order stays open), an order whose online payment is held for support (a 422 on `status`, naming the order), or an order paid or closed at the same moment elsewhere (a 409). */
+/** The outcome of a checkout (a purchase, renewal, extra traffic, time or devices, or top-up). A checkout that paid nothing is a refusal instead: a method support blocked for this customer (a 422 on `method_id`, naming it, e.g. `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام بدهید.`), a wallet short of the price (a 422 on `method_id`, saying how much is missing), a price another than the website showed (a 409 on `expected_amount`, saying the price now), an online gateway that would not open the payment (a 422 on `method_id`, in the customer's words; the order stays open), an order whose online payment is held for support (a 422 on `status`, naming the order), one paid with the same method that is not settled yet and whose page cannot be shown again — or whose transfer on a blockchain was found and is not final yet, or was less than the sum and its time is over — (a 422 on `status`, saying what the customer does: show it, and the order as it stands), or an order paid or closed at the same moment elsewhere (a 409). */
 export interface StoreCheckout {
-  /** `settled`: paid at once (by the wallet). The order is `fulfilled` (the service is in `subscription`) or `failed` (the money is taken and support will finish it; the order's internal notes are never shown). Also returned when a repeated request's order was paid since (by card or online too) and is finished: delivered, failed or `refunded`. `transfer`: transfer to the card in `transfer`, then upload the receipt (`POST /payments/{id}/receipt`); the payment waits for the receipt, or support has it — while `transfer.auto_confirmed`, the exact sum is approved by itself, the receipt only if it is not. `link`: pay on the online gateway's page in `link`; the gateway tells the shop by itself, and `POST /payments/{id}/check` asks it now. `processing`: paid, and the delivery is in progress. */
+  /** `settled`: paid at once (by the wallet). The order is `fulfilled` (the service is in `subscription`) or `failed` (the money is taken and support will finish it; the order's internal notes are never shown). Also returned when a repeated request's order was paid since (by card or online too) and is finished: delivered, failed or `refunded`. `transfer`: transfer to the card in `transfer`, then upload the receipt (`POST /payments/{id}/receipt`); the payment waits for the receipt, or support has it — while `transfer.auto_confirmed`, the exact sum is approved by itself, the receipt only if it is not. `link`: pay on the online gateway's page in `link`; the gateway tells the shop by itself, and `POST /payments/{id}/check` asks it now — but look at that payment in `order` first: an order paid again while its payment has `money_in` is answered with that same payment, not to be paid once more unless the payment's own `link` is there. `processing`: paid, and the delivery is in progress. */
   outcome: 'settled' | 'transfer' | 'link' | 'processing'
   order: StoreOrder
   /** For `transfer`: where to send the money, and the payment the receipt is for. Null otherwise. A payment taken in support's private chat (made while the bot setting «هدایت پرداخت کارت به کارت به پیوی پشتیبانی» is on) is shown no card: `card`, `holder` and `bank` are null and `contact` says where to go — tell the customer to send the order's number there, get the card from support, and send the receipt to support too; support approves the payment in its panel — while `auto_confirmed`, the exact sum approves it by itself, the receipt to support only if it does not. */
@@ -13079,13 +13811,64 @@ export interface StoreCheckoutResponse {
 
 /** What an online gateway says of a payment now, and its order as it stands after the shop acted on it. */
 export interface StorePaymentCheck {
-  /** `paid`: the money came in. The order is paid and delivered as a checkout's would be (`fulfilled`, with the service in `subscription`; `failed`, for support to finish; `paid` or `processing` while it is under way) — or, its order closed before the money came (paid another way, cancelled or expired), the payment is `paid` with a note saying it went to the wallet. `waiting`: nothing yet, and its page still takes money. `closed`: its page closed with nothing paid — a payment still waiting is `failed` then (its note says so), and its order, while open, may be paid again: a new attempt. Should the gateway take the money later after all, the shop still settles it. With `asked` false, `waiting` and `closed` are no word of the gateway's: it was not asked at all. */
+  /** `paid`: the money came in. The order is paid and delivered as a checkout's would be (`fulfilled`, with the service in `subscription`; `failed`, for support to finish; `paid` or `processing` while it is under way) — or, its order closed before the money came (paid another way, cancelled or expired), the payment is `paid` with a note saying it went to the wallet. `waiting`: not paid yet, and it may still be: nothing came while its page takes money — or, made straight on a blockchain, for about half an hour after it, and as long as a hash given on it is one the network does not know —, or money came that has not settled it (the payment's `money_in`, its page open or closed). `closed`: its page closed with nothing paid — a payment still waiting is `failed` then (its note says so), and its order, while open, may be paid again: a new attempt. Should the gateway take the money later after all, the shop still settles it. With `asked` false, `waiting` and `closed` are no word of the gateway's: it was not asked at all. */
   state: 'paid' | 'waiting' | 'closed'
   /** Whether the gateway was asked at all: false when the shop had nothing to ask it with — a gateway that answers only with what the customer's return from its page names (BitPay.ir), and no return reached the shop. The customer who paid is then to write to support, who look the payment up in the gateway's panel, rather than pay again: `closed` fails the payment all the same (its note says why), and a payment support finds paid there still settles — into its order, or the wallet once the order closed. */
   asked: boolean
   order: StoreOrder
   /** Once delivered: the service the order created, renewed or added extras to, while it is still the customer's; null otherwise. */
   subscription: StoreSubscription | null
+}
+
+/** What the customer of a payment made straight on a blockchain sends from their own wallet or exchange. Show the coin, the network, the exact amount, the address and the comment, each to copy; say that exactly this amount must arrive, so an exchange's fee taken off it is to be added. */
+export interface StoreCoinTransfer {
+  /** The coin. */
+  currency: CurrencyCode
+  /** The network it is sent on, by name («TRON (TRC20)»): the same coin sent on another network is lost to the shop. */
+  network: string
+  /** The shop's address there. */
+  address: string
+  /** The exact amount of the coin, every decimal of it: the shop tells the transfer apart by it. Decimal text in Latin digits, no separators. */
+  amount: string
+  /** The comment (memo) the transfer must carry; null for none. */
+  memo: string | null
+  /** A link that opens a wallet with the transfer filled in, for a button of its own; null for none. It may be another scheme than https (`ton://…`). */
+  uri: string | null
+  /** The QR code of the address alone, a `data:image/svg+xml` address for an `<img>`. */
+  qr: string
+}
+
+/** What a payment made straight on a blockchain asked its customer to send. */
+export interface PaymentCoin {
+  /** The coin. */
+  currency: CurrencyCode
+  /** The network it is sent on, by name («TRON (TRC20)»): the same coin sent on another network is lost to the shop. */
+  network: string
+  /** The shop's address there. */
+  address: string
+  /** The exact amount of the coin, every decimal of it: the shop tells the transfer apart by it. Decimal text in Latin digits, no separators. */
+  amount: string
+  /** The comment (memo) the transfer must carry; null for none. */
+  memo: string | null
+}
+
+/** A transfer to the shop's wallet on a blockchain that a payment held for support is about, as its network has it. */
+export interface HeldTransfer {
+  /** Its hash, to look it up by. */
+  transaction: string
+  /** What came, as the network counts it. Decimal text in Latin digits, no separators. */
+  amount: string
+  /** The coin. */
+  currency: CurrencyCode
+  /** When it was made, by the network's clock. */
+  at: string
+  /** Another payment the very same transfer was held for before this one, by its number — of another shop with the same wallet, maybe: its money is to be given once. Null for none. */
+  held_first: number | null
+}
+
+export interface StoreTransactionRequest {
+  /** The transaction's hash (TxID) as the customer's wallet or exchange shows it, or an explorer's link with it. */
+  transaction: string
 }
 
 export interface StorePaymentCheckResponse {
@@ -13344,7 +14127,7 @@ export interface StoreReferralResponse {
   rewards: number
 }
 
-/** The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one held for support once its order had closed — an answer support must check (not to pay again; never one opened under a merchant code or key changed since, nor one its gateway gives the money back on), receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; «پرداخت به ازای مصرف»: the wallet covering little more of a metered service's usage, the service switched off for the wallet, on again once topped up, and deleted after the shop's days switched off; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order, the agency ending in a few days, a month nearing its end below the monthly minimum, the bot's selling suspended or resumed, a renewal request approved (with the new end) or rejected. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), wallet credit or a discount code an order came with, given after the order's own message («هدیه همراه خرید»), won the nightly draw («قرعه‌کشی شبانه»), wallet credit or a free service won on the wheel and given later (the shop stopped half-way through the spin), a prize of the wheel or the draw that was being checked is not on their service after all, or one of the wheel's cut short could not be given. Support: a message support wrote by hand («ارسال پیام»). */
+/** The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one held for support, its order open or closed, while the customer was not asking (one their own check held says so in its answer, with no notice): its money reached the gateway and support checks it, or the shop could not confirm it by itself — no answer, a transfer that is no payment's, a merchant code or key changed since —, or the gateway gives the money back, the text saying which and naming the order. None for an order closed before, when no money came and the customer named no transaction, nor for a failed or cancelled payment held only because its code or key changed. Receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; «پرداخت به ازای مصرف»: the wallet covering little more of a metered service's usage, the service switched off for the wallet, on again once topped up, and deleted after the shop's days switched off; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order, the agency ending in a few days, a month nearing its end below the monthly minimum, the bot's selling suspended or resumed, a renewal request approved (with the new end) or rejected. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), wallet credit or a discount code an order came with, given after the order's own message («هدیه همراه خرید»), won the nightly draw («قرعه‌کشی شبانه»), wallet credit or a free service won on the wheel and given later (the shop stopped half-way through the spin), a prize of the wheel or the draw that was being checked is not on their service after all, or one of the wheel's cut short could not be given. Support: a message support wrote by hand («ارسال پیام»). */
 export type StoreNoticeType =
   | 'payment_settled'
   | 'payment_credited'
@@ -13771,7 +14554,7 @@ export type PanelWrite =
   | { method: 'POST'; path: `/payments/${number}/remind`; body: undefined; answer: ReminderResponse }
   /** Ask an online payment's gateway what came of it, and act on its word: paid, the payment settles — its order delivered, or, the order closed, the money into the customer's wallet — and the customer is told; its page closed unpaid, the payment fails; still waiting, nothing changes. `state` says which. Nobody decides it by hand: only the gateway's word moves it. */
   | { method: 'POST'; path: `/payments/${number}/check`; body: undefined; answer: PaymentCheckResponse }
-  /** Give an online payment's gateway the transaction id its own panel shows for this payment, for a customer who paid and never came back to the shop: it is kept on the payment and asked of the gateway as the customer's return would have been, and the gateway's answer acts as in `POST …/check` — paid (for this payment's amount and number only), it settles, into its order or, the order closed, the customer's wallet, and the customer is told. Nobody decides it by hand: only the gateway's word moves it — settled by it, the payment names who of support gave the id (`reviewer`), and the log says so. `asked` is true. */
+  /** Give an online payment's gateway the transaction id its own panel shows for this payment, for a customer who paid and never came back to the shop — or, for one made straight on a blockchain, the hash of the transfer its customer made: it is kept on the payment and asked of the gateway as the customer's return would have been, and the gateway's answer acts as in `POST …/check` — paid (for this payment's amount and number only), it settles, into its order or, the order closed, the customer's wallet, and the customer is told. Nobody decides it by hand: only the gateway's word moves it — settled by it, the payment names who of support gave the id (`reviewer`), and the log says so. `asked` is true. */
   | { method: 'POST'; path: `/payments/${number}/transaction`; body: PaymentTransactionRequest; answer: PaymentCheckResponse }
   /** Retry the delivery of what a paid payment bought. As `POST /orders/{id}/retry`: a delivery that fails again is a 200 with the order still `failed`, and a payment whose order is not stuck a 422 on `status`. */
   | { method: 'POST'; path: `/payments/${number}/retry`; body: undefined; answer: PaymentResponse }
@@ -14153,12 +14936,14 @@ export type StoreWrite =
   | { method: 'POST'; path: `/subscriptions/${number}/extra-time`; body: StoreExtraTimeRequest; answer: StoreCheckoutResponse }
   /** Buy extra devices for a service («کاربر اضافه»): `devices` more on its IP limit, paid with `method_id`, through the same checkout as every purchase. Priced for 30 days and charged for the days left of the period in use (whole days, at least 1: to its end date, or to the start of a renewal bought before then; its whole term while it waits for its first connection; 30 for one that never ends), rounded up to whole Toman — as `GET …/extras` shows. The devices last until that period ends: a renewal brings its own device limit (`StoreRenewal`), and they are bought again for the new period. The wallet adds them at once; a card waits for its receipt; an online gateway answers its page. A 422 on `status` while the service cannot take them (switched off by support, gone from its panel, a free test account, an unlimited device limit (one above the most its panel holds is none there), its time or traffic ran out, or a server whose panel does not enforce the limit); on `devices` for an amount not on offer, or when none is sold (see `GET …/extras`); on `method_id` and `idempotency_key` as for `POST /orders`. The 422s for five unpaid orders and a receipt still in review, and the 409s (`expected_amount` among them), 429 and 503, as for `POST /orders`. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now. */
   | { method: 'POST'; path: `/subscriptions/${number}/extra-devices`; body: StoreExtraDevicesRequest; answer: StoreCheckoutResponse }
-  /** Buy a plan on one of its locations, paid with `method_id`. The same checkout as the bot's purchases, at the customer's price: the lowest of the price, the first-purchase price (`first_purchase_price`, until they have bought a service) and the agent price (`agent_price`, for an agent or a member of a group with agent prices). For a customer the perks do not reach (`GET /me` `perks` false), their agent price where the plan has one and the price elsewhere, with no sale, tier or code — a `discount_code` is a 422. The order is created only with the payment method. The service is named on its panel by the shop's pattern, or — while the shop offers it (`shop.name_modes` of `GET /`) — by a random name or the one the customer typed (`name_mode`, `client_name`). The gifts that come with the plan now (`gifts` of `GET /plans`) come with the order, `gift_picks` picking where the customer chooses one; the answer's `order.gifts` says each and what became of it. The wallet pays at once (the service is delivered, or the order fails and waits for support); a card waits for its receipt (`POST /payments/{id}/receipt`); an online gateway answers its page to pay on (`link`) and tells the shop once paid (`POST /payments/{id}/check` asks it sooner). A 422 on `plan_id` for a plan not on sale now (switched off, on no location that can deliver it now, or in an agent's shop more traffic than the agent has left to sell); on `server_id` for a server it is not sold on now while another location is; on `name_mode` for a way of naming the shop does not offer; on `client_name` for a typed name that is refused; on `method_id` for a method that cannot pay it, one not open to this customer — in its own words naming it: support blocked them, e.g. `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام بدهید.`, it is switched off, or it asks an older account (a free order is taken whatever their rules) —, a wallet short of the price (the message says how much is missing), or an online gateway that would not open the payment (the order stays open); on `idempotency_key` for a key used for a different order, or whose order may still be paid and was made with another `method_id`, location, name or `gift_picks`. A 422 (no field) while the customer has 5 unpaid orders; paid or expired orders free the room. A 422 (no field) for a `usage` plan while what the wallet can pay is below zero (`spendable` of `GET /wallet`), or while another such service of the customer's is off for it (`meter.state` `off_for_balance`; its `resume_amount` is the least top-up that switches it on): top up first. A 422 on `status` for a card method while the shop takes one receipt at a time and the customer's last receipt is still in review (the message names its order; nothing is ordered, and the wallet still pays). A 422 on `status`, with any method, for an order whose online payment is held for support (the message names the order: nothing is paid — tell the customer not to pay again but to write to support). A 422 on `expected_gb_price` for a `usage` plan when the request does not name the price per GB the website showed, or names another than it is now (nothing ordered; the message says the price now). A 409 on `expected_amount` when the request names the amount the website showed and the order costs another now (nothing ordered; the message says the price now). A 422 on `gift_picks` for a gift that is not to pick for this order, and a 409 on `expected_gifts` when the gifts are no longer those the website showed (nothing ordered: read the plan again, show them, and send the order under a new `Idempotency-Key`). A 409 when the order was paid or closed at the same moment elsewhere, or, for a repeated request, when the order was cancelled since (with its own message). A 429 with `Retry-After` past 30 ordering requests in 10 minutes (purchases, renewals and top-ups together, repeats included). A 503 while the shop takes no orders because its bot is switched off or — an agent's shop — the main shop suspended its selling (`shop.taking_orders` of `GET /`), repeats included. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now: never a second order or a second charge. So keep the key until an answer says what became of it: no answer, a 5xx or a 429 does not (one of these is the 429 of a request whose first is still under way). An order of the same plan, location, price and code that the customer has not paid yet is found again rather than made twice, under a new key too: it takes the gifts and the `gift_picks` of the latest request (none sent: each offer's first). */
+  /** Buy a plan on one of its locations, paid with `method_id`. The same checkout as the bot's purchases, at the customer's price: the lowest of the price, the first-purchase price (`first_purchase_price`, until they have bought a service) and the agent price (`agent_price`, for an agent or a member of a group with agent prices). For a customer the perks do not reach (`GET /me` `perks` false), their agent price where the plan has one and the price elsewhere, with no sale, tier or code — a `discount_code` is a 422. The order is created only with the payment method. The service is named on its panel by the shop's pattern, or — while the shop offers it (`shop.name_modes` of `GET /`) — by a random name or the one the customer typed (`name_mode`, `client_name`). The gifts that come with the plan now (`gifts` of `GET /plans`) come with the order, `gift_picks` picking where the customer chooses one; the answer's `order.gifts` says each and what became of it. The wallet pays at once (the service is delivered, or the order fails and waits for support); a card waits for its receipt (`POST /payments/{id}/receipt`); an online gateway answers its page to pay on (`link`) and tells the shop once paid (`POST /payments/{id}/check` asks it sooner). A 422 on `plan_id` for a plan not on sale now (switched off, on no location that can deliver it now, or in an agent's shop more traffic than the agent has left to sell); on `server_id` for a server it is not sold on now while another location is; on `name_mode` for a way of naming the shop does not offer; on `client_name` for a typed name that is refused; on `method_id` for a method that cannot pay it, one not open to this customer — in its own words naming it: support blocked them, e.g. `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام بدهید.`, it is switched off, or it asks an older account (a free order is taken whatever their rules) —, a wallet short of the price (the message says how much is missing), or an online gateway that would not open the payment (the order stays open); on `idempotency_key` for a key used for a different order, or whose order may still be paid and was made with another `method_id`, location, name or `gift_picks`. A 422 (no field) while the customer has 5 unpaid orders; paid or expired orders free the room. A 422 (no field) for a `usage` plan while what the wallet can pay is below zero (`spendable` of `GET /wallet`), or while another such service of the customer's is off for it (`meter.state` `off_for_balance`; its `resume_amount` is the least top-up that switches it on): top up first. A 422 on `status` for a card method while the shop takes one receipt at a time and the customer's last receipt is still in review (the message names its order; nothing is ordered, and the wallet still pays). A 422 on `status`, with any method, for an order whose online payment is held for support (the message names the order: nothing is paid — tell the customer not to pay again but to write to support). A 422 on `status` too for an order already paid on a page of the same gateway that is not settled yet and cannot be shown again (Vandar's and PayStar's pages open once), or on a blockchain by a transfer found and not final yet, or less than the sum with its time over (the message says what the customer does: no second page is opened, and it ends by itself — confirmed, given back, or held for support). A 422 on `expected_gb_price` for a `usage` plan when the request does not name the price per GB the website showed, or names another than it is now (nothing ordered; the message says the price now). A 409 on `expected_amount` when the request names the amount the website showed and the order costs another now (nothing ordered; the message says the price now). A 422 on `gift_picks` for a gift that is not to pick for this order, and a 409 on `expected_gifts` when the gifts are no longer those the website showed (nothing ordered: read the plan again, show them, and send the order under a new `Idempotency-Key`). A 409 when the order was paid or closed at the same moment elsewhere, or, for a repeated request, when the order was cancelled since (with its own message). A 429 with `Retry-After` past 30 ordering requests in 10 minutes (purchases, renewals and top-ups together, repeats included). A 503 while the shop takes no orders because its bot is switched off or — an agent's shop — the main shop suspended its selling (`shop.taking_orders` of `GET /`), repeats included. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now: never a second order or a second charge. So keep the key until an answer says what became of it: no answer, a 5xx or a 429 does not (one of these is the 429 of a request whose first is still under way). An order of the same plan, location, price and code that the customer has not paid yet is found again rather than made twice, under a new key too: it takes the gifts and the `gift_picks` of the latest request (none sent: each offer's first). */
   | { method: 'POST'; path: '/orders'; body: StoreOrderRequest; answer: StoreCheckoutResponse }
   /** Upload the receipt of a card transfer. For the payment the checkout returned (`transfer.payment_id`): a picture, with an optional note from the customer. Support reviews it (in the panel or the report group); a card method's automatic approval window («تایید خودکار») takes an upload by itself only when the customer's account is a Telegram account (signed in with Telegram, as every mini app customer is) — never one only an email or a mobile number vouches for, nor a customer on the method's block list. Returns the order, with the payment awaiting review. A 404 for another customer's payment; a 422 on `status` while the payment awaits no receipt (one was already sent, or it was rejected, paid, cancelled, or is not a card transfer) — its order dropped unpaid once its time ran out: «مهلت پرداخت این فاکتور تمام شده بود؛ اگر واریز کرده‌اید، رسید را در «پشتیبانی» بفرستید تا بررسی شود.» —, for a payment whose method support blocked for the customer (send them to support), or while the shop takes one receipt at a time and another receipt of the customer's is still in review (the message names its order), on `file` when it is not a JPEG, PNG or WebP of at most 10 MB, or on `note` when it is too long. A 429 with `Retry-After` past 10 pictures in an hour (receipts and ticket pictures share this budget). A 503 while the host has less than 200 MB of free disk, once the shop's uploads for the day reach 1024 MB, or while the shop takes no orders (its bot is switched off). A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field. */
   | { method: 'POST'; path: `/payments/${number}/receipt`; body: StoreReceiptRequest; answer: StoreOrderResponse }
-  /** Ask an online payment's gateway what came of it now — when the customer comes back from the gateway's page, or presses a «I paid» button. The gateway tells the shop by itself as well, and the shop asks it every few minutes until its page has been closed a while (by default; «زمان‌بندی کارها»): this only makes it sooner. A payment the gateway says was paid is settled at once — its order paid and delivered (or, its order closed meanwhile, the money put in the wallet) — and the customer gets the notice of it; one whose page closed unpaid fails, its order left open to pay again. Answers what the gateway said — or, for a gateway that answers only with what the customer's return from its page names and none reached the shop, that it was not asked at all (`asked` false: tell a customer who paid to write to support rather than pay again) —, the order as it stands now and, once delivered, its service. A 404 for another customer's payment; a 422 on `status` for a payment that is not an online one (a card transfer, the wallet), and for one held for support and still waiting, before or by this very ask — the gateway's answer did not fit it (another order or amount), it kept money on it unsettled for two days by default, or it closed it or gave its money back after saying money had come in on it; or it was opened under a merchant code or key changed since, and the shop's asks of it ended —, the message naming its order: tell the customer not to pay again but to write to support. A 503 while the gateway cannot be asked, saying so (nothing changed: if they paid, ask again a little later) — or, for a payment opened under a merchant code or key its method has changed since, which the shop will not ask its gateway about, «فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.»: asking again brings nothing, support checks it. At most 10 a minute per customer, then a 429 with `Retry-After`. */
+  /** Ask an online payment's gateway what came of it now — when the customer comes back from the gateway's page, or presses a «I paid» button. The gateway tells the shop by itself as well, and the shop asks it every few minutes until its page has been closed a while (by default; «زمان‌بندی کارها»): this only makes it sooner. A payment the gateway says was paid is settled at once — its order paid and delivered (or, its order closed meanwhile, the money put in the wallet) — and the customer gets the notice of it; one whose page closed unpaid fails, its order left open to pay again. Answers what the gateway said — or, for a gateway that answers only with what the customer's return from its page names and none reached the shop, that it was not asked at all (`asked` false: tell a customer who paid to write to support rather than pay again) —, the order as it stands now and, once delivered, its service. A 404 for another customer's payment; a 422 on `status` for a payment that is not an online one (a card transfer, the wallet), and for one held for support and still waiting, before or by this very ask — the gateway's answer did not fit it (another order or amount), it kept money on it unsettled for two days by default, or it closed it or gave its money back after saying money had come in on it; or it was opened under a merchant code or key changed since, and the shop's asks of it ended —, the message naming its order: tell the customer not to pay again but to write to support. A 503 while the gateway cannot be asked, saying so (nothing changed: if they paid, ask again a little later; for a payment made straight on a blockchain it says the network does not answer, and for one with money in that nothing changed and when to look again, to be shown beside what `money_in` says — both, not to pay again; for one with `money_short` and a `link`, that it is not known now whether the whole sum has come and that one who sent it must not send it again, to be shown beside the address, which stays) — or, for a payment opened under a merchant code or key its method has changed since, which the shop will not ask its gateway about, «فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.»: asking again brings nothing, support checks it. At most 10 a minute per customer, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: `/payments/${number}/check`; body: undefined; answer: StorePaymentCheckResponse }
+  /** Give the hash of the transfer the customer made, for a payment made straight on a blockchain (`takes_transaction` of the payment) that the shop did not find by itself: their exchange took its fee off the amount, say, or the comment was forgotten. The hash is kept on the payment and its network asked with it at once; the shop goes on asking with it by itself for 24 hours, whatever becomes of the order, and what it finds is told to the customer in a notice (`GET /notifications`, and the bot). It proves a transfer, never who made it, so nothing typed is believed: a transfer that fits the payment settles it, one to the shop's address that does not is held for support — and so is one of the payment's own made after its time, when what was sent is worth less by now than its sum. */
+  | { method: 'POST'; path: `/payments/${number}/transaction`; body: StoreTransactionRequest; answer: StorePaymentCheckResponse }
   /** Top up the wallet by `amount`, paid with `method_id`. The amount must be within the `top_up` limits of `GET /wallet` (else a 422 on `amount` stating them). Any method but the wallet itself (else a 422 on `method_id`). A card waits for its receipt (`POST /payments/{id}/receipt`); an online gateway answers its page (`link`). Once paid, the amount is added to the balance. Refused like `POST /orders` for too many unpaid orders or a receipt still in review (422), past the checkout's rate limit (429) and while the shop takes no orders (503). Repeated with the same `Idempotency-Key`, it returns the top-up that key made, as it is now. */
   | { method: 'POST'; path: '/wallet/top-up'; body: StoreTopUpRequest; answer: StoreCheckoutResponse }
   /** «انتقال موجودی»: send `amount` from the wallet to another customer of the shop, found by their numeric Telegram id — as the bot does it, with no fee. Only while the shop offers it (`transfer` of `GET /wallet`, off by default), and only from the wallet's own balance, never an agent's credit. The recipient's wallet gets the whole amount at once; each wallet's ledger has a line naming the other customer («انتقال موجودی به …», «دریافت موجودی از …»); the recipient is told in the bot and among their notices (`wallet_received`), this customer among their notices and in Telegram (`wallet_sent`); the report group hears of it. A 403 when the session's sign-in is not recent (call `POST /me/reauthenticate` first): a bearer token alone gives no money away. A 422 on `status` while the shop offers none; on `telegram_id` as `GET` refuses it; on `amount` for no whole number of Toman, below `min` or above `max`, more than the balance, or past the daily cap (the message says what today leaves); on `idempotency_key` for a missing or malformed key, or one sent before with another recipient or amount. It looks the recipient up as `GET` does (one of its 10 in 10 minutes); at most 10 transfers an hour per customer, then a 429 with `Retry-After`. Repeated with the same `Idempotency-Key`, it answers the transfer that key made, with the wallet as it is now: never a second transfer. */

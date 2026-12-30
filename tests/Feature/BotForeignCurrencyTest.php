@@ -145,6 +145,7 @@ final class BotForeignCurrencyTest extends BotTestCase
 
         self::assertSame(1, Payment::query()->count());
         self::assertStringNotContainsString('💵', $this->said()[0]);
+        self::assertStringNotContainsString('/terms', $this->said()[0], 'what paying accepts is said of Telegram Stars alone');
     }
 
     public function testAnExtraWrittenInDollarsAsksItsExactSumForTheAmountBought(): void

@@ -29,12 +29,15 @@ use App\Modules\Telegram\Handlers\ReceiptHandler;
 use App\Modules\Telegram\Handlers\RenewalHandler;
 use App\Modules\Telegram\Handlers\ServiceClaimHandler;
 use App\Modules\Telegram\Handlers\ServiceTransferHandler;
+use App\Modules\Telegram\Handlers\StarsHandler;
 use App\Modules\Telegram\Handlers\StartHandler;
 use App\Modules\Telegram\Handlers\SubscriptionHandler;
+use App\Modules\Telegram\Handlers\TermsHandler;
 use App\Modules\Telegram\Handlers\TestAccountHandler;
 use App\Modules\Telegram\Handlers\TicketHandler;
 use App\Modules\Telegram\Handlers\TicketMessageHandler;
 use App\Modules\Telegram\Handlers\TopUpHandler;
+use App\Modules\Telegram\Handlers\TransactionHashHandler;
 use App\Modules\Telegram\Handlers\TutorialHandler;
 use App\Modules\Telegram\Handlers\WalletTransferHandler;
 use App\Modules\Telegram\Handlers\WheelHandler;
@@ -106,13 +109,23 @@ return static function (Dispatcher $bot): void {
     $bot->callback(ReceiptHandler::PREFIX, ReceiptHandler::class);
     // «🔄 بررسی پرداخت» under an online gateway's page.
     $bot->callback(OnlinePaymentHandler::PREFIX, OnlinePaymentHandler::class);
+    // «🔎 ثبت هش تراکنش» under a payment made straight on a blockchain: the transfer's hash awaited, and typed.
+    $bot->callback(TransactionHashHandler::PREFIX, TransactionHashHandler::class);
+    $bot->state(TransactionHashHandler::PREFIX, TransactionHashHandler::class);
     $bot->callback(TopUpHandler::CALLBACK, TopUpHandler::class);
     $bot->state(TopUpHandler::STATE, TopUpHandler::class);
     // «💸 انتقال موجودی» on the wallet: the recipient's Telegram id and the amount typed, and the transfer confirmed.
     $bot->callback(WalletTransferHandler::PREFIX, WalletTransferHandler::class);
     $bot->state(WalletTransferHandler::STATE, WalletTransferHandler::class);
 
+    // Telegram's question before a payment in Stars, and its word of one made: past every gate, whoever paid.
+    $bot->payment(StarsHandler::class);
+
     // Support tickets: every tap is navigation (a message half written is left), and what the customer writes in one.
+    // /paysupport, which Telegram asks every bot that sells for Stars to answer, opens «پشتیبانی».
+    $bot->command(TicketHandler::PAY_SUPPORT, TicketHandler::class);
+    // /terms, which it asks of them too: the shop's terms.
+    $bot->command(TermsHandler::COMMAND, TermsHandler::class);
     $bot->callback(TicketHandler::PREFIX, TicketHandler::class, navigation: true);
     $bot->state(TicketMessageHandler::STATE, TicketMessageHandler::class);
 

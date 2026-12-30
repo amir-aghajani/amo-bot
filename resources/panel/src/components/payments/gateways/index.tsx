@@ -2,19 +2,27 @@ import type { ComponentType, ReactNode } from 'react'
 import {
   BadgeCheck,
   Banknote,
+  Blocks,
+  Bot,
   Box,
   CircleChevronLeft,
   CircleDollarSign,
   Coins,
   CreditCard,
+  Diamond,
   Gem,
   Globe,
   HandCoins,
+  Hexagon,
   Landmark,
+  Layers,
   MessageSquareText,
   PiggyBank,
   ReceiptText,
+  Sparkle,
+  Star,
   TimerReset,
+  Triangle,
   Vault,
   Wallet,
   WalletCards,
@@ -57,9 +65,17 @@ const GATEWAYS: { [Key in DriverKey]: GatewayUi<MethodOf<Key>> } = {
   rialit: { icon: ReceiptText, Note: ConfirmedByGateway },
   rikhtam: { icon: Coins, Note: ConfirmedByGateway },
   nowpayments: { icon: CircleDollarSign, Note: ConfirmedByGateway },
+  oxapay: { icon: Hexagon, Note: ConfirmedByGateway },
   nextpay: { icon: CircleChevronLeft, Note: ConfirmedByGateway },
   vandar: { icon: Vault, Note: ConfirmedByGateway },
   payping: { icon: PiggyBank, Note: ConfirmedByGateway },
+  paystar: { icon: Sparkle, Note: ConfirmedByGateway },
+  cryptopay: { icon: Bot, Note: ConfirmedByGateway },
+  stars: { icon: Star, Note: ConfirmedByTelegram },
+  coinpayments: { icon: Layers, Note: ConfirmedByGateway },
+  tronchain: { icon: Triangle, Note: ConfirmedOnChain },
+  bscchain: { icon: Blocks, Note: ConfirmedOnChain },
+  tonchain: { icon: Diamond, Note: ConfirmedOnChain },
 }
 
 const isKnown = (key: string): key is DriverKey => Object.hasOwn(GATEWAYS, key)
@@ -111,6 +127,26 @@ function ConfirmedByGateway({ method }: { method: MethodOf<Exclude<DriverKey, 'w
     <span className="flex items-center gap-1 text-muted-foreground">
       <BadgeCheck className="size-3" aria-hidden />
       پرداخت در صفحه {method.driver_label}، بدون رسید و با تایید خود درگاه
+    </span>
+  )
+}
+
+/** A payment straight on a blockchain: sent to the owner's own wallet and found on the network — no gateway, no receipt. */
+function ConfirmedOnChain() {
+  return (
+    <span className="flex items-center gap-1 text-muted-foreground">
+      <BadgeCheck className="size-3" aria-hidden />
+      واریز به کیف پول خود شما، بدون رسید و با تایید شبکه
+    </span>
+  )
+}
+
+/** A payment in Stars: paid in Telegram itself and confirmed by the bot's own transactions — no receipt, nothing to review. */
+function ConfirmedByTelegram() {
+  return (
+    <span className="flex items-center gap-1 text-muted-foreground">
+      <BadgeCheck className="size-3" aria-hidden />
+      پرداخت در خود تلگرام، بدون رسید و با تایید تلگرام
     </span>
   )
 }

@@ -72,6 +72,8 @@ export interface TelegramWebApp {
   offEvent: (event: string, callback: (...args: never[]) => void) => void
   openLink: (url: string) => void
   openTelegramLink: (url: string) => void
+  /** Bot API 6.1: Telegram's payment sheet over the app for an invoice's link; it throws for a sheet open already. */
+  openInvoice?: (url: string, callback?: (status: string) => void) => void
   /** Bot API 8.0: Telegram's own prompt to save a file from an https address. */
   downloadFile?: (params: { url: string; file_name: string }, callback?: (accepted: boolean) => void) => void
   showConfirm: (message: string, callback?: (confirmed: boolean) => void) => void
@@ -185,6 +187,27 @@ export function openLink(url: string): void {
     else app.openLink(url)
   } catch {
     // An address the script will not read as one: the screen goes on.
+  }
+}
+
+/** A link to a Telegram invoice (a payment in Stars), as Telegram's script reads one. */
+const INVOICE = /^https:\/\/t\.me\/(?:\$|invoice\/)[\w=-]+$/
+
+/**
+ * Open a gateway's page: a Telegram invoice in Telegram's own payment sheet over the app, `closed` called as the sheet
+ * goes — whatever it says came of it is the device's word, so the shop is asked —; any other address, and an invoice
+ * where there is no such sheet (an older client, a panel's preview, a browser), as openLink() opens it.
+ */
+export function openPayment(url: string, closed: () => void): void {
+  const app = telegram()
+  if (app?.openInvoice === undefined || !app.isVersionAtLeast('6.1') || inPreview() || !INVOICE.test(url)) {
+    openLink(url)
+    return
+  }
+  try {
+    app.openInvoice(url, () => closed())
+  } catch {
+    // Its sheet is open already (a second tap).
   }
 }
 

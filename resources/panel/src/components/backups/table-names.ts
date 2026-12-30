@@ -1,7 +1,7 @@
 /**
  * Every table a backup holds (app/Modules/Backups/BackupTables.php: a shop's own, a shop's by their parent, the owner's,
- * in its order) by the name the panel gives what it keeps. Kept in step with that list by hand — no test holds the two
- * together —: a table missing here, or one a later version adds, read from its file, is shown as the database names it.
+ * in its order) by the name the panel gives what it keeps, held to that list and to the bot's names by a test
+ * (BackupTablesTest). A table a later version adds, read from its file, is shown as the database names it.
  */
 export const TABLE_NAMES: Partial<Record<string, string>> = {
   // A shop's own.
@@ -78,4 +78,7 @@ export const TABLE_NAMES: Partial<Record<string, string>> = {
   imports: 'انتقال‌ها از ربات دیگر',
   import_problems: 'آنچه در انتقال‌ها نیامد',
   exchange_rates: 'نرخ ارزها',
+  chain_wallets: 'کیف پول‌های واریز مستقیم',
+  chain_transfers: 'واریزهای دیده‌شده در شبکه',
+  chain_asks: 'مبلغ‌های مخصوص پرداخت‌های مستقیم',
 }

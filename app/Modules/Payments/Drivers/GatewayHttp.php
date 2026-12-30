@@ -40,8 +40,8 @@ final class GatewayHttp
     /** Hex characters of a credential's fingerprint: enough to tell two apart, nothing to give one away. */
     private const PRINT_LENGTH = 16;
 
-    /** The headers a request carries the shop's credential in: Authorization, X-API-Key. */
-    private const SECRET_HEADERS = '/auth|key/i';
+    /** The headers a request carries the shop's credential in: Authorization, X-API-Key, Crypto-Pay-API-Token. */
+    private const SECRET_HEADERS = '/auth|key|token/i';
 
     /** The fields of a request's body it does: AqayePardakht's pin, BitPay.ir's api, Zibal's merchant, Rikhtam's key and secret… */
     private const SECRET_FIELDS = ['api', 'api_key', 'key', 'merchant', 'merchant_id', 'pin', 'secret'];
@@ -69,18 +69,21 @@ final class GatewayHttp
     }
 
     /**
-     * The credentials a request carries, in its headers and its body.
+     * The credentials a request carries: in its headers, in its body, and `$named` — what its caller says is one
+     * elsewhere (a key that is part of the address).
      *
      * @param array<string, string> $headers
      * @param array<string, mixed> $options
+     * @param list<string> $named
      * @return list<string>
      */
-    private static function credentials(array $headers, array $options): array
+    private static function credentials(array $headers, array $options, array $named): array
     {
         $body = (array) ($options['json'] ?? $options['form_params'] ?? []);
         $secrets = [
             ...array_map(static fn(string $value): string => (string) preg_replace('/^Bearer /', '', $value), array_filter($headers, static fn(string $name): bool => preg_match(self::SECRET_HEADERS, $name) === 1, ARRAY_FILTER_USE_KEY)),
             ...array_filter(array_intersect_key($body, array_flip(self::SECRET_FIELDS)), is_string(...)),
+            ...$named,
         ];
 
         return array_values(array_filter($secrets, static fn(string $secret): bool => strlen($secret) >= self::SECRET_LEAST));
@@ -159,12 +162,14 @@ final class GatewayHttp
      * @param string $name The gateway as the log names it: "<name> is out of reach"
      * @param array<string, mixed> $options The request's own: `json`, `query`
      * @param array<string, string> $headers Its credentials
+     * @param list<string> $secrets What else of the request is the shop's credential — a key that is part of the address (a
+     *                              node of the owner's own) —: kept out of the log as the headers' and the body's are
      * @return array{int, array<string, mixed>}
      * @throws GatewayUnavailableException out of reach, or its answer past ANSWER_MOST (never read: AnswerCap)
      */
-    public static function call(ClientInterface $http, string $name, string $method, string $url, array $options = [], array $headers = []): array
+    public static function call(ClientInterface $http, string $name, string $method, string $url, array $options = [], array $headers = [], array $secrets = []): array
     {
-        $response = self::send($http, $name, $method, $url, $options, $headers + ['Accept' => 'application/json']);
+        $response = self::send($http, $name, $method, $url, $options, $headers + ['Accept' => 'application/json'], $secrets);
         $answer = json_decode((string) $response->getBody(), true);
 
         return [$response->getStatusCode(), is_array($answer) && !array_is_list($answer) ? $answer : []];
@@ -181,7 +186,7 @@ final class GatewayHttp
      */
     public static function text(ClientInterface $http, string $name, string $method, string $url, array $options = [], array $headers = []): array
     {
-        $response = self::send($http, $name, $method, $url, $options, $headers + ['Accept' => 'application/json, text/plain']);
+        $response = self::send($http, $name, $method, $url, $options, $headers + ['Accept' => 'application/json, text/plain'], []);
 
         return [$response->getStatusCode(), trim(preg_replace('/^\xEF\xBB\xBF/', '', (string) $response->getBody()) ?? '')];
     }
@@ -191,11 +196,12 @@ final class GatewayHttp
      *
      * @param array<string, mixed> $options
      * @param array<string, string> $headers
+     * @param list<string> $secrets
      * @throws GatewayUnavailableException
      */
-    private static function send(ClientInterface $http, string $name, string $method, string $url, array $options, array $headers): ResponseInterface
+    private static function send(ClientInterface $http, string $name, string $method, string $url, array $options, array $headers, array $secrets): ResponseInterface
     {
-        self::$sent = self::credentials($headers, $options);
+        self::$sent = self::credentials($headers, $options, $secrets);
         $stopped = false;
         $tooLarge = sprintf('%s answered more than %d KiB; the answer was not read', $name, intdiv(self::ANSWER_MOST, 1024));
         try {
@@ -204,11 +210,13 @@ final class GatewayHttp
                 'http_errors' => false,
                 'headers' => $headers,
             ] + $options + AnswerCap::options(self::ANSWER_MOST, $stopped));
-        } catch (GuzzleException $e) {
-            throw new GatewayUnavailableException($stopped ? $tooLarge : "{$name} is out of reach: {$e->getMessage()}", $e);
+        } catch (GuzzleException | \InvalidArgumentException $e) {
+            // An address the client cannot make a request of (a port no address has) is thrown as no client's exception: out of
+            // reach like any other, its words through the same mask.
+            throw new GatewayUnavailableException($stopped ? $tooLarge : "{$name} is out of reach: {$e->getMessage()}", $e, oversized: $stopped);
         }
         if (AnswerCap::past($response, self::ANSWER_MOST)) {
-            throw new GatewayUnavailableException($tooLarge);
+            throw new GatewayUnavailableException($tooLarge, oversized: true);
         }
 
         return $response;

@@ -36,6 +36,15 @@ final class BotTextReadingTest extends TestCase
         }
     }
 
+    /** Emoji side by side are apart, which PCRE's own `\X` tells of no older PHP (PCRE2 up to 10.42, PHP 8.3's). */
+    public function testATextIsSplitIntoTheCharactersAReaderSees(): void
+    {
+        $seen = ['🔥', '🔥', '👍🏽', '👍', '❤️', '❤️', '👨‍💻', '🇩🇪', '🇫🇷', '1️⃣', '2️⃣', '🏴󠁧󠁢󠁥󠁮󠁧󠁿', '✅', "✅\u{200C}", 'ه', 'ا', '۱', ' ', 'é', '→'];
+        preg_match_all('/' . TelegramHtml::GRAPHEME . '/u', implode('', $seen), $split);
+
+        self::assertSame($seen, $split[0]);
+    }
+
     /** @return array{shows: list<array{html: string, text: string}>, emoji: list<array{text: string, one: bool, drawn: ?bool, leading: ?string}>} */
     private static function contract(): array
     {

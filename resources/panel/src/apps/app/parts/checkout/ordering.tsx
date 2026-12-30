@@ -10,7 +10,7 @@ import { useAttempt } from '@/apps/app/parts/checkout/attempt'
 import { result } from '@/apps/app/telegram/haptics'
 import { Refusal } from '@/apps/app/ui/states'
 import { told } from '@/apps/app/ui/toaster'
-import { ApiError } from '@/lib/api'
+import { ApiError, stateChanged } from '@/lib/api'
 import type { StoreCheckoutResponse } from '@/lib/api-types'
 
 /*
@@ -100,7 +100,7 @@ export function useOrdering<B>(post: (body: B, key: string) => Promise<StoreChec
       goPay(navigate, checkout)
     },
     onError: (error, body) => {
-      result(repriced(error) || regifted(error) ? 'warning' : 'error')
+      result(repriced(error) || regifted(error) || stateChanged(error) ? 'warning' : 'error')
       attempt.failed(error, body)
       // One the shop would not even judge (a 429) leaves an earlier one's outcome as unknown as it was.
       if (judged(error)) unanswered.current = null
@@ -159,15 +159,17 @@ export function purchaseFields({ locations, name, free }: { locations: number; n
 
 /**
  * The order's refusal no field shows: the price or the gifts changed, or what a renewal replaces (a warning: look again
- * and confirm it), or why it was not made. With `conflictWarns`, every conflict (a 409) is a warning too: on the renewal screen a
- * 409 without a field may be a renewal paid and not made — another renewal of the service came first —, its money in
- * the wallet, which the shop's message says; nothing failed for the customer to fix (the answer carries no mark of its
- * own to tell it from an order closed elsewhere a moment ago).
+ * and confirm it), or why it was not made. One on `status` is a warning too: nothing failed, the order or the shop is just
+ * not where it may be paid now — an earlier payment of the order is being confirmed, or with support, and it must not be
+ * paid twice. With `conflictWarns`, every conflict (a 409) is a warning as well: on the renewal screen a 409 without a
+ * field may be a renewal paid and not made — another renewal of the service came first —, its money in the wallet, which
+ * the shop's message says; nothing failed for the customer to fix (the answer carries no mark of its own to tell it from
+ * an order closed elsewhere a moment ago).
  */
 export function OrderNotice<B>({ ordering, fields, conflictWarns = false }: { ordering: Ordering<B>; fields: readonly string[]; conflictWarns?: boolean }) {
   const text = ordering.notice(fields)
   if (text === null) return null
-  const warns = ordering.repriced || ordering.problem('expected_replaces') !== undefined || (conflictWarns && ordering.conflict)
+  const warns = ordering.repriced || ordering.problem('expected_replaces') !== undefined || ordering.problem('status') !== undefined || (conflictWarns && ordering.conflict)
 
   return (
     <Refusal tone={warns ? 'warning' : 'danger'} rise>

@@ -86,6 +86,9 @@ final class Tables
         'imports' => 'انتقال‌ها از ربات دیگر',
         'import_problems' => 'آنچه در انتقال‌ها نیامد',
         'exchange_rates' => 'نرخ ارزها',
+        'chain_wallets' => 'کیف پول‌های واریز مستقیم',
+        'chain_transfers' => 'واریزهای دیده‌شده در شبکه',
+        'chain_asks' => 'مبلغ‌های مخصوص پرداخت‌های مستقیم',
     ];
 
     /** A table by its name in the panel (HTML); one it has no name for, as the database names it. */

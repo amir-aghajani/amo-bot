@@ -113,6 +113,8 @@ interface UserIdentityProps {
   badge?: ReactNode
   /** Where the name leads: the customer's page (`userPage`). */
   to?: string
+  /** In a table a small tablet has little room for: its lines may narrow below 800px as on a phone. */
+  narrow?: boolean
   className?: string
 }
 
@@ -124,7 +126,7 @@ interface UserIdentityProps {
  * page. A handle or an email too long for the line is cut at its end, its start kept; on a phone the lines may narrow
  * further, for a row to fit.
  */
-export function UserIdentity({ user, avatar = false, status, badge, to, className }: UserIdentityProps) {
+export function UserIdentity({ user, avatar = false, status, badge, to, narrow = false, className }: UserIdentityProps) {
   const name = shownName(user, 'truncate font-medium text-foreground') ?? <span className="text-faint">{NO_NAME}</span>
   // The handle line in Latin (a handle, an email, a Telegram id) runs left to right, so a cut takes its end; aligned to
   // the right, under the name, while it fits.
@@ -133,7 +135,7 @@ export function UserIdentity({ user, avatar = false, status, badge, to, classNam
   return (
     <div className={cn('flex min-w-0 items-center gap-2.5', className)}>
       {avatar && <InitialsMark name={user.name ?? user.username ?? user.email ?? ''} />}
-      <div className="grid max-w-64 min-w-24 gap-0 sm:min-w-32">
+      <div className={cn('grid max-w-64 min-w-24 gap-0', narrow ? 'min-[50rem]:min-w-32' : 'sm:min-w-32')}>
         <div className="flex min-w-0 items-center gap-1.5 leading-5.5">
           {to ? (
             <Link to={to} className="flex min-w-0 rounded-sm underline-offset-4 outline-none hover:underline focus-visible:focus-ring">

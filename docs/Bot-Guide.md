@@ -26,6 +26,12 @@ Anything the bot does not understand — a word typed, a button of a screen long
 گزینه‌های منوی زیر را انتخاب کنید.» with the menu. A chat that sends more than 20 updates in ten seconds is not answered
 while it keeps on.
 
+Two more commands work in every shop's bot, once 1 to 4 let the customer through: **`/paysupport`** opens «پشتیبانی», as
+the menu's button does ([support](#support)), and **`/terms`** answers with the shop's terms, the text «شرایط فروشگاه».
+Telegram asks both of a bot that sells for Stars ([Telegram Stars](Payment-Methods.md#telegram-stars)); the bot answers
+them whatever the shop is paid with. What `/terms` says at first is general: write your own terms in it ([Bot texts and
+keyboards](Bot-Texts-And-Keyboards.md)).
+
 ## For customers
 
 | Button | What it opens |
@@ -180,66 +186,143 @@ Two receipts are not taken, the chat back at the menu:
 An online gateway ([CubePay](Payment-Methods.md#cubepay), [Zarinpal](Payment-Methods.md#zarinpal),
 [AtlasPay](Payment-Methods.md#atlaspay), [AbanGateway](Payment-Methods.md#abangateway),
 [AqayePardakht](Payment-Methods.md#aqayepardakht), [Variza](Payment-Methods.md#variza),
-[Bluepal](Payment-Methods.md#bluepal), [Rialit](Payment-Methods.md#rialit),
-[Rikhtam's crypto](Payment-Methods.md#rikhtams-crypto-payments), [NOWPayments](Payment-Methods.md#nowpayments),
+[Bluepal](Payment-Methods.md#bluepal), [Rialit](Payment-Methods.md#rialit), [Rikhtam's
+crypto](Payment-Methods.md#rikhtams-crypto-payments), [NOWPayments](Payment-Methods.md#nowpayments),
 [Zibal](Payment-Methods.md#zibal), [NextPay](Payment-Methods.md#nextpay), [BitPay.ir](Payment-Methods.md#bitpayir),
-[Vandar](Payment-Methods.md#vandar), [PayPing](Payment-Methods.md#payping)) shows its page in place of the checkout:
+[Vandar](Payment-Methods.md#vandar), [PayPing](Payment-Methods.md#payping), [PayStar](Payment-Methods.md#paystar),
+[OxaPay](Payment-Methods.md#oxapay), [Crypto Pay](Payment-Methods.md#crypto-pay),
+[CoinPayments](Payment-Methods.md#coinpayments), [Telegram Stars](Payment-Methods.md#telegram-stars)) shows its page in
+place of the checkout:
 
 - **«💳 پرداخت آنلاین سفارش #…»** — the exact sum the page asks (a gateway may add a few Toman to the order's, to tell
   transfers apart; the fee you pass on to customers is said apart: «(شامل … کارمزد درگاه)»), until when the page takes
   money («⏳ مهلت پرداخت: تا …», on the shop's clock) and what comes once paid. A gateway asked in another currency —
-  NOWPayments — adds the sum its page asks there, «💵 مبلغ به دلار آمریکا: 5.00 USD» (the text «مبلغ ارزی پرداخت
-  آنلاین»), as the payment was made with it ([below](#prices-in-another-currency)).
+  NOWPayments, OxaPay, Crypto Pay and CoinPayments in dollars, Telegram Stars in Stars — adds the sum its page asks
+  there, «💵 مبلغ به دلار آمریکا: 5.00 USD» (the text «مبلغ ارزی پرداخت آنلاین»), as the payment was made with it
+  ([below](#prices-in-another-currency)). A payment in Stars also says that paying accepts the shop's terms, and where
+  to read them (`/terms`). BitPay.ir, PayPing and PayStar are asked with what the customer's return from their page brings, so theirs
+  asks the customer not to close it and to come back from it: «⚠️ بعد از پرداخت، صفحه درگاه را نبندید و از همان صفحه به
+  فروشگاه برگردید …» (the text «بازگشت به فروشگاه بعد از پرداخت آنلاین»).
 - **Its buttons** — «💳 پرداخت» (the gateway's page), «🔄 بررسی پرداخت» and «بازگشت» to the checkout. AqayePardakht's,
-  Zibal's and Vandar's «💳 پرداخت» opens a page of the shop's first, whose «ورود به درگاه پرداخت» opens the gateway's.
+  Zibal's, Vandar's and PayStar's «💳 پرداخت» opens a page of the shop's first, whose «ورود به درگاه پرداخت» opens the
+  gateway's; that of Telegram Stars opens Telegram's own payment sheet.
 - **A card to show** — when the gateway gives one (CubePay's «🤖 نمایش کارت در ربات», AtlasPay's «نمایش مستقیم اطلاعات
   پرداخت», AbanGateway's «نمایش کارت در ربات و سایت»), the card — with its holder and its bank when the gateway gave them
   — and the exact sum in Rial come under the page («مبلغ باید دقیقا همین باشد، تا آخرین رقم»), with
   «📋 کپی مبلغ (ریال)» and «📋 کپی شماره کارت», protected as a card transfer's message is.
 
 **No receipt is sent, and none is taken.** The order is delivered once the gateway says it was paid — when it calls the
-shop back, when the customer taps «🔄 بررسی پرداخت», or when the shop asks it, every few minutes by default; Variza's word comes by
-the webhook it signs, and NOWPayments' notice, which it signs, tells the shop which payment to ask it about. The
-customer gets the delivery as any approved payment's notice. Zarinpal, AbanGateway, AqayePardakht, Variza,
-Bluepal, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar and PayPing — and Rikhtam's crypto payments, on a shop at an
-`https://` address — send the
-customer's browser back to a page of the shop's saying what came of it, with «بازگشت به ربات»; from Rialit's page the
-customer comes back to the bot themselves.
+shop back, when the customer taps «🔄 بررسی پرداخت», or when the shop asks it, every few minutes by default; Variza's
+word comes by the webhook it signs, and NOWPayments' notice and Crypto Pay's webhook, which they sign, tell the shop
+which payment to ask them about. The customer gets the delivery as any approved payment's notice. Zarinpal,
+AqayePardakht, Variza, Bluepal, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar, PayPing, PayStar, OxaPay and
+CoinPayments — and AbanGateway and Rikhtam's crypto payments, on a shop at an `https://` address — send the customer's
+browser back to a page of the shop's saying what came of it, with «بازگشت به ربات»; a paid invoice of Crypto Pay's shows
+a button to that page; from Rialit's page the customer comes back to the bot themselves.
 
 **«🔄 بررسی پرداخت»** answers in a popup — the gateway is asked once in five seconds per payment, and a tap sooner is told
-nothing came yet (one whose gateway could not be asked, below, is never told that nothing was paid):
+nothing came yet (one whose gateway could not be asked, below, is never told that nothing was paid). When the gateway
+answers too late for a popup, the same words come as a message:
 
 | Answer | When |
 |---|---|
 | «هنوز پرداختی ثبت نشده است…» | Nothing came yet |
-| «پرداخت شما به درگاه رسیده و هنوز در حال بررسی است؛ دوباره پرداخت نکنید…» | Money came in that the gateway still reviews (a receipt at AtlasPay, part of a split AbanGateway sum) |
+| «پرداخت شما رسیده و هنوز در حال بررسی است؛ دوباره پرداخت نکنید…» | Money came in that the gateway still reviews (a receipt at AtlasPay, part of a split AbanGateway sum). A gateway that does not answer just then changes nothing of it |
+| «پرداخت شما رسیده و در حال بررسی است؛ دوباره پرداخت نکنید. اگر فقط بخشی از مبلغ را پرداخت کرده‌اید، بقیه را در همان صفحه پرداخت کنید. …» | The same, at a gateway whose page takes a sum in parts (AbanGateway, AtlasPay, CoinPayments), while that page is open |
+| «پرداخت شما رسیده و هنوز تایید نشده است؛ دوباره پرداخت نکنید. اگر هنوز در صفحه درگاه هستید، از همان صفحه به فروشگاه برگردید؛ …» | Money came in at PayStar or PayPing, is not confirmed yet, and the customer has not come back from its page: their return lets the shop confirm it, and what is never confirmed the gateway gives back |
 | «✅ پرداخت شما تایید شد…» | Paid: the delivery follows as its own message |
 | «این پرداخت قبلا تایید شده است» | Paid before |
-| «درگاه الان جواب نمی‌دهد؛ اگر پرداخت کرده‌اید، کمی بعد دوباره «بررسی پرداخت» را بزنید.» | The gateway cannot be asked now |
+| «نتیجه پرداخت الان معلوم نشد. اگر پرداخت کرده‌اید، دوباره پرداخت نکنید؛ کمی بعد دوباره «بررسی پرداخت» را بزنید و اگر تایید نشد، به پشتیبانی پیام بدهید.» | The gateway cannot be asked now |
 | «فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.» | The payment was opened under a merchant code or key its method has changed since ([Zarinpal](Payment-Methods.md#zarinpal), [Zibal](Payment-Methods.md#zibal), [BitPay.ir](Payment-Methods.md#bitpayir)): the shop does not ask its gateway about it, and holds it for support once its asks end — unless its gateway had already said, under the code or key it was opened with, that it was not paid; a tap sooner than five seconds on it gets it too |
 | «این درگاه نتیجه را فقط وقتی به ما می‌دهد که بعد از پرداخت، از صفحه آن به فروشگاه برگردید؛ هنوز بازگشتی ثبت نشده است. اگر پرداخت کرده‌اید و برنگشتید، به پشتیبانی پیام بدهید.» | The page is still open, and its gateway can be asked only with what the customer's return from it brings — none came yet ([BitPay.ir](Payment-Methods.md#bitpayir)); a tap sooner than five seconds on such a payment, or on one closed so, gets it too |
-| «پرداخت شما برای بررسی به پشتیبانی رسید؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.» | The payment is [held for support](Payment-Methods.md#a-payment-held-for-you) — one its gateway never verified and gives the money back reads «درگاه این پرداخت را تایید نکرد و مبلغ آن را به حساب شما برمی‌گرداند؛ …» in its place |
+| «پرداخت شما برای بررسی به پشتیبانی رسید؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.» | The payment is [held for support](Payment-Methods.md#a-payment-held-for-you) — one its gateway never verified and gives the money back reads «درگاه این پرداخت را تایید نکرد و مبلغ آن را به حساب شما برمی‌گرداند؛ …» in its place, or, where the page asked another currency (NOWPayments, OxaPay, CoinPayments), «… مبلغ آن را برمی‌گرداند. اگر در صفحه درگاه ایمیل داده‌اید، ایمیلتان را ببینید؛ …», for the money may have to be claimed from there |
 
 **What becomes of the page:**
 
 - Answered paid, it turns into «✅ پرداخت آنلاین سفارش #… تایید شد.», its buttons and card gone.
-- Its time run out, it turns into «⌛ مهلت پرداخت سفارش #… در صفحه درگاه تمام شد…» with «بازگشت» to the order's
+- Its time run out, it turns into «⌛ مهلت پرداخت سفارش #… تمام شد و پرداختی ثبت نشد…» with «بازگشت» to the order's
   checkout, where the same way to pay opens a new page. On a gateway asked only with what the customer's return brings,
   and no return came, it says instead that nobody knows whether it was paid: «⌛ مهلت پرداخت سفارش #… در صفحه درگاه تمام شد و
   معلوم نیست پرداخت شده است یا نه: …» — should they have paid, not to pay again but to write to support, who check it in
   the gateway's panel —, with «💬 پیام به پشتیبانی» and «بازگشت» (to the checkout while the order is open).
-- Its order closed meanwhile (paid another way, cancelled, expired), it turns into «این سفارش دیگر قابل پرداخت نیست.».
+- Its order closed meanwhile (paid another way, cancelled, expired), it turns into «این سفارش دیگر قابل پرداخت نیست.» —
+  for [a coin](#paying-with-a-coin), with when to give the transaction's hash and «🔎 ثبت هش تراکنش» under it.
+- While money is in on it that its gateway has not settled, choosing the same way to pay again opens no other page. The
+  customer reads the words above in its place. On a gateway whose page takes a sum in parts (AbanGateway, AtlasPay,
+  CoinPayments), and while that page is open, «💳 پرداخت» leads back to it: «اگر فقط بخشی از مبلغ را پرداخت کرده‌اید،
+  بقیه آن را با دکمه زیر در همان صفحه پرداخت کنید.» On a gateway whose page opens once (Vandar, PayStar) they read «⏳
+  پرداخت سفارش #… به درگاه رسیده و در حال تایید است؛ دوباره پرداخت نکنید.»
 - The checkout opens a new page whenever the old one has three minutes or less left, once the gateway has been asked
   about the old one (paid there, the order is delivered instead); until then it shows the same page again.
 
-A gateway that will not open a page says «پرداخت انجام نشد: درگاه پرداخت الان در دسترس نیست…» with «بازگشت»; nothing is
-paid, and its own reason is in the shop's log. An order whose payment is held for support is paid no other way while
-that payment waits: paying it again, by any way, says the same «پرداخت شما برای بررسی به پشتیبانی رسید؛ …», with
-«💬 پیام به پشتیبانی» and «بازگشت», and nothing is paid. Once support cancels that payment, it holds nothing more. A
-payment held once its order had closed (expired, or paid another way) tells the customer by itself: «🎧 پرداخت شما برای
-سفارش #… بعد از بسته شدن سفارش، برای بررسی به پشتیبانی رسید؛ دوباره پرداخت نکنید …», with «💬 پیام به پشتیبانی» —
-unless its gateway gives the money back, or it was opened under a merchant code or key changed since
-([Payment methods](Payment-Methods.md#a-payment-held-for-you)).
+A gateway that will not open a page says «پرداخت انجام نشد: درگاه پرداخت الان در دسترس نیست…» with «بازگشت» — a coin's
+method, or Telegram Stars, «پرداخت انجام نشد: این روش پرداخت الان در دسترس نیست…» —; nothing is paid, and its own reason
+is in the shop's log. An order whose payment is held for support is paid no other way while
+that payment waits: paying it again, by any way, says the same «پرداخت شما برای بررسی به پشتیبانی رسید؛ …», with «💬 پیام
+به پشتیبانی» and «بازگشت», and nothing is paid. Once support cancels that payment, it holds nothing more. When the shop
+holds a payment by itself, and not in answer to the customer, they get a message, with «💬 پیام به پشتیبانی» ([what the
+bot tells a customer by itself](#what-the-bot-tells-a-customer-by-itself)).
+
+### Paying with a coin
+
+A method that takes a coin [straight to your own wallet](Payment-Methods.md#straight-to-your-own-wallet) (TON, TRON, BNB
+Smart Chain) has no gateway's page. In place of the checkout the bot shows «🪙 پرداخت سفارش #…»: the order's Toman and
+until when (60 minutes), then what to send — «ارز», «شبکه», «مقدار», «آدرس» and, on TON, «کامنت (Memo)». A tap copies
+the amount, the address or the comment. It warns that exactly this amount must arrive, on this network alone, and to add
+the exchange's fee on top should the exchange take it off the amount.
+
+| Button | What it does |
+|---|---|
+| «📋 کپی مقدار», «📋 کپی آدرس», on TON «📋 کپی کامنت» | Copy each value |
+| «📷 کد QR آدرس» | Opens a page of the shop's with the address's QR code and the same facts. The code holds the address alone |
+| «🔄 بررسی پرداخت» | Looks for the transfer now, once in five seconds at the most |
+| «🔎 ثبت هش تراکنش» | Asks for the transaction's hash, or a link to it |
+| «بازگشت» | Back to the checkout |
+
+No receipt is sent. The shop finds the transfer by itself, a few minutes after it arrives, and the delivery comes as its
+own message.
+
+**«🔄 بررسی پرداخت»** answers in a popup:
+
+| Answer | When |
+|---|---|
+| «هنوز واریزی با این مقدار پیدا نشده است؛ …» | No transfer of this amount yet |
+| «تراکنش شما پیدا شد و شبکه هنوز آن را تایید می‌کند؛ دوباره پرداخت نکنید. …» | Found, not final yet |
+| «⚠️ واریز رسیده به اندازه کل مبلغ نیست و واریزها جمع نمی‌شوند. …» | On TON: a transfer with the payment's comment is final and less than the order's price, and the payment's time is not up ([below](#paying-with-a-coin)) |
+| «⚠️ واریزی که برای سفارش #… رسید به اندازه کل مبلغ نیست و مهلت آن تمام شده است. …» | The same, its time up: nothing more is to be sent, and support has the way on |
+| «الان معلوم نیست کل مبلغ رسیده است یا نه، چون شبکه جواب نمی‌دهد. …» | A transfer of less came before, its time is not up, and the network cannot be read now: one who sent the whole sum is not to send it again. The address stays |
+| «شبکه الان جواب نمی‌دهد. اگر فرستاده‌اید، دوباره پرداخت نکنید؛ …» | The network cannot be read now |
+| «✅ پرداخت شما تایید شد…» | Paid: the delivery follows |
+| «پرداخت شما برای بررسی به پشتیبانی رسید؛ …» | [Held for support](Payment-Methods.md#what-is-held-for-you) |
+
+Its time run out with nothing found, the message turns into «⌛ مهلت پرداخت سفارش #… تمام شد و واریزی با مقدار آن پیدا
+نشد.»: one who sent the coin is not to pay again but to give its hash, by the same button; one who did not goes back and
+picks a way to pay.
+
+**A transfer of less than the price**, on TON: choosing the same way to pay again shows the page above once more — amount,
+address, comment and their buttons — under the warning, with «💬 پیام به پشتیبانی». The customer sends the whole sum again,
+at once and with the same comment, before the time is up, since transfers are not added up. A network that does not
+answer meanwhile changes nothing of this: the address stays, and «🔄 بررسی پرداخت» says that it is not known now whether
+the whole sum came, and that one who sent it is not to send it again. The address goes when a new transfer is seen on its
+way, or when the time is up: the bot then sends them to support.
+
+**The hash.** After «🔎 ثبت هش تراکنش» the bot waits for the hash (TxID), or a link with it. What is no hash is refused
+with why, and the bot goes on waiting; five in ten minutes are taken at the most. Then:
+
+- it is this payment's: «✅ پرداخت آنلاین سفارش #… تایید شد.», and the delivery;
+- found, not final yet: the same words as above;
+- on TON, given while less than the order's price has come and the time is not up, and the whole sum not found with it —
+  be it the hash of that short transfer or of the whole sum, not seen yet —: «🔎 هش ثبت شد، ولی هنوز واریزی به اندازه کل مبلغ این پرداخت پیدا نشده است. …» One who sent the whole sum
+  does not send it again and waits a few minutes; one who did not still sends it. With the time up, they are sent to support;
+- nothing found with it: «🔎 هش ثبت شد، ولی هنوز واریزی با آن برای این پرداخت پیدا نشده است. دوباره پرداخت نکنید. …» —
+  the shop goes on looking for 24 hours and writes if it finds the transfer; with no word by then, the customer takes
+  the same hash to support, whose button is there. With the payment's time over, and the transaction one that brought
+  this payment nothing: «🔎 هش ثبت شد، ولی واریزی با آن … پیدا نشد و مهلت این پرداخت تمام شده است. …»;
+- the network not answering: «⏳ هش ثبت شد، ولی شبکه الان جواب نمی‌دهد. …», with the same 24 hours; after a transfer of
+  less, while the time is not up, «⏳ هش ثبت شد، ولی شبکه الان جواب نمی‌دهد و معلوم نیست کل مبلغ این پرداخت رسیده است یا نه. …»: one who
+  sent the whole sum does not send it again, one who did not still sends it; or, when the hash could not be kept, that
+  they give it again in a few minutes;
+- a transfer of another amount that is nobody's: the payment goes to support, and the customer reads so.
 
 ### An agent's bot whose selling is suspended
 
@@ -275,10 +358,11 @@ A price you write in another currency ([Exchange rates](Exchange-Rates.md)) reac
 price does: the plans, the extras and a service built show and charge their Toman at the rate, and nothing says what
 currency they were written in. Two things more are said:
 
-- **A way to pay asked in another currency** — NOWPayments, in dollars — gets a line under the checkout: «💵 NOWPayments:
-  5.00 USD» (a bot text, «مبلغ روش پرداخت ارزی»), what it would ask now — a price written exactly in its currency as it
-  is, after the discounts, the rest converted at the rate ([Payment methods](Payment-Methods.md#a-method-that-asks-in-another-currency)).
-  Nothing for a free checkout.
+- **A way to pay asked in another currency** — NOWPayments, OxaPay, Crypto Pay and CoinPayments in dollars, Telegram
+  Stars in Stars, the methods straight to your own wallet in their coin — gets a line under the checkout: «💵
+  NOWPayments: 5.00 USD» (a bot text, «مبلغ روش پرداخت ارزی»), what it would ask now — a price written exactly in its
+  currency as it is, after the discounts, the rest converted at the rate ([Payment
+  methods](Payment-Methods.md#a-method-that-asks-in-another-currency)). Nothing for a free checkout.
 - **Its pay page** says the sum again, as the payment keeps it: «💵 مبلغ به دلار آمریکا: 5.00 USD» ([paying
   online](#paying-online)).
 
@@ -695,7 +779,8 @@ transfers an hour.
 
 ### Support
 
-«☎️ پشتیبانی» shows your contact ([Bot settings](Bot-Settings.md#general)), «📨 تیکت جدید» and «🗂️ تیکت‌های من»:
+«☎️ پشتیبانی», or `/paysupport`, shows your contact ([Bot settings](Bot-Settings.md#general)), «📨 تیکت جدید» and «🗂️
+تیکت‌های من»:
 
 - **A new ticket** — which running service it is about (the five newest, or «بدون سرویس مشخص»), then one message: words,
   and a picture if there is one, the picture's words as its caption. Its first line is the subject. A picture alone is
@@ -714,6 +799,9 @@ transfers an hour.
 |---|---|
 | A card payment approved, an online payment its gateway confirmed — or retried, or delivered after a restart | Their service (as its server delivers it: [a service delivered](#a-service-delivered)), its renewal or the traffic, time or devices it bought, the wallet charged or the agent's traffic added — or that the delivery failed and support will finish it |
 | An online payment that came in after its order had closed (paid another way, cancelled, expired) | «💳 پرداخت شما برای سفارش #… بعد از بسته شدن سفارش رسید؛ …»: its money went to their wallet, with the balance now |
+| An online payment the shop held for support by itself, money having come | «🎧 پرداخت شما برای سفارش #… برای بررسی به پشتیبانی رسید؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.», with «💬 پیام به پشتیبانی» — whether the order is open or closed |
+| One held with nobody knowing whether money came: its gateway never answered, or it was opened under a merchant code or key changed since | «🎧 فروشگاه نتوانست پرداخت سفارش #… را خودش تایید کند و بررسی آن به پشتیبانی رسید. اگر پرداخت کرده‌اید، دوباره پرداخت نکنید …». With a coin, they are asked to give support the order's number and the transaction's hash. Where the gateway gives the money back, the message says so instead: «↩️ درگاه پرداخت سفارش #… را تایید نکرد و مبلغ آن را به حساب شما برمی‌گرداند؛ …» (the text «پول پرداخت آنلاین برمی‌گردد») — or, where it asked another currency, that they look at the email they gave on its page (the text «پول پرداخت آنلاین با ایمیل برمی‌گردد»). Nothing is sent when the order had closed before and the customer had named no transaction |
+| A transfer found late, or by its hash | What any payment confirmed brings: the delivery, or the money in their wallet once the order closed. One [sent late and worth less than the sum by then](Payment-Methods.md#money-that-comes-late) is held: they get the first held message above |
 | A gift of an order that could not be given with its delivery, given since | «🎁 هدیه سفارش #… رسید: …» with the credit or the code; a free service comes as its own delivery |
 | A receipt rejected, an order cancelled, a payment refunded | A word, with your note, as a reply to their receipt |
 | A payment reminder from the panel | A nudge, with «📎 ارسال رسید» and «🔄 پرداخت دوباره» (the order's checkout again, with its discount code while it holds) |

@@ -19,10 +19,11 @@ import { searchLink, TextLink } from '@/components/text-link'
 import { Button } from '@/components/ui/button'
 import { CustomerFacts } from '@/components/user-identity'
 import { api } from '@/lib/api'
-import type { OnlineState, OrderType, PaymentCheckResponse, PaymentGifts, PaymentRikhtamAttachResponse, PaymentRow } from '@/lib/api-types'
-import { formatForeign, formatRate } from '@/lib/currencies'
+import type { OnlineState, OrderType, PaymentCheckResponse, PaymentCurrencyCode, PaymentGifts, PaymentRikhtamAttachResponse, PaymentRow } from '@/lib/api-types'
+import { currencyUnit, formatForeign, formatRate } from '@/lib/currencies'
 import { idLabel, isolate } from '@/lib/direction'
 import { formatDate, formatMoney, timeAgo } from '@/lib/format'
+import { cancellingHeld, hasGateway, heldFirst, moneyInNote, namedApart, settlingHeld, tellerOf, unpaidSaid } from '@/lib/online-payments'
 import { queryKeys } from '@/lib/query-keys'
 import { commissionBack, giftOnRefund, UNDELIVERED_REFUND } from '@/lib/refunds'
 import { EMAILED, HELD, isDelivered, NOT_DELIVERED, ORDER_STATUS, ORDER_TYPE, PAYMENT_STATUS, sentUnsure } from '@/lib/statuses'
@@ -43,7 +44,8 @@ const ACTIONS: Record<Action, OperationSpec> = {
     confirm: 'پرداختی که مشتری مبلغش را گرد کرده خودکار تایید نمی‌شود: واریزش را از میان واریزهای ریختم که به پرداختی وصل نشده‌اند انتخاب کنید تا این پرداخت با آن تایید شود.',
     form: true,
   },
-  // An online payment's, in place of an approval: its outcome — and its toast — is the gateway's word (checked()), not the admin's.
+  // An online payment's, in place of an approval: its outcome — and its toast — is the gateway's word (checked()), not the
+  // admin's. Named by who is asked (checkOf()).
   check: { label: 'استعلام از درگاه', icon: SearchCheck, tone: 'primary' },
   // A gateway that answers only with what the customer's return names (BitPay.ir): the transaction id its panel shows,
   // for a customer who paid and never came back — its strip a form (TransactionForm), its answer the gateway's as check's.
@@ -99,22 +101,19 @@ const UNASKED = {
  * What an online payment's gateway said when asked («استعلام از درگاه»), after the payment's number, and how it is told:
  * paid — into its order, or into the customer's wallet, why under it (the payment's own note: its order closed meanwhile,
  * PaymentService::NOTE_TO_WALLET; a renewal it paid that was not delivered, said as an approval's is — a warning, never
- * success —) —, still waiting, or its page closed; or that it could not be asked at all (`asked` false), what to do then
- * said under it (`description`).
+ * success —) —, or not (unpaidSaid()); or that it could not be asked at all (`asked` false), what to do then said under it
+ * (`description`). Of a payment made straight on a blockchain it is its network's word, of one in Stars Telegram's
+ * (tellerOf()). The bot's same words (PaymentScreen::checked()).
  */
 function checked(payment: PaymentRow, state: OnlineState, asked: boolean): { tone: 'success' | 'info' | 'warning'; words: string; description?: string } {
   if (!asked && state !== 'paid') return { tone: 'warning', ...UNASKED }
-  switch (state) {
-    case 'paid':
-      if (payment.not_renewed) return { tone: 'warning', ...landed(payment, 'در درگاه پرداخت شده بود') }
-      return payment.to_wallet
-        ? { tone: 'success', words: 'در درگاه پرداخت شده بود و مبلغ به کیف پول مشتری رفت', description: payment.description ?? undefined }
-        : { tone: 'success', words: `در درگاه پرداخت شده بود؛ تایید شد و ${BRINGS[payment.order.type].done}` }
-    case 'waiting':
-      return { tone: 'info', words: 'هنوز در درگاه پرداخت نشده است' }
-    case 'closed':
-      return { tone: 'warning', words: 'در درگاه پرداخت نشد و مهلت صفحه پرداخت تمام شده است' }
-  }
+  if (state !== 'paid') return unpaidSaid(payment, state)
+  const paid = `در ${tellerOf(payment)} پرداخت شده بود`
+  if (payment.not_renewed) return { tone: 'warning', ...landed(payment, paid) }
+
+  return payment.to_wallet
+    ? { tone: 'success', words: `${paid} و مبلغ به کیف پول مشتری رفت`, description: payment.description ?? undefined }
+    : { tone: 'success', words: `${paid}؛ تایید شد و ${BRINGS[payment.order.type].done}` }
 }
 
 /** Why, should the payment not carry its note yet: the core's own words (RenewalAheadUnseenException::REASON). */
@@ -157,22 +156,36 @@ function approveOf(payment: PaymentRow): OperationSpec {
   return { ...ACTIONS.approve, label: `${payment.status === 'awaiting_review' ? 'تایید' : 'تایید دستی'} و ${does}`, done: `تایید شد و ${done}` }
 }
 
+/** Asking what came of it, by who is asked: the gateway, a blockchain's network, or Telegram. */
+const checkOf = (payment: PaymentRow): OperationSpec => ({ ...ACTIONS.check, label: `استعلام از ${tellerOf(payment)}` })
+
+/** Giving the gateway a transaction: the id its panel shows — or, made straight on a blockchain (`coin`), the transfer's hash. */
+const transactionOf = ({ coin }: PaymentRow): OperationSpec => (coin === null ? ACTIONS.transaction : { ...ACTIONS.transaction, label: 'ثبت هش تراکنش' })
+
 /**
- * The cancel of an online payment held after its order closed (cancelled already, held, nobody's word on it yet): support's
- * word that they settled it — nothing cancelled or moved, nobody told, their name and note kept on it, off the held queue
- * (PaymentService::cancel(); the bot's same words, PaymentScreen::SETTLING_HELD).
+ * Cancelling a payment: one held for support asks for its customer's due first (cancellingHeld()). Of an online payment
+ * held after its order closed (cancelled already, held, nobody's word on it yet) it is support's word that they settled
+ * it — nothing cancelled or moved, nobody told, their name and note kept on it, off the held queue
+ * (PaymentService::cancel(), settlingHeld()).
  */
 function cancelOf(payment: PaymentRow): OperationSpec {
-  if (payment.status !== 'cancelled' || !payment.held) return ACTIONS.cancel
+  if (payment.status !== 'cancelled' || !payment.held) {
+    const first = cancellingHeld(payment)
+    return first === null ? ACTIONS.cancel : { ...ACTIONS.cancel, confirm: `${first} ${ACTIONS.cancel.confirm}` }
+  }
   return {
     ...ACTIONS.cancel,
     title: `پرداخت ${idLabel(payment.id)} تسویه‌شده ثبت شود؟`,
     confirmLabel: 'ثبت تسویه',
     done: 'تسویه‌شده ثبت شد',
-    confirm:
-      'سفارش این پرداخت پیش‌تر بسته شده است؛ با این کار چیزی لغو یا جابه‌جا نمی‌شود و پیامی برای مشتری نمی‌رود: فقط نام شما و توضیحتان روی پرداخت ثبت می‌شود و از فهرست «نگه داشته شده» بیرون می‌رود. پیش از آن، پرداخت را در پنل درگاه بررسی کنید و حق مشتری را دستی بدهید (کیف پول یا سفارش دستی).',
+    confirm: settlingHeld(payment),
     note: { label: 'توضیح', placeholder: 'اختیاری؛ روی پرداخت ثبت می‌شود و مشتری آن را کنار پرداخت در حسابش می‌بیند؛ پیامی برایش فرستاده نمی‌شود' },
   }
+}
+
+/** The rate a payment was asked at in `currency`: «به نرخ هر USD ۲۹۰٬۶۰۰ تومان»; one Star is «ستاره», its unit («Stars») a plural. */
+function atRate(currency: PaymentCurrencyCode, rate: string): string {
+  return `به نرخ هر ${currency === 'XTR' ? 'ستاره' : isolate(currencyUnit(currency))} ${formatRate(rate)} تومان`
 }
 
 /**
@@ -183,7 +196,7 @@ function foreignSum(payment: PaymentRow): string | null {
   const { currency, currency_amount: amount, currency_rate: rate } = payment
   if (currency === null || amount === null) return null
   const sum = isolate(formatForeign(amount, currency))
-  return rate === null ? sum : `${sum} به نرخ هر ${isolate(currency)} ${formatRate(rate)} تومان`
+  return rate === null ? sum : `${sum} ${atRate(currency, rate)}`
 }
 
 /** Whether a refund puts money in a wallet: none for a top-up, a free order, or one whose cashback and gifts took it all. */
@@ -400,7 +413,7 @@ function bodyOf(payment: PaymentRow, action: string, note: string | undefined) {
 }
 
 function ReviewBody({ payment, onClose, onReviewed, onDecided, onStale, next, focusNext }: ReviewBodyProps) {
-  const specs = { ...ACTIONS, approve: approveOf(payment), cancel: cancelOf(payment), refund: refundOf(payment) }
+  const specs = { ...ACTIONS, check: checkOf(payment), transaction: transactionOf(payment), approve: approveOf(payment), cancel: cancelOf(payment), refund: refundOf(payment) }
   const requestKey = useRequestKey()
   const ops = useOperations({
     specs,
@@ -533,18 +546,21 @@ function ReviewBody({ payment, onClose, onReviewed, onDecided, onStale, next, fo
 
 /**
  * Everything known about the payment — an online one's gateway, its id there, its page's end, when it was last asked, and
- * why it is held for support if it is.
+ * why it is held for support if it is, with what came for it and what was named on it. One made straight on a blockchain,
+ * or in Telegram Stars, has no gateway to name: the first one's id is its transfer's hash, the other's is in Telegram.
  */
 function Facts({ payment }: { payment: PaymentRow }) {
   const brings = orderBrings(payment.order)
   const online = payment.kind === 'online'
+  const onChain = payment.coin !== null
+  const moneyIn = moneyInNote(payment)
 
   return (
     <FactList>
       {/* A space, not a margin alone, between the badge and the words beside it: two words for assistive tech, not one. */}
       <Fact label="وضعیت">
         <StatusBadge status={PAYMENT_STATUS[payment.status]} /> {payment.auto_approved && <span className="ms-1 text-footnote text-muted-foreground">خودکار، بعد از مهلت بررسی</span>}
-        {payment.held && <span className="ms-1 text-footnote text-warning">{HELD}</span>}{' '}
+        {payment.held && <span className="ms-1 text-footnote text-warning">{HELD}</span>} {moneyIn !== null && <span className="ms-1 text-footnote text-warning">{moneyIn}</span>}{' '}
         {payment.reviewer && !payment.auto_approved && (
           <span className="ms-1 text-footnote text-muted-foreground">
             <DecidedBy reviewer={payment.reviewer} person={payment.reviewer_name} />
@@ -555,6 +571,7 @@ function Facts({ payment }: { payment: PaymentRow }) {
         <span className="font-medium tabular">{formatMoney(payment.amount)}</span>
       </Fact>
       <ForeignFacts payment={payment} />
+      <CoinFacts payment={payment} />
       <DiscountFact order={payment.order} />
       <CustomerFacts user={payment.user} />
       {/* A plan's or server's name may be Latin: each set apart, so the dots stay between them. */}
@@ -611,11 +628,11 @@ function Facts({ payment }: { payment: PaymentRow }) {
       <Fact label="روش">
         {payment.method}
         {payment.summary && <MethodSummary summary={payment.summary} className="block text-footnote text-muted-foreground" />}
-        {online && payment.gateway_label && <span className="block text-footnote text-muted-foreground">درگاه {payment.gateway_label}</span>}
+        {online && payment.gateway_label && <span className="block text-footnote text-muted-foreground">{hasGateway(payment) ? <>درگاه {payment.gateway_label}</> : payment.gateway_label}</span>}
         {payment.kind === null && <span className="block text-footnote text-warning">درایور این روش نصب نیست</span>}
       </Fact>
       {payment.reference && (
-        <Fact label={online ? 'شناسه در درگاه' : 'مرجع'}>
+        <Fact label={onChain ? 'هش تراکنش' : online ? `شناسه در ${tellerOf(payment)}` : 'مرجع'}>
           <bdi dir="ltr" className="text-footnote">
             {payment.reference}
           </bdi>
@@ -623,7 +640,7 @@ function Facts({ payment }: { payment: PaymentRow }) {
       )}
       {/* The page the customer pays on takes money until then («۲۵ دقیقه دیگر»): a pending payment's alone, what it waits on — a held one waits on support. */}
       {payment.status === 'pending' && !payment.held && payment.link_expires_at && (
-        <Fact label="مهلت پرداخت در درگاه">
+        <Fact label={hasGateway(payment) ? 'مهلت پرداخت در درگاه' : 'مهلت پرداخت'}>
           <span className="text-muted-foreground">
             {formatDate(payment.link_expires_at)} ({timeAgo(payment.link_expires_at)})
           </span>
@@ -661,6 +678,7 @@ function Facts({ payment }: { payment: PaymentRow }) {
           <span className="text-warning">{payment.description}</span>
         </Fact>
       )}
+      <LookedUpFacts payment={payment} />
       {!payment.held && (payment.status === 'failed' || payment.status === 'cancelled') && payment.description && <Fact label="دلیل">{payment.description}</Fact>}
       {/* Paid after its order closed: the money is the customer's, in their wallet — it paid nothing of the order. */}
       {payment.to_wallet && (
@@ -679,10 +697,92 @@ function Facts({ payment }: { payment: PaymentRow }) {
   )
 }
 
+/** A value of a transfer's, whole and left to right, selected by a click. */
+function Latin({ children }: { children: string }) {
+  return (
+    <bdi dir="ltr" className="text-footnote break-all select-all">
+      {children}
+    </bdi>
+  )
+}
+
+/**
+ * What a payment made straight on a blockchain asked its customer to send — the exact amount that had to arrive (a little
+ * over the order's sum in the coin), the network, the address, the comment —: what support looks the transfer up by.
+ * Nothing for any other payment.
+ */
+function CoinFacts({ payment: { coin } }: { payment: PaymentRow }) {
+  if (coin === null) return null
+
+  return (
+    <>
+      <Fact label="مقدار دقیق">
+        <Latin>{coin.amount}</Latin>
+      </Fact>
+      <Fact label="شبکه">
+        <Latin>{coin.network}</Latin>
+      </Fact>
+      <Fact label="آدرس">
+        <Latin>{coin.address}</Latin>
+      </Fact>
+      {coin.memo !== null && (
+        <Fact label="کامنت">
+          <Latin>{coin.memo}</Latin>
+        </Fact>
+      )}
+    </>
+  )
+}
+
+/**
+ * What support looks up of an online payment: the transfers on a blockchain it is held for, the oldest first — how much
+ * came, when, its hash, and whether another payment was held for the same one first —, then the hashes or transaction
+ * numbers its customer's returns, its payer or support named on it (namedApart()). Nothing for a payment with neither.
+ */
+function LookedUpFacts({ payment }: { payment: PaymentRow }) {
+  const { held_transfers: transfers } = payment
+  const named = namedApart(payment)
+
+  return (
+    <>
+      {transfers.length > 0 && (
+        <Fact label="آنچه رسیده است">
+          <ul className="grid gap-2">
+            {transfers.map((transfer, index) => (
+              <li key={`${index}:${transfer.transaction}`} className="grid gap-0.5">
+                <span>
+                  <bdi dir="ltr" className="font-medium tabular">
+                    {formatForeign(transfer.amount, transfer.currency)}
+                  </bdi>{' '}
+                  <span className="text-footnote text-muted-foreground">{formatDate(transfer.at)}</span>
+                </span>
+                <Latin>{transfer.transaction}</Latin>
+                {transfer.held_first !== null && <span className="text-footnote text-warning">{heldFirst(transfer.held_first)}</span>}
+              </li>
+            ))}
+          </ul>
+        </Fact>
+      )}
+      {named.length > 0 && (
+        <Fact label={payment.coin !== null ? 'هش ثبت‌شده' : 'شماره تراکنش ثبت‌شده'}>
+          <ul className="grid gap-0.5">
+            {named.map((transaction) => (
+              <li key={transaction}>
+                <Latin>{transaction}</Latin>
+              </li>
+            ))}
+          </ul>
+        </Fact>
+      )}
+    </>
+  )
+}
+
 /**
  * A payment asked in another currency than Toman (NOWPayments' dollars): the sum its gateway was asked, Latin and set
  * apart, the rate it was asked at, and what it was worth in Toman — its sum at that rate, never above the order's Toman:
- * what a refund, a credit to the wallet, cashback and commission are counted from. Nothing for a payment in Toman.
+ * what a refund, a credit to the wallet, cashback and commission are counted from. Of one held for support, said to be
+ * its worth as it was opened: what came may be worth another sum by now. Nothing for a payment in Toman.
  */
 function ForeignFacts({ payment }: { payment: PaymentRow }) {
   const { currency, currency_amount: amount, currency_rate: rate } = payment
@@ -694,13 +794,9 @@ function ForeignFacts({ payment }: { payment: PaymentRow }) {
         <bdi dir="ltr" className="font-medium tabular">
           {formatForeign(amount, currency)}
         </bdi>
-        {rate !== null && (
-          <span className="block text-footnote text-muted-foreground">
-            به نرخ هر <bdi dir="ltr">{currency}</bdi> {formatRate(rate)} تومان
-          </span>
-        )}
+        {rate !== null && <span className="block text-footnote text-muted-foreground">{atRate(currency, rate)}</span>}
       </Fact>
-      <Fact label="ارزش">
+      <Fact label={payment.held ? 'ارزش هنگام باز شدن' : 'ارزش'}>
         <span className="tabular">{formatMoney(payment.worth)}</span>
         <span className="block text-footnote text-muted-foreground">مبلغ ارزی به همین نرخ، نه بیشتر از مبلغ سفارش؛ بازپرداخت، برگشت پول به کیف پول، کش‌بک و پورسانت از همین حساب می‌شود.</span>
       </Fact>
@@ -726,11 +822,13 @@ function ReceiptView({ payment }: { payment: PaymentRow }) {
           ? 'درایور روش این پرداخت نصب نیست؛ رسیدی در کار نیست'
           : payment.kind === 'instant'
             ? 'پرداخت از کیف پول؛ رسیدی در کار نیست'
-            : payment.kind === 'online'
-              ? 'پرداخت آنلاین در صفحه درگاه؛ رسیدی در کار نیست و نتیجه‌اش را درگاه می‌گوید'
-              : payment.status === 'pending'
-                ? 'مشتری هنوز رسیدی نفرستاده است'
-                : 'این پرداخت رسیدی ندارد'
+            : payment.coin !== null
+              ? 'پرداخت مستقیم در شبکه؛ رسیدی در کار نیست و فروشگاه واریز را خودش در شبکه پیدا می‌کند'
+              : payment.kind === 'online'
+                ? `پرداخت آنلاین در ${hasGateway(payment) ? 'صفحه درگاه' : tellerOf(payment)}؛ رسیدی در کار نیست و نتیجه‌اش را ${tellerOf(payment)} می‌گوید`
+                : payment.status === 'pending'
+                  ? 'مشتری هنوز رسیدی نفرستاده است'
+                  : 'این پرداخت رسیدی ندارد'
     return <PictureNote place="column">{why}</PictureNote>
   }
 

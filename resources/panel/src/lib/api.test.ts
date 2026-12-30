@@ -246,7 +246,28 @@ describe('a failure', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     server().on('GET', '/api/admin/plans', offline)
 
-    await expect(api.get('/plans')).rejects.toMatchObject({ status: 0, facts: { offline: true } })
+    await expect(api.get('/plans')).rejects.toMatchObject({ status: 0, facts: { offline: true, unsent: true } })
+  })
+
+  it('whose connection went on the way may have reached the server: offline, but not unsent', async () => {
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    server().on('GET', '/api/admin/plans', () => {
+      onLine.mockReturnValue(false)
+      return offline
+    })
+
+    await expect(api.get('/plans')).rejects.toMatchObject({ status: 0, facts: { offline: true, unsent: false } })
+  })
+
+  it('says whether a transfer’s hash was kept only where the answer does', async () => {
+    for (const [body, kept] of [
+      [{ message: 'silent', kept: true }, true],
+      [{ message: 'silent', kept: false }, false],
+      [{ message: 'down' }, null],
+    ] as const) {
+      server().on('GET', '/api/admin/plans', json(body, 503))
+      await expect(api.get('/plans')).rejects.toMatchObject({ status: 503, facts: { kept } })
+    }
   })
 
   it('gives up on a stalled connection after 90 seconds, and not before', async () => {

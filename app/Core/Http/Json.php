@@ -37,23 +37,22 @@ final class Json
     }
 
     /**
-     * The error shape: {"message", "errors"?: {field: [messages]}, "now"?, "request_id", "debug"?}. `now` is what settings
-     * changed by someone else hold (SettingsChangedException); `request_id` is the request's (shown by the panels, carried
-     * by its log lines); `debug` comes from ErrorHandler::debug().
+     * The error shape: {"message", "errors"?: {field: [messages]}, "now"?, "kept"?, "request_id", "debug"?}. `$facts` are
+     * those a refusal has for a program to read (DomainRuleException::facts()): `now`, what settings changed by someone else
+     * hold (SettingsChangedException), `kept`, whether a transfer's hash was kept; `request_id` is the request's (shown by
+     * the panels, carried by its log lines); `debug` comes from ErrorHandler::debug().
      *
      * @param array<string, list<string>> $errors
      * @param array<string, mixed>|null $debug
-     * @param non-empty-array<string, mixed>|null $now
+     * @param array<string, mixed> $facts
      */
-    public static function error(Response $response, string $message, int $status, array $errors = [], ?array $debug = null, ?array $now = null): Response
+    public static function error(Response $response, string $message, int $status, array $errors = [], ?array $debug = null, array $facts = []): Response
     {
         $payload = ['message' => $message];
         if ($errors !== []) {
             $payload['errors'] = $errors;
         }
-        if ($now !== null) {
-            $payload['now'] = $now;
-        }
+        $payload += $facts;
         $request = RequestId::current();
         if ($request !== null) {
             $payload['request_id'] = $request;

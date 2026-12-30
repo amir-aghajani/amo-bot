@@ -27,7 +27,7 @@ final class HeldRequests
     public const FOLDER = 'storage/held-requests';
 
     /** The drivers whose gateways have a webhook of their own (Payments\Contracts\SignedWebhook, NamingWebhook). */
-    public const WEBHOOKS = ['nowpayments', 'rialit', 'variza'];
+    public const WEBHOOKS = ['cryptopay', 'nowpayments', 'rialit', 'variza'];
 
     /** The apps that forward a bank's SMS to an address of its own (Payments\Deposits). */
     public const DEPOSITS = ['forapp'];

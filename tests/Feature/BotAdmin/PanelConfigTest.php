@@ -166,7 +166,7 @@ final class PanelConfigTest extends BotTestCase
         $this->tapAs(Nav::to('ppt'));
         self::assertStringContainsString('ربات با پولینگ کار می‌کند', $this->said()[0], 'polling: read again when it restarts');
 
-        $this->service(BotState::class)->webhookSet('https://shop.example/webhooks/telegram/secret');
+        $this->service(BotState::class)->webhookSet('https://shop.example/webhooks/telegram/secret', ['message']);
         $this->tapAs(Nav::to('ppt'));
         self::assertStringContainsString('ربات روی Webhook است و مقادیر تازه از پیام بعدی به کار می‌روند', $this->said()[0], 'on a webhook: from the next message');
     }

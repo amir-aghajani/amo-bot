@@ -147,9 +147,17 @@ export function addIn(a: string, b: string, currency: CurrencyUnit): string {
   return amountOfUnits(unitsOf(a, currency.scale) + unitsOf(b, currency.scale), currency.scale)
 }
 
-/** A foreign amount as it is shown beside Persian words — Latin, its code after it: «5.00 USD» (set apart in a <bdi>). */
+/** The currencies nobody knows by their code, by what they are called: Telegram's Star, and TON's coin, renamed since. */
+const UNITS: Readonly<Record<string, string>> = { XTR: 'Stars', TON: 'GRAM' }
+
+/** What follows an amount of a currency in Latin (Currency::unit()): its code, but for UNITS. */
+export function currencyUnit(code: string): string {
+  return UNITS[code] ?? code
+}
+
+/** A foreign amount as it is shown beside Persian words — Latin, its unit after it: «5.00 USD», «250 Stars» (set apart in a <bdi>). */
 export function formatForeign(amount: string, code: string): string {
-  return `${amount} ${code}`
+  return `${amount} ${currencyUnit(code)}`
 }
 
 /**

@@ -12,6 +12,8 @@ use App\Modules\Payments\Contracts\CredentialBound;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
 use App\Modules\Payments\Contracts\NamingByHand;
+use App\Modules\Payments\Contracts\NamingByPayer;
+use App\Modules\Payments\Contracts\NamingReturn;
 use App\Modules\Payments\Contracts\OnlineGateway;
 use App\Modules\Payments\Contracts\OwnRate;
 use App\Modules\Payments\Contracts\RegistersWebhook;
@@ -98,6 +100,36 @@ final class GatewayRegistry
     }
 
     /**
+     * Whether the payer may give the driver's gateway that word too (Contracts\NamingByPayer: the hash of a transfer made
+     * straight on a blockchain, «ثبت هش تراکنش»).
+     */
+    public function namedByPayer(string $driver): bool
+    {
+        return $this->onlineGatewayIs($driver, NamingByPayer::class);
+    }
+
+    /**
+     * Whether the driver's gateway is asked about a payment with what its customer's return from the gateway's page names
+     * (Contracts\NamingReturn): they are to come back once they paid, so it is confirmed at once. Some cannot confirm one
+     * without it (PayStar, BitPay.ir), some only do so better with it (PayPing), so nobody is told that a payment without a
+     * return is lost. Not one whose payer names the transfer by hand (namedByPayer()): it has no page to come back from.
+     */
+    public function namedByReturn(string $driver): bool
+    {
+        return $this->onlineGatewayIs($driver, NamingReturn::class) && !$this->namedByPayer($driver);
+    }
+
+    /**
+     * Whether the driver's gateway can be asked about a payment only with a word named on it (BitPay.ir: its verify takes
+     * the transaction's id, and it has no other question): one whose word support alone gives by hand (namedByHand()). One
+     * whose payer may give it too (namedByPayer()) reads its network with none, and the word only helps it.
+     */
+    public function asksOnlyNamed(string $driver): bool
+    {
+        return $this->namedByHand($driver) && !$this->namedByPayer($driver);
+    }
+
+    /**
      * Whether the method's gateway takes only a payer with a Telegram account (Contracts\TelegramPayer: Rialit) and
      * `$customer` has none; never asked without one (null).
      */
@@ -149,8 +181,8 @@ final class GatewayRegistry
 
     /**
      * Whether an online payment was opened in its gateway's test mode, as its gateway keeps it on the invoice: Zarinpal's,
-     * AqayePardakht's, Zibal's (its test account) and BitPay.ir's (its test key) `sandbox`, AbanGateway's `test` (a test
-     * key's invoice). Null for a gateway that keeps no mode.
+     * AqayePardakht's, Zibal's (its test account), BitPay.ir's (its test key) and OxaPay's `sandbox`, AbanGateway's (a
+     * test key's invoice) and Crypto Pay's (its test network) `test`. Null for a gateway that keeps no mode.
      */
     public static function openedInTest(Payment $payment): ?bool
     {

@@ -267,7 +267,7 @@ final class AdminDashboardApiTest extends HttpTestCase
         self::assertSame('polling', $system()['bot']['mode'], 'a poller that wrote its heartbeat lately');
         Carbon::setTestNow(now()->addMinutes(3));
         self::assertSame('offline', $system()['bot']['mode'], 'one gone quiet');
-        $state->webhookSet('https://shop.example.com/webhooks/telegram/secret');
+        $state->webhookSet('https://shop.example.com/webhooks/telegram/secret', ['message']);
         self::assertSame('webhook', $system()['bot']['mode']);
 
         $bot = $this->agentBot();

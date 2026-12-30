@@ -31,6 +31,13 @@ final class BotLifecycle
      */
     public const AGENT_CONNECTIONS = 4;
 
+    /**
+     * Minutes since its poller's last heartbeat within which a bot on no webhook is taken to be polled. Far more than the
+     * seconds between two heartbeats: a poller busy with a long run, or started again, still polls — only a bot that no
+     * poller serves is to be told by it (hearEverything()).
+     */
+    private const POLLED_MINUTES = 60;
+
     public function __construct(
         private readonly BotApi $api,
         private readonly BotState $state,
@@ -84,10 +91,46 @@ final class BotLifecycle
             $url = $this->urls->agentWebhook($bot->id, $secret, $base);
         }
 
-        $this->api->setWebhook($url, $secret, (array) $this->config->get('telegram.allowed_updates', []), $dropPending, $bot->isMain() ? null : self::AGENT_CONNECTIONS);
-        $this->state->webhookSet($url);
+        $this->register($url, $secret, $dropPending);
 
         return $url;
+    }
+
+    /**
+     * Makes sure Telegram sends the current bot every kind of update the shop reads now: a webhook goes on with the kinds
+     * it was registered for, so one registered before a kind was added never brings it. It is then registered again at the
+     * address Telegram has for it, nothing queued dropped. Nothing is asked of Telegram for a webhook registered for all of
+     * them as this very bot's (another bot's token put in its place has a webhook of its own, or none), nor for a bot a
+     * poller serves (POLLED_MINUTES): each poll names them. A bot the shop keeps no webhook of and no poller serves is
+     * asked about all the same: Telegram has one where its answer to the registration was lost on the way; where the
+     * webhook was taken down, or never registered, it has none, and nothing brings the bot anything.
+     *
+     * A webhook is taken for this shop's by the secret its address ends with, compared with the one the shop keeps; the
+     * rest of the address is not looked at, since bot:webhook:set --url may have named another than APP_URL. So a shop moved
+     * to another domain with its config.php still takes the old domain's address for its own and registers it again: after
+     * such a move the webhook is to be registered at the new one («ثبت Webhook», bot:webhook:set).
+     *
+     * @return bool False when that address ends with another secret, or there is none: its updates do not come here
+     * @throws TelegramApiException
+     */
+    public function hearEverything(): bool
+    {
+        $brought = $this->state->webhookUrl() === null
+            ? $this->state->heartbeatAt()?->gt(now()->subMinutes(self::POLLED_MINUTES)) === true
+            : $this->state->webhookUpdates() === $this->updates();
+        if ($brought) {
+            return true;
+        }
+        $bot = CurrentBot::get();
+        $secret = $bot->isMain() ? (string) $this->config->get('telegram.webhook_secret', '') : (string) $bot->webhook_secret;
+        $url = (string) ($this->api->getWebhookInfo()['url'] ?? '');
+        // Main bot's or agent's, the address ends in the secret (Urls).
+        if ($secret === '' || !str_ends_with($url, '/' . $secret)) {
+            return false;
+        }
+        $this->register($url, $secret, dropPending: false);
+
+        return true;
     }
 
     /**
@@ -150,6 +193,20 @@ final class BotLifecycle
                 $this->logger->warning('Bot #{bot} could not follow the shop\'s webhook mode: {message}', ['bot' => $bot->id, 'message' => $e->getMessage()]);
             }
         }
+    }
+
+    /** @throws TelegramApiException */
+    private function register(string $url, string $secret, bool $dropPending): void
+    {
+        $updates = $this->updates();
+        $this->api->setWebhook($url, $secret, $updates, $dropPending, CurrentBot::isMain() ? null : self::AGENT_CONNECTIONS);
+        $this->state->webhookSet($url, $updates);
+    }
+
+    /** @return list<string> The kinds of update the shop reads */
+    private function updates(): array
+    {
+        return array_values((array) $this->config->get('telegram.allowed_updates', []));
     }
 
     private function rememberMainUsername(string $username): void

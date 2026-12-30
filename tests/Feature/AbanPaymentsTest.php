@@ -30,6 +30,7 @@ use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Users\Models\User;
 use GuzzleHttp\Client;
+use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\HttpTestCase;
 use Tests\Support\FakeAban;
@@ -38,11 +39,11 @@ use Tests\Support\FakeAban;
  * AbanGateway, an online gateway for card-to-card payments to the merchant's own card: a checkout opens an invoice in
  * Rial for 30 minutes, calling the shop back and sending the customer back to it, and shows its page, the exact sum it
  * asks (a few Rial more, never credited) and the card; its call — or the customer's return, or the shop's own asking —
- * reads the invoice and claims a paid one once (verify, then 409: paid all the same); paid in part waits, money in — and,
- * expired then, is held for support; expired or cancelled closes, another order or amount is held for support; an
- * invoice no longer pending is never opened
- * as a page; a test key is Aban's test mode, whose invoices a live key does not see — nor is a page of one key's mode
- * shown again once the key is of the other.
+ * reads the invoice and claims a paid one once (verify, then 409: paid all the same); paid in part waits, money in, its
+ * page's end the later one Aban gives it — and, expired then, is held for support; expired or cancelled closes, another
+ * order or amount is held for support; an invoice no longer pending is never opened as a page; a test key is Aban's test
+ * mode, whose invoices a live key does not see — nor is a page of one key's mode shown again once the key is of the
+ * other.
  */
 final class AbanPaymentsTest extends HttpTestCase
 {
@@ -175,6 +176,51 @@ final class AbanPaymentsTest extends HttpTestCase
         }
         self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_CLOSED_WITH_MONEY], [$payment->refresh()->status, $payment->note]);
         self::assertTrue(OnlinePayments::awaitsSupport($payment), 'a part of the money came: support looks at once, the order paid no other way meanwhile');
+    }
+
+    public function testTheLaterEndAbanGivesOnePaidInPartIsItsPagesEndAndNeverAnEarlierOne(): void
+    {
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $id = $this->aban->onlyInvoice();
+        $online = $this->service(OnlinePayments::class);
+        $opened = $payment->link_expires_at?->getTimestamp();
+        self::assertSame(now()->addMinutes(AbanGateway::PAGE_MINUTES)->getTimestamp(), $opened);
+
+        $this->aban->payPart($id, $until = now()->addHours(3)->getTimestamp());
+        self::assertSame(OnlineState::Waiting, $online->check($payment));
+        self::assertSame($until, $payment->link_expires_at?->getTimestamp(), 'as the asker holds it');
+        self::assertSame($until, $payment->refresh()->link_expires_at?->getTimestamp(), 'and as it is kept');
+
+        // The first end passed: the checkout leads to the same page, until the end it has.
+        Carbon::setTestNow(now()->addMinutes(AbanGateway::PAGE_MINUTES + 1));
+        $again = $this->topUp('50000');
+        self::assertSame([CheckoutOutcome::Link, $payment->id, $payment->link], [$again->outcome, $again->payment()->id, $again->payLink()->url]);
+        self::assertSame($until, $again->payLink()->expiresAt?->getTimestamp());
+        self::assertTrue($again->payment()->hasOpenPage());
+
+        $this->aban->payPart($id, $until - 3600);
+        self::assertSame(OnlineState::Waiting, $online->check($payment->refresh()));
+        self::assertSame($until, $payment->refresh()->link_expires_at?->getTimestamp(), 'never moved earlier');
+
+        $this->aban->pay($id);
+        self::assertSame(OnlineState::Paid, $online->check($payment));
+        self::assertSame([PaymentStatus::Paid, '50000.00'], [$payment->refresh()->status, $this->customer->balance()]);
+    }
+
+    public function testOnePaidInPartWithNoEndToGoByKeepsItsPagesEnd(): void
+    {
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $id = $this->aban->onlyInvoice();
+        $this->aban->payPart($id);
+        $opened = $payment->link_expires_at?->getTimestamp();
+
+        $tooFar = now()->addHours(AbanGateway::REST_MOST_HOURS)->addMinute()->toIso8601String();
+        foreach (['none said' => null, 'no moment' => 'soon enough', 'too far ahead' => $tooFar] as $case => $ends) {
+            $this->aban->invoices[$id]['ends'] = $ends;
+            self::assertSame(OnlineState::Waiting, $this->service(OnlinePayments::class)->check($payment), $case);
+            self::assertSame($opened, $payment->refresh()->link_expires_at?->getTimestamp(), $case);
+            self::assertTrue(OnlinePayments::hasMoneyIn($payment), "{$case}: money in all the same");
+        }
     }
 
     public function testPaidInPartIsMoneyIn(): void

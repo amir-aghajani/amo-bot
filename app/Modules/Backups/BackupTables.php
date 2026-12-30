@@ -77,6 +77,9 @@ final class BackupTables
         'import_problems',
         // «نرخ ارز»: the installation's rates, which the plans' Toman prices were computed at — restored with them.
         'exchange_rates',
+        // Payments made straight on a blockchain: a wallet serves any shop of the installation, and what a transfer paid or
+        // an amount is kept for stays so whatever a shop's restore brings back.
+        'chain_wallets', 'chain_transfers', 'chain_asks',
     ];
 
     /**

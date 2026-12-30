@@ -11,10 +11,10 @@ const PICTOGRAPH = /^\p{Extended_Pictographic}/u
 const FLAG = new RegExp(`${PREPENDED.source}[\\u{1F1E6}-\\u{1F1FF}]{1,2}`, 'u')
 
 /**
- * A text's characters as a reader sees them — an emoji with its modifiers and joiners, whole — split as the server's PCRE
- * splits them (`\X`, PCRE2 10.44 as PHP bundles it), which the browser's segmenter does otherwise in two places: a
- * prepended mark before an emoji is a character of its own, and a flag (or a regional indicator alone) ends where it
- * does, a variation selector, a joiner or a mark after it a character of its own.
+ * A text's characters as a reader sees them — an emoji with its modifiers and joiners, whole — split as the server
+ * splits them (TelegramHtml::GRAPHEME: `\X` as PCRE2 10.44 reads it), which the browser's segmenter does otherwise in
+ * two places: a prepended mark before an emoji is a character of its own, and a flag (or a regional indicator alone)
+ * ends where it does, a variation selector, a joiner or a mark after it a character of its own.
  */
 export function* graphemes(text: string): Generator<string> {
   for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)) {

@@ -42,7 +42,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $reference The gateway's id of it: an online gateway's invoice, once opened; what settled it
  * @property string|null $link An online gateway's page the customer pays it on (GatewayKind::Online), once opened
  * @property Carbon|null $link_expires_at Until when that page takes money: set with `link` — the gateway's end, or the time the shop keeps its page when the gateway gives none (Services\OnlineInvoices)
- * @property array<string, mixed>|null $invoice The online gateway's own details of its invoice, as its open() keeps them (each driver's class comment names its own; the shop reads `page`, `sandbox` or `test`, `ask_until` and `credential_print` of them), and the shop's marks: `heard`, `heard_dropped`, `held`, `money_in`, `credential_moved`, `closed_unpaid` (Services\OnlinePayments), `led` (Contracts\SingleUsePage), `to_wallet`, `not_renewed`, and a card payment's `shared_sum`, `by_hand`, `deposit_held`
+ * @property array<string, mixed>|null $invoice The online gateway's own details of its invoice, as its open() keeps them (each driver's class comment names its own; the shop reads `page`, `sandbox` or `test`, `ask_until` and `credential_print` of them), and the shop's marks: `heard`, `heard_dropped`, `held`, `held_transfers`, `money_in`, `money_short`, `credential_moved`, `closed_unpaid`, `named_until`, `named_answered`, `held_anew`, `told_besides`, `told_small` (Services\OnlinePayments), `led` (Contracts\SingleUsePage), `to_wallet`, `not_renewed`, and a card payment's `shared_sum`, `by_hand`, `deposit_held`
  * @property Carbon|null $checked_at When the shop last asked the online gateway about it — or looked, and had nothing to ask it with (Services\OnlinePayments)
  * @property string|null $receipt_file_id The receipt's Telegram file id — Telegram keeps the picture (Services\Receipts)
  * @property string|null $receipt_path The receipt uploaded from the website: its name in the uploads folder (Services\Receipts)
@@ -198,7 +198,8 @@ class Payment extends Model
         return $payments->whereNotIn('payment_method_id', $offline)->whereNotNull('invoice->held')->where(static fn(Builder $query) => $query
             ->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::Failed->value])
             // Its page column first: an expired card payment (most cancelled ones) is passed over before its invoice is read.
-            ->orWhere(static fn(Builder $closed) => $closed->where('status', PaymentStatus::Cancelled->value)->whereNotNull('link')->whereNull('reviewer')));
+            ->orWhere(static fn(Builder $closed) => $closed->where('status', PaymentStatus::Cancelled->value)->whereNotNull('link')
+                ->where(static fn(Builder $undecided) => $undecided->whereNull('reviewer')->orWhereNotNull('invoice->' . OnlinePayments::HELD_ANEW))));
     }
 
     /**

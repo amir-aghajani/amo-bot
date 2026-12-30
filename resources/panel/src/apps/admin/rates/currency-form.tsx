@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api } from '@/lib/api'
 import type { RateCurrency, RateCurrencySettingsInput, Rates, RateSide } from '@/lib/api-types'
-import { formatRate, manualRateOf, markupWords, percentOf } from '@/lib/currencies'
+import { currencyUnit, formatRate, manualRateOf, markupWords, percentOf } from '@/lib/currencies'
 import { isolate } from '@/lib/direction'
 import { formatNumber } from '@/lib/format'
 import { RATE_SETTINGS } from '@/lib/limits'
@@ -141,13 +141,13 @@ function CurrencyForm({ currency, rates, onDone }: { currency: RateCurrency; rat
         {values.mode === 'manual' ? (
           <Field
             id={`rate_${currency.code}_manual`}
-            label={`نرخ دستی (تومان برای هر ${isolate(currency.code)})`}
+            label={`نرخ دستی (تومان برای هر ${isolate(currencyUnit(currency.code))})`}
             error={error('manual_rate')}
             hint={
               <>
                 همین عدد، بی‌کم‌وکاست، نرخ این ارز است: قدیمی نمی‌شود، افزایش یا کاهش درصدی و حد جهش رویش نیست و با ذخیره همان لحظه به کار می‌رود. ممیز را با نقطه یا «٫» بنویسید؛ ویرگول فقط میان
                 سه‌رقمی‌هاست.
-                <AsRead typed={values.manual_rate} read={(typed) => manualRateOf(typed)} says={(rate) => `هر ${isolate(currency.code)} ${formatRate(rate)} تومان`} />
+                <AsRead typed={values.manual_rate} read={(typed) => manualRateOf(typed)} says={(rate) => `هر ${isolate(currencyUnit(currency.code))} ${formatRate(rate)} تومان`} />
               </>
             }
           >

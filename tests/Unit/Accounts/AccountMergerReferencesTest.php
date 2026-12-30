@@ -22,6 +22,8 @@ final class AccountMergerReferencesTest extends TestCase
         'bots.user_id',
         // 0 is support's or a guest's.
         'keyed_requests.user_id',
+        // Kept past its payment, as the amount it reserves is.
+        'chain_asks.user_id',
     ];
 
     /** Columns named as a customer's that no merge moves, each with why. */

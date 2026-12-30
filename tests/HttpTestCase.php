@@ -456,7 +456,7 @@ abstract class HttpTestCase extends DatabaseTestCase
     /**
      * The payment is held for support under `$note` (one of PaymentService::HELD_NOTES): support's screens say it — the
      * panel's refusal of another «استعلام از درگاه» —, while the customer reads only that it is with support — or, its
-     * gateway handing the money back, that it is on its way back.
+     * gateway handing the money back, that it goes to their account (asked in Toman) or may be claimed from an email.
      */
     protected function assertHeldUnder(string $note, Payment $payment): void
     {
@@ -464,7 +464,11 @@ abstract class HttpTestCase extends DatabaseTestCase
         self::assertTrue(OnlinePayments::isHeld($payment), 'held for support');
         self::assertSame($note, $payment->note, 'its note');
         self::assertSame($note . '.', $this->service(PaymentActions::class)->refusal($payment, 'check'), 'support\'s words for another ask');
-        $words = $note === PaymentService::NOTE_HELD_MONEY_BACK ? PaymentHeldException::MONEY_BACK : PaymentHeldException::MESSAGE;
+        $words = match (true) {
+            $note !== PaymentService::NOTE_HELD_MONEY_BACK => PaymentHeldException::MESSAGE,
+            $payment->currency === null => PaymentHeldException::MONEY_BACK,
+            default => PaymentHeldException::MONEY_BACK_BY_EMAIL,
+        };
         self::assertSame(sprintf($words, $payment->order_id), $this->service(OrderPresenter::class)->payment($payment)['note'], 'the customer\'s words');
     }
 

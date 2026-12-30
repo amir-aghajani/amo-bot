@@ -39,12 +39,39 @@ final class GatewayRegistryTest extends TestCase
     {
         [$card, $wallet, $gone] = self::methods();
 
-        self::assertSame(['wallet', 'outside', 'manual', 'cubepay', 'zarinpal', 'atlaspay', 'abangateway', 'aqayepardakht', 'variza', 'bluepal', 'rialit', 'rikhtam', 'nowpayments', 'nextpay', 'vandar', 'payping', 'bitpayir', 'zibal'], array_map(static fn(GatewayDriver $driver): string => $driver->key(), $this->gateways->all()));
+        self::assertSame(['wallet', 'outside', 'manual', 'cubepay', 'zarinpal', 'atlaspay', 'abangateway', 'aqayepardakht', 'variza', 'bluepal', 'rialit', 'rikhtam', 'nowpayments', 'nextpay', 'vandar', 'payping', 'bitpayir', 'zibal', 'cryptopay', 'paystar', 'oxapay', 'coinpayments', 'stars', 'tronchain', 'bscchain', 'tonchain'], array_map(static fn(GatewayDriver $driver): string => $driver->key(), $this->gateways->all()));
         self::assertSame([GatewayKind::Manual, GatewayKind::Instant, GatewayKind::Online, null], [$this->gateways->kind('manual'), $this->gateways->kind('wallet'), $this->gateways->kind('cubepay'), $this->gateways->kind('paypal')]);
         self::assertSame([false, true, false], [$this->gateways->builtin('manual'), $this->gateways->builtin('wallet'), $this->gateways->builtin('paypal')]);
         self::assertSame([true, false, false], [$this->gateways->isManual($card), $this->gateways->isManual($wallet), $this->gateways->isManual($gone)]);
         self::assertSame([null, null, null], [$this->gateways->summary($card), $this->gateways->summary($wallet), $this->gateways->summary($gone)], 'a card method\'s cards are rows of their own: its settings say nothing of them');
         self::assertSame([true, false, false, false], [$this->gateways->namedByHand('bitpayir'), $this->gateways->namedByHand('payping'), $this->gateways->namedByHand('zibal'), $this->gateways->namedByHand('paypal')], 'only BitPay.ir takes a transaction id by hand; never a driver no longer installed');
+    }
+
+    /**
+     * Asked only with a word named on the payment: a gateway whose word support alone may give by hand (BitPay.ir) — not
+     * one whose payer may give it too, whose network is read without it, nor one that takes no such word.
+     */
+    public function testOnlyAGatewayWhoseWordSupportAloneGivesIsAskedWithNothingElse(): void
+    {
+        $asked = static fn(string $driver, GatewayRegistry $gateways): array => [$gateways->namedByHand($driver), $gateways->namedByPayer($driver), $gateways->asksOnlyNamed($driver)];
+
+        self::assertSame([true, false, true], $asked('bitpayir', $this->gateways));
+        self::assertSame([true, true, false], $asked('tronchain', $this->gateways));
+        foreach (['zibal', 'payping', 'manual', 'paypal'] as $driver) {
+            self::assertSame([false, false, false], $asked($driver, $this->gateways), $driver);
+        }
+    }
+
+    /**
+     * A customer's return from the gateway's page names what the gateway is asked with: BitPay.ir and PayStar need it,
+     * PayPing is helped by it. A payment straight on a blockchain has no page to come back from, though its payer names one.
+     */
+    public function testAGatewayAskedWithWhatItsCustomersReturnNamesIsToldFromOneThatIsNot(): void
+    {
+        $online = array_filter(array_map(static fn(GatewayDriver $driver): string => $driver->key(), $this->gateways->all()), $this->gateways->namedByReturn(...));
+
+        self::assertEqualsCanonicalizing(['bitpayir', 'payping', 'paystar'], array_values($online));
+        self::assertFalse($this->gateways->namedByReturn('paypal'), 'a driver no longer installed');
     }
 
     /** A gateway whose payer is a Telegram account (Rialit) lacks one in a customer with none; no other gateway asks. */

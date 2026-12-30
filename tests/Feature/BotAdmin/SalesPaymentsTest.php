@@ -566,6 +566,11 @@ final class SalesPaymentsTest extends BotTestCase
         self::assertStringContainsString('تسویه‌شده ثبت شود؟', $asked);
         self::assertStringContainsString('پیامی برای مشتری نمی‌رود', $asked);
         self::assertStringNotContainsString('سفارشش هم لغو می‌شود', $asked);
+        self::assertStringContainsString('پرداخت را در پنل درگاه بررسی کنید', $asked);
+        // In Telegram Stars there is no gateway's panel to look in.
+        $stars = $this->cardPayment($order, $this->starsMethod(), ['status' => PaymentStatus::Cancelled, 'link' => 'https://t.me/$x', 'link_expires_at' => now()->subHour(), 'invoice' => ['held' => 'other Stars']]);
+        $this->send($this->tap(Nav::to('pyv', 'cx', $stars->id), chat: 7001));
+        self::assertStringContainsString('پرداخت را در تراکنش‌های ستاره ربات در تلگرام بررسی کنید', $this->said()[0]);
 
         $this->telegram()->reset();
         $this->send($this->tap(Nav::to('pyv', 'cxg', $payment->id, 'cancelled'), chat: 7001));

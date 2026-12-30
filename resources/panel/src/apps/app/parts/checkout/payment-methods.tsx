@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { keepPreviousData, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { CreditCard, Globe, Plus, Wallet, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router'
-import { CURRENCY_NAMES, currencyAmount, formatPrice, methodAsks, priceBalance } from '@/apps/app/lib/prices'
+import { coinWay, CURRENCY_NAMES, currencyAmount, formatPrice, methodAsks, priceBalance } from '@/apps/app/lib/prices'
 import { keys } from '@/apps/app/lib/query'
 import { useShop, useShownPriceStyle } from '@/apps/app/lib/session'
 import { store } from '@/apps/app/lib/store'
@@ -146,23 +146,30 @@ export function PaymentMethods({ choice, error }: PaymentMethodsProps) {
         options={list.map((option) => {
           const { icon, tint, text } = option.kind === null ? UNKNOWN : KINDS[option.kind]
           const short = !choice.covers(option) && wallet !== null && typeof amount === 'string' ? subtractAmounts(amount, wallet.spendable) : null
-          // Its gateway asked in another currency: what it asks there, at the row's end — or, no amount known yet, in what.
+          // Its gateway asked in another currency: what it asks there, on a line of its own — or, no amount known yet, in
+          // what. The label has the row's whole width and is never cut: two ways may differ in its last word alone (the
+          // network a coin is sent on).
           const asks = methodAsks(option, choice.priced)
-          const foreign = option.currency === 'IRT' ? null : CURRENCY_NAMES[option.currency]
-          const said = option.kind === 'instant' && wallet !== null ? `موجودی: ${priceBalance(wallet.balance, style)}` : option.kind === 'manual' && autoConfirmed ? AUTO_CONFIRMED : text
+          const coin = option.kind === 'online' ? coinWay(option.currency) : null
+          const foreign = option.currency === 'IRT' || coin !== null ? null : CURRENCY_NAMES[option.currency]
+          const said = option.kind === 'instant' && wallet !== null ? `موجودی: ${priceBalance(wallet.balance, style)}` : option.kind === 'manual' && autoConfirmed ? AUTO_CONFIRMED : (coin ?? text)
 
           return {
             value: option.id,
-            title: <span className="block truncate">{option.label}</span>,
-            detail: foreign !== null && asks === null ? `${said} به ${foreign}` : said,
+            title: option.label,
+            detail:
+              asks === null ? (
+                `${said}${foreign === null ? '' : ` به ${foreign}`}`
+              ) : (
+                <>
+                  {said}
+                  <span className="text-text block text-body font-medium">
+                    <bdi dir="ltr">{currencyAmount(asks, option.currency)}</bdi>
+                  </span>
+                </>
+              ),
             icon,
             tint,
-            end:
-              asks === null ? undefined : (
-                <bdi dir="ltr" className="font-medium">
-                  {currencyAmount(asks, option.currency)}
-                </bdi>
-              ),
             disabled: short !== null,
             below: short !== null && <Shortfall short={short} />,
           }

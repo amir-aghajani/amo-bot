@@ -13,8 +13,6 @@ use App\Modules\Payments\DTO\OnlineVerdict;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
 use GuzzleHttp\ClientInterface;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Carbon;
 
 /**
  * A Rikhtam crypto method's gateway, on Rikhtam's one address (RikhtamApi, the gateway's «کلید امنیتی» in each call): an
@@ -151,23 +149,15 @@ final class RikhtamGateway implements OnlineGateway
 
     /**
      * Not paid yet: waiting while the end Rikhtam set for the coin's address lies ahead, else while the page takes money.
-     * An end later than the page's becomes the page's (`link_expires_at`, quietly: asking is no news of the payment), so
-     * the shop asks on — and keeps its order (Payment::keepsOrder()) — as long as Rikhtam takes money on it, not only its
-     * own hour and late hours. Never moved earlier.
+     * An end later than the page's becomes the page's (openUntil()), so the shop asks on — and keeps its order — as long
+     * as Rikhtam takes money on it, not only its own hour and late hours.
      */
     private static function waiting(Payment $payment, ?\DateTimeImmutable $end): OnlineVerdict
     {
         if ($end === null) {
             return self::whilePageOpen($payment);
         }
-        if ($payment->link_expires_at === null || $end > $payment->link_expires_at->toDateTimeImmutable()) {
-            $payment->newQuery()->whereKey($payment->id)
-                ->where(static fn(Builder $page) => $page->whereNull('link_expires_at')->orWhere('link_expires_at', '<', $end))
-                ->toBase()
-                ->update(['link_expires_at' => $end]);
-            $payment->link_expires_at = Carbon::instance($end);
-            $payment->syncOriginalAttribute('link_expires_at');
-        }
+        self::openUntil($payment, $end);
 
         return OnlineVerdict::waiting();
     }

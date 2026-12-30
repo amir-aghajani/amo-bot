@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Messages;
+use App\Modules\Telegram\Models\TelegramSession;
 use App\Modules\Telegram\Notifications\ServiceCard;
+use App\Modules\Telegram\Session\SessionStore;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\TextCatalog;
@@ -38,6 +41,30 @@ final class BotCustomTextsTest extends BotTestCase
         $this->send($this->message('/start'));
 
         self::assertSame('درود <b>Ali</b> 🌸', $this->params(0)['text']);
+    }
+
+    /** /terms answers in every shop's bot, in that shop's words, whatever it is paid with; a step in progress is left. */
+    public function testTheTermsAreEachShopsOwn(): void
+    {
+        $default = BotText::Terms->spec()->default;
+        $session = $this->service(SessionStore::class)->load(self::CHAT);
+        $session->enter('topup.amount');
+        $session->save();
+
+        $this->send($this->message('/terms'));
+        self::assertSame([$default], $this->said());
+        self::assertNull(TelegramSession::of(self::CHAT)?->state);
+
+        $this->texts->save(BotText::Terms, 'شرایط فروشگاه اصلی');
+        $agent = $this->agentBot();
+        $this->sendTo($agent, $this->message('/terms'));
+        self::assertSame([$default], $this->said(), 'the main shop\'s wording is not the agent\'s');
+
+        CurrentBot::run($agent, fn() => $this->texts->save(BotText::Terms, 'شرایط فروشگاه نماینده'));
+        $this->sendTo($agent, $this->message('/terms'));
+        self::assertSame(['شرایط فروشگاه نماینده'], $this->said());
+        $this->send($this->message('/terms'));
+        self::assertSame(['شرایط فروشگاه اصلی'], $this->said());
     }
 
     public function testAButtonIsTheAdmins(): void

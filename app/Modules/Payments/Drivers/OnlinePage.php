@@ -9,16 +9,23 @@ use App\Modules\Payments\DTO\OnlineVerdict;
 use App\Modules\Payments\DTO\PayLink;
 use App\Modules\Payments\DTO\PaymentInitiation;
 use App\Modules\Payments\DTO\PaymentResult;
+use App\Modules\Payments\Enums\UnverifiedHold;
+use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
+use App\Modules\Payments\Services\OnlinePayments;
 use App\Support\Money;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
 
 /**
  * What every online gateway (Contracts\OnlineGateway) does alike with what its open() kept on a payment (Services\
  * OnlineInvoices): initiate() shows that page — at the payment's own sum, unless the gateway's details say the page asks
  * another —, nothing to pay on for a payment the gateway would not open; and settle() answers yes with the payment's
  * reference, the gateway having said it was paid before it runs (Services\OnlinePayments). A payment the gateway says
- * is not paid yet waits while that page takes money (whilePageOpen()). What several of them keep is read alike too: a
- * sum (sum()), a card to transfer to (keptCard(), shownCard()), what a customer's return named (returned()).
+ * is not paid yet waits while that page takes money (whilePageOpen()), to a later end when its gateway gives the page one
+ * (openUntil()). Money a gateway asked twice said is in, and would not confirm, is not forgotten (confirming()), nor taken
+ * for never paid once it went back (wentBack()). What several of them keep is read alike too: a sum (sum()), a card to
+ * transfer to (keptCard(), shownCard()), what a customer's return named (returned()).
  */
 trait OnlinePage
 {
@@ -44,6 +51,59 @@ trait OnlinePage
     private static function whilePageOpen(Payment $payment, bool $unasked = false): OnlineVerdict
     {
         return $payment->link_expires_at?->isFuture() === true ? OnlineVerdict::waiting(unasked: $unasked) : OnlineVerdict::closed(unasked: $unasked);
+    }
+
+    /**
+     * `$confirm`'s answer, for money the gateway just said, in this same ask, is in: should it fail — the verify refused or
+     * unanswered —, its failure says the money (GatewayUnavailableException::$moneyIn), so no second page opens beside it,
+     * the payment is asked about for the review hours, and what the gateway closes after that is support's, never taken
+     * for unpaid. A hold is thrown as it is.
+     *
+     * @template T
+     * @param \Closure(): T $confirm
+     * @return T
+     * @throws GatewayUnavailableException
+     */
+    private static function confirming(\Closure $confirm): mixed
+    {
+        try {
+            return $confirm();
+        } catch (GatewayUnavailableException $e) {
+            throw $e->held ? $e : new GatewayUnavailableException($e->detail, $e, refusal: $e->refusal, moneyIn: true);
+        }
+    }
+
+    /**
+     * The gateway gives the payment's money back to the payer, or did (`$said`, for the log): closed, for the customer to
+     * pay again — but one it had said money was in on (OnlinePayments::hasMoneyIn()) is held saying the money went back
+     * (UnverifiedHold::MoneyBack): support looks at the gateway before giving the customer anything, the money most likely
+     * theirs already.
+     *
+     * @throws GatewayUnavailableException held
+     */
+    private static function wentBack(Payment $payment, string $said): OnlineVerdict
+    {
+        return OnlinePayments::hasMoneyIn($payment)
+            ? throw new GatewayUnavailableException($said, held: true, unverified: UnverifiedHold::MoneyBack)
+            : OnlineVerdict::closed();
+    }
+
+    /**
+     * The page's end moved to a later one its gateway gave it (`link_expires_at`), quietly — asking is no news of the
+     * payment —: the customer is led back to that page, the shop asks at its pace and keeps the order (Payment::
+     * keepsOrder()) as long as the gateway takes money on it. Never moved earlier, whatever another ask wrote meanwhile.
+     */
+    private static function openUntil(Payment $payment, \DateTimeImmutable $end): void
+    {
+        if ($payment->link_expires_at !== null && $end <= $payment->link_expires_at->toDateTimeImmutable()) {
+            return;
+        }
+        $payment->newQuery()->whereKey($payment->id)
+            ->where(static fn(Builder $page) => $page->whereNull('link_expires_at')->orWhere('link_expires_at', '<', $end))
+            ->toBase()
+            ->update(['link_expires_at' => $end]);
+        $payment->link_expires_at = Carbon::instance($end);
+        $payment->syncOriginalAttribute('link_expires_at');
     }
 
     /**

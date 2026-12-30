@@ -29,8 +29,8 @@ final class NobitexSource implements RateSource
 
     private const URL = 'https://apiv2.nobitex.ir/market/stats';
 
-    /** Its markets in Rial, by the catalog's currency (no Toncoin market). */
-    private const SYMBOLS = ['USDT' => 'usdt-rls', 'USDC' => 'usdc-rls', 'BTC' => 'btc-rls', 'ETH' => 'eth-rls', 'TRX' => 'trx-rls', 'LTC' => 'ltc-rls', 'DOGE' => 'doge-rls'];
+    /** Its markets in Rial, by the catalog's currency. */
+    private const SYMBOLS = ['USDT' => 'usdt-rls', 'USDC' => 'usdc-rls', 'BTC' => 'btc-rls', 'ETH' => 'eth-rls', 'TRX' => 'trx-rls', 'TON' => 'gram-rls', 'LTC' => 'ltc-rls', 'DOGE' => 'doge-rls'];
 
     /** What the symbols end in, by the unit the market counts in. */
     private const RIAL = 'rls';
@@ -113,7 +113,7 @@ final class NobitexSource implements RateSource
     {
         $market = $markets[$symbol] ?? null;
         [$asset, $unit] = array_pad(explode('-', $symbol, 2), 2, '');
-        if (!is_array($market) || ($market['isClosed'] ?? true) !== false || $asset !== strtolower($currency->value)) {
+        if (!is_array($market) || ($market['isClosed'] ?? true) !== false || $asset !== strtolower($currency->unit())) {
             return null;
         }
         // bestBuy is the highest bid, bestSell the lowest ask.

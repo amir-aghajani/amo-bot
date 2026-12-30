@@ -35,7 +35,7 @@ open an issue; to build one of these, start at [Contributing](Contributing.md).
 - **More WireGuard panels.** WGDashboard and wg-easy are connected, and so are W-UI, Zagros, VPN-UI and Eylandoo, which
   have WireGuard beside other protocols ([Servers](Servers.md#the-connectors)); another with an HTTP API that sets each
   user's terms may already do as a «پنل سفارشی» ([Custom panel](Custom-Panel.md)).
-- **Crypto straight to the owner's wallet without a gateway** (USDT on TRON).
-- **Telegram Stars.**
+- **More coins and networks straight to the owner's wallet.** Tether and GRAM on TON, Tether and TRX on TRON, and Tether
+  on BNB Smart Chain are taken without a gateway ([Payment methods](Payment-Methods.md#straight-to-your-own-wallet)).
 
 A connector, a gateway or a database is a driver: one class and its registration ([Drivers](Drivers.md)).

@@ -262,10 +262,25 @@ Each gateway's own rules are on [Payment methods](Payment-Methods.md#every-onlin
   gateway names one — is held for support, never settled; an answer without the gateway's own fields is no answer, and
   is asked again.
 - **A webhook is believed only signed**, compared in constant time over the raw body or the sorted notice: Variza's,
-  which is its only word, and NOWPayments', which only names the payment the shop then asks about. One that nothing
-  signs (Rialit's) is never believed: it makes the shop ask about an unpaid payment, six times a minute at most.
-- **What a customer's return names is not believed** (BitPay.ir's transaction id): it is kept, five at most a payment,
-  and asked about; the answer counts only for that payment's sum and invoice. So is an id support types.
+  which is its only word, and NOWPayments' and Crypto Pay's, which only name the payment the shop then asks about. One
+  that nothing signs (Rialit's) is never believed: it makes the shop ask about an unpaid payment, six times a minute at
+  most.
+- **Telegram's word that Stars were paid is not believed either**, since an agent, who knows their bot's webhook secret,
+  could post one: the shop reads the bot's own list of transactions with its token, and delivers on that alone. What a
+  forged word can write in the log is bounded.
+- **What a customer's return names is not believed** (BitPay.ir's transaction id, PayStar's tracking code and card): it
+  is kept, five at most a payment, and asked about; the answer counts only for that payment's sum and invoice. So is an
+  id support types.
+- **A transaction's hash proves a transfer, never who made it.** Every transfer to an address is public, so anybody can
+  name one. A hash a customer or support gives for a payment straight on a blockchain therefore pays only by the rule
+  any transfer pays by: the payment's own exact amount — or its own comment, and no less than it asks —, made after the
+  payment was opened, no other payment's, and borne out by the network's authoritative source just then. One that fits
+  nobody's payment holds it for support, whose report says that the hash does not show the sender, and which payment
+  the same transfer held first.
+- **Shops that share a wallet share its record.** An amount is one payment's of all the shops of the installation, and
+  a transfer pays one payment of them all, by one conditional update. So that nobody uses up the amounts there are, a
+  customer has at most 20 unpaid at one wallet and a shop 3,000, over the two days each is kept; and a key refused,
+  blocked or used up stops the method it is of, never the others at the same wallet.
 - **Deposits told by a phone or by Rikhtam** are taken only with the shop's own key: ForApp's 32 random bytes, made anew
   from the panel at will, or the Rikhtam gateway's «کلید امنیتی», each kept encrypted. A deposit approves a card payment
   only when exactly one open payment asks its sum, and approves one at most.
@@ -298,6 +313,11 @@ Each gateway's own rules are on [Payment methods](Payment-Methods.md#every-onlin
   read. **Private and local addresses are not refused**, since panels live on them: whoever may add a server or start an
   import can have the shop call an address of its own network. That is the owner and the main bot's admins, never an
   agent.
+- **A node of one's own on BNB Smart Chain** is held closer: `https://` alone, no login in it. Its word helps decide
+  what was paid at a wallet the shops may share, so it is the main shop's alone: an agent's shop is offered no field
+  for it, a save that sends one is refused, and one kept on its method all the same is never asked. The provider's key
+  is in the address, so all of it is a secret: encrypted, never shown again, and masked, whole and in its parts, in
+  whatever the node or the HTTP client says.
 - **An answer is read to a size**: a panel's 64 MiB at most, less where PHP's `memory_limit` leaves less, a gateway's, IPPanel's and a rate source's 1 MiB, GitHub's release
   list 1 MiB, the sign-in providers' keys 256 KiB.
 - A server's SOCKS5 proxy carries that panel's requests alone.
@@ -349,6 +369,10 @@ Known limits, so nobody counts on more:
   tell that a client sold through one is the other's too
   ([one panel as two servers](Servers.md#one-panel-as-two-servers)).
 - **A leaked subscription link.** Whoever has it uses the service, until its customer takes «تغییر لینک».
+- **Who sent a coin.** The network shows a transfer and no name. A payment held for a transfer that is nobody's is
+  support's to judge, and a hash alone is no evidence that its bearer sent it.
+- **One wallet address in two installations.** Each keeps its own record of the amounts asked and the transfers spent,
+  so one transfer could be accepted in both. An address belongs in one installation, its agents' shops included.
 - **The mask on a panel's or a gateway's words** does not look for a panel's secret under four characters or a gateway's
   under eight, and does not find one the other side shortened or broke across lines. Words kept by a version before
   0.13.0 — an order's diagnosis, a move's or a gift's failure, a line of the log — stay as they were written; only the
@@ -387,6 +411,7 @@ For a contributor: a change that breaks one of these promises fails here. All ar
 | The report group: who may press, what is not posted | `Feature/CustomerCards/CardGuardTest`, `Feature/Security/GroupButtonsAcrossShopsTest`, `Feature/Security/ReportsKeepSecretsTest` (every report there is) |
 | Typed addresses, redirects, kept secrets | `Feature/Security/TypedAddressesTest`, `DatabaseSecretAddressTest`, `Unit/Http/OriginTest`, `LinkLocalTest`, `AnswerCapTest`, `Unit/Imports/Sources/DatabaseStagingTest` |
 | Backups and updates | `Feature/Backups/BackupsTest`, `Feature/Updates/UpdateApiTest`, `OneShopWorkAtATimeTest` |
-| Gateways' words | `Feature/GatewayAnswersLostTest`, `Feature/OnlinePaymentsTest`, and each gateway's own `…PaymentsTest` |
+| Gateways' and networks' words | `Feature/GatewayAnswersLostTest`, `Feature/OnlinePaymentsTest`, and each gateway's own `…PaymentsTest` (Telegram's of Stars: `Feature/StarsPaymentsTest`) |
+| A coin's transfer: whose it is, once, and what a hash may do | `Feature/ChainGatewayTest`, `Feature/ChainBookTest`, `Feature/BscOwnNodeTest`, and each network's own `…ChainPaymentsTest` |
 | Done once | `Feature/RequestsDoneOnceTest`, `Feature/PanelWritesOnceTest`, `Feature/LostAnswersTest`, `Feature/Store/StoreTwoAtOnceTest` |
 | Uploads | `Feature/CustomerPicturesTest`, `Feature/SameReceiptPictureTest`, `Feature/Tutorials/TutorialMediaApiTest` |

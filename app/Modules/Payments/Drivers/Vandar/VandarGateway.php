@@ -23,19 +23,20 @@ use Psr\Log\LoggerInterface;
  * since Vandar opens it only for a referrer on the gateway's domain (OnlineRequest::viaShop()); the bank's address may
  * be used once, as its v3 docs say and v4's do not deny (Contracts\SingleUsePage) —, then back to the shop's callback
  * address in their browser (`token` and `payment_status` in the query: only a reason to ask). What came of it is
- * transaction's word, asked as often as needed: 1 paid and awaiting the shop's verify — its amount held to the payment's
- * first, then confirmed by verify, which Vandar answers once —, 2 verified before (paid), 3 expired and 4 failed
- * (closed: the customer pays again on a new token), 0 not paid — yet, while its page takes money; closed after. Any
- * other refusal of the token (the way it may say one is not paid yet, which it does not write down) waits while its
- * page takes money and is never the payment's end after: the poll task's late hours decide. Vandar keeps a paid one for
- * the shop's verify VERIFY_MINUTES — counted from its send or from the customer reaching the bank's page, its docs say
- * both —, then gives the money back: the shop asks at the open page's pace until both have passed, and a margin
- * (`ask_until`, Tasks\OnlinePaymentsTask::ASK_UNTIL). Paid, its amount — the fee on top when the gateway has the
- * customer pay it — is held to the payment's (held for support otherwise, never verified for another); another factor
- * number is only logged, the token binding the payment. Its details kept on the payment (`payments.invoice`): the token,
- * the Rial it was sent for, the payment's id at Vandar (its factor number), the bank's page and `ask_until`. The token is
- * the payment's reference until it is paid, then Vandar's transId; its page — the shop's, leading on to the bank's — is
- * shown at the order's sum.
+ * transaction's word, asked as often as needed: 1 paid and awaiting the shop's verify — its amount held to the
+ * payment's first, then confirmed by verify, which Vandar answers once —, 2 verified before (paid), 3 expired and 4
+ * failed (closed: the customer pays again on a new token — or, after a 1 whose verify failed, held as money going back,
+ * as is one verify itself calls expired), 0 not paid — yet, while its page takes money; closed after. Any other refusal
+ * of the token (the way it may say one is not paid yet, which it does not write down) waits while its page takes money
+ * and is never the payment's end after: the poll task's late hours decide. Vandar keeps a paid one for the shop's
+ * verify VERIFY_MINUTES — counted from its send or from the customer reaching the bank's page, its docs say both —,
+ * then gives the money back: the shop asks at the open page's pace until both have passed, and a margin (`ask_until`,
+ * Tasks\OnlinePaymentsTask::ASK_UNTIL). Paid, its amount — the fee on top when the gateway has the customer pay it — is
+ * held to the payment's (held for support otherwise, never verified for another); another factor number is only logged,
+ * the token binding the payment. Its details kept on the payment (`payments.invoice`): the token, the Rial it was sent
+ * for, the payment's id at Vandar (its factor number), the bank's page and `ask_until`. The token is the payment's
+ * reference until it is paid, then Vandar's transId; its page — the shop's, leading on to the bank's — is shown at the
+ * order's sum.
  */
 final class VandarGateway implements SingleUsePage
 {
@@ -132,10 +133,10 @@ final class VandarGateway implements SingleUsePage
         // A server's error is no word of the payment, whatever its body says.
         if ($status < 500 && GatewayHttp::code($answer['status'] ?? null) === self::DONE) {
             return match (GatewayHttp::code($answer['code'] ?? null)) {
-                self::AWAITING => $this->verify($payment, $token, $rial, $status, $answer),
+                self::AWAITING => self::confirming(fn(): OnlineVerdict => $this->verify($payment, $token, $rial, $status, $answer)),
                 self::VERIFIED_BEFORE => $this->paid($payment, $token, $rial, $status, $answer),
                 // The customer pays again on a new token: Vandar's page opens once.
-                self::EXPIRED, self::FAILED => OnlineVerdict::closed(),
+                self::EXPIRED, self::FAILED => self::wentBack($payment, self::refusal("said token {$token} was paid, and never verified it: its money goes back to the payer", $status, $answer)),
                 self::WRONG => self::whilePageOpen($payment),
                 default => throw new GatewayUnavailableException(self::refusal("did not say what came of token {$token}", $status, $answer)),
             };
@@ -153,9 +154,9 @@ final class VandarGateway implements SingleUsePage
     /**
      * Paid and awaiting the shop's word: its amount held to the payment's first (short(): held unverified — verify is
      * answered once, and money it confirms Vandar never gives back), then confirmed by verify — so one verified before (2)
-     * is paid on what transaction said, and one past Vandar's window (3) closed: its money goes back to the customer.
-     * Anything else (it said the result was given before — of a payment verified, or failed) is asked again later:
-     * transaction says which.
+     * is paid on what transaction said, and one past Vandar's window (3) is held: its money came in, by transaction's own
+     * word, and goes back to the customer. Anything else (it said the result was given before — of a payment verified, or
+     * failed) is asked again later: transaction says which.
      *
      * @param array<string, mixed> $transaction transaction's answer
      */
@@ -169,7 +170,7 @@ final class VandarGateway implements SingleUsePage
             // What verify leaves out, transaction said.
             self::DONE => $this->paid($payment, $token, $rial, $status, $answer + $transaction),
             self::VERIFIED_BEFORE => $this->paid($payment, $token, $rial, $status, $transaction),
-            self::EXPIRED => OnlineVerdict::closed(),
+            self::EXPIRED => throw new GatewayUnavailableException(self::refusal("would not verify token {$token}, its time to be verified over: it was paid, and its money goes back to the payer", $status, $answer), held: true, unverified: UnverifiedHold::MoneyBack),
             default => throw new GatewayUnavailableException(self::refusal("would not verify token {$token} it said awaited the shop's verify", $status, $answer)),
         };
     }

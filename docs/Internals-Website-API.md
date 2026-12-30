@@ -188,8 +188,27 @@ a replay of its key too.
   it did ask, off its own columns. What has no usable rate is refused in `SellingCurrencies`' words, under the field the
   site acts on ([Store API: buying](Store-API-Buying.md#prices-in-another-currency)).
 - **Online payments** (`CustomerOnlinePayments`): a checkout answers the gateway's page as `link`, and
-  `POST /payments/{id}/check` asks the gateway through `OnlinePayments::check()`, the one way any door asks. A payment held
-  for support is a 422, and its order shows no `link`; its `note` is the customer's words, never the shop's to support.
+  `POST /payments/{id}/check` asks the gateway through `OnlinePayments::checkAsked()`, which every door's customer asks
+  by. A payment held for support is a 422, and its order shows no `link`; its `note` is the customer's words, never the
+  shop's to support.
+  - **A coin sent straight on a blockchain**: `link.coin` is `CoinTransfers::present()` with the wallet's link and
+    `Support\QrSvg`'s picture of the address alone. `POST /payments/{id}/transaction` keeps the hash its payer gives and
+    asks with it (`CoinTransfers::name()`, the one rule of the bot, the website and the mini app): it is believed no more
+    than a gateway's return, only looked up. Its 503 while the network is silent says in `kept`
+    (`DomainRuleException::facts()`) whether the hash was kept. It counts among the customer's `CHECKS` a minute and the payment's own
+    `CoinTransfers::TRIES`.
+  - **Money in** (`OnlinePayments::awaitsMoney()`) is the payment's `money_in`; `money_short` beside it says that a
+    transfer is final and less than the sum (`OnlinePayments::cameShort()`). `OrderPresenter::openLink()` then hides a
+    coin's address and amount, which must not be sent to twice, but where the whole sum is still to be sent after a
+    transfer of less (`OnlinePayments::sendsWhole()`), and a gateway's page, but where it takes the rest of a sum paid in
+    part (`OnlinePayments::takesRest()`: a gateway that is a `Contracts\TakesRest`). It hides
+    a page that opens once, and one of a coin sent straight on a blockchain, too, while the order waits for another of
+    its payments (`OnlinePayments::awaitedBeside()`): one held for support, or one of the same method with money in that
+    did not come short. A checkout that would show again what may not be shown
+    is `PaymentConfirmingException`, a 422 on `status`.
+  - **A gateway that cannot be asked** is a 503 in `CheckoutRefusedException`'s words, picked by what is known of the
+    payment: `unreachable()` (its network's, one with money in, the rest of a sum, the whole sum still to be sent after a
+    transfer of less), `moved()` and `hashUnasked()`. The status is the same for all; a client goes by the payment's own fields, and of a hash by `kept`.
 - **Receipts** (`CustomerReceipts`) auto-approve as the bot's do only when the account behind them is a Telegram account
   (`Payment::selfApproving()`): one only an email or a number vouches for may be a minute old.
 

@@ -275,7 +275,7 @@ final class NextPayPaymentsTest extends HttpTestCase
             $this->service(Checkout::class)->pay($this->customer, $this->method, OrderType::WalletTopUp, '50000', static fn(?OrderKey $key): Order => $order);
             self::fail('paid again');
         } catch (PaymentHeldException $e) {
-            self::assertTrue($e->moneyBack);
+            self::assertSame($payment->id, $e->payment->id);
             self::assertSame(sprintf(PaymentHeldException::MONEY_BACK, $payment->order_id), $e->getMessage());
         }
     }

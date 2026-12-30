@@ -16,7 +16,7 @@ enum NoticeType: string
     /** An online payment came in after its order had closed: its money went to the wallet. */
     case PaymentCredited = 'payment_credited';
 
-    /** An online payment reached the shop after its order had closed, with an answer support must look at: held for support. */
+    /** An online payment is held for support by the shop's own ask, its order open or closed: said once, to a customer who was not there to read it. */
     case PaymentHeld = 'payment_held';
 
     /** Support refused the receipt, with their reason. */

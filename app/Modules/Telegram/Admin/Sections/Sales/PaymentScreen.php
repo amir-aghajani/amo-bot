@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
 use App\Modules\Metering\MeteredGates;
+use App\Modules\Payments\Enums\MoneyPlace;
 use App\Modules\Payments\Services\Receipts;
 use App\Modules\Rates\Enums\Currency;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
@@ -25,7 +26,9 @@ use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\Reports\ShopReports;
 use App\Support\Money;
+use App\Support\Text;
 
 /**
  * One payment (the panel's review dialog, GET /payments/{id}): its receipt — the screen is the picture, its card the
@@ -78,6 +81,18 @@ final class PaymentScreen extends BaseScreen
     /** The longest note or reason the card carries (a caption holds 1000 characters, the receipt's facts beside it). */
     private const NOTE_MOST = 200;
 
+    /** Beside the status of a payment with money in that is not settled yet (`money_in`), the panel's words too. */
+    private const MONEY_IN = 'پول رسیده و هنوز نهایی نشده است';
+
+    /** MONEY_IN of what is final and less than the sum (`money_short`). */
+    private const MONEY_SHORT = 'واریزی کمتر از مبلغ پرداخت رسیده است';
+
+    /** The answer of an ask that found it so: waiting completes nothing. */
+    private const CAME_SHORT = 'واریزی برای این پرداخت رسیده که از مبلغ آن کمتر است و واریزها جمع نمی‌شوند؛ اگر مشتری تا پایان مهلت کل مبلغ را یک‌جا بفرستد خودکار تایید می‌شود، وگرنه پرداخت برای بررسی شما نگه داشته می‌شود';
+
+    /** The most transfers a held payment's card says (`held_transfers`), the latest: each a hash to look up. */
+    private const TRANSFERS_MOST = 5;
+
     /** What approving brings, by what the payment paid for: how the button says it, and the word once done. */
     private const BRINGS = [
         'purchase' => ['تحویل', 'تحویل داده شد'],
@@ -99,16 +114,25 @@ final class PaymentScreen extends BaseScreen
     private const CANCELLING = 'این پرداخت لغو می‌شود؛ سفارشش هم لغو می‌شود و مشتری خبردار می‌شود، مگر رسید پرداخت دیگری از همین سفارش در انتظار بررسی باشد.';
 
     /**
-     * «لغو پرداخت» on an online payment held for support after its order had closed (settlesHeld()), asked first: support's
-     * word that they settled it — nothing is cancelled, nobody is told.
+     * Before CANCELLING, of a payment held for support: a cancel ends it, and nothing gives its customer their due after.
+     * %s: where they look first.
      */
-    private const SETTLING_HELD = 'سفارش این پرداخت پیش‌تر بسته شده است؛ با این کار چیزی لغو یا جابه‌جا نمی‌شود و پیامی برای مشتری نمی‌رود: فقط نام شما و توضیحتان روی پرداخت ثبت می‌شود و از فهرست «نگه داشته شده» بیرون می‌رود. پیش از آن، پرداخت را در پنل درگاه بررسی کنید و حق مشتری را دستی بدهید (کیف پول یا سفارش دستی).';
+    private const CANCELLING_HELD = 'این پرداخت برای بررسی شما نگه داشته شده است: آن را در %s بررسی کنید و فقط اگر پول آن پیش شماست و مال همین مشتری است، پیش از لغو حقش را دستی بدهید (کیف پول یا سفارش دستی).';
+
+    /**
+     * «لغو پرداخت» on an online payment held for support after its order had closed (settlesHeld()), asked first: support's
+     * word that they settled it — nothing is cancelled, nobody is told. %s: where they look first.
+     */
+    private const SETTLING_HELD = 'سفارش این پرداخت پیش‌تر بسته شده است؛ با این کار چیزی لغو یا جابه‌جا نمی‌شود و پیامی برای مشتری نمی‌رود: فقط نام شما و توضیحتان روی پرداخت ثبت می‌شود و از فهرست «نگه داشته شده» بیرون می‌رود. پیش از آن، پرداخت را در %s بررسی کنید؛ فقط اگر پول آن پیش شماست و مال همین مشتری است، حقش را دستی بدهید (کیف پول یا سفارش دستی).';
 
     /** What rejecting does, as the panel's bulk dismissal says it of each receipt. */
     private const REJECTING = 'پرداخت ناموفق می‌شود و سفارشش باز می‌ماند تا مشتری دوباره بپردازد یا خودش منقضی شود. مشتری در تلگرام یا با ایمیل خبردار می‌شود.';
 
     /** «ثبت شماره تراکنش»'s hint (%d: the payment, its invoice number at the gateway), the panel's TransactionForm's words. */
     private const TRANSACTION = 'پرداختی را در پنل درگاه پیدا کنید که شماره فاکتورش %d است و شماره تراکنش آن را بفرستید؛ فروشگاه با آن از درگاه می‌پرسد و اگر پرداخت شده باشد، آن را تایید می‌کند.';
+
+    /** «ثبت هش تراکنش»'s hint, for a payment made straight on a blockchain: the panel's TransactionForm's words. */
+    private const HASH = 'هش (TxID) تراکنش مشتری یا لینک آن را بفرستید؛ فروشگاه آن را در شبکه پیدا می‌کند و اگر دقیقا واریز همین پرداخت باشد، آن را تایید می‌کند. اگر مقدار آن فرق داشته باشد، پرداخت همان لحظه برای بررسی پشتیبانی نگه داشته می‌شود و دیگر استعلام یا هش دیگری نمی‌پذیرد؛ پس فقط هشی را بفرستید که از آن مطمئن هستید. هش فقط نشان می‌دهد واریزی انجام شده است، نه اینکه چه کسی آن را فرستاده است.';
 
     public function show(Admin $admin, array $args): View
     {
@@ -147,6 +171,10 @@ final class PaymentScreen extends BaseScreen
             case 'ck':
                 return $this->asked($admin, $admin->api->post("/payments/{$id}/check"));
             case 'tx':
+                if (self::onChain(self::payment($admin, $id))) {
+                    return $admin->ask(new Prompt('هش تراکنش', self::ID, 'tx', [$id], Fmt::e(self::HASH), Button::to(Words::CANCEL, self::ID, 'show', $id)));
+                }
+
                 return $admin->ask((new Prompt('شماره تراکنش', self::ID, 'tx', [$id], Fmt::e(sprintf(self::TRANSACTION, $id)), Button::to(Words::CANCEL, self::ID, 'show', $id)))
                     ->example('25000'));
             case 'no':
@@ -177,7 +205,7 @@ final class PaymentScreen extends BaseScreen
 
                 return $seen === self::SETTLES
                     ? $admin->ask((new Prompt('توضیح', self::ID, 'cxn', [$id, $seen], 'روی پرداخت ثبت می‌شود و مشتری آن را کنار پرداخت در حسابش می‌بیند؛ پیامی برایش فرستاده نمی‌شود.'))
-                        ->example('در درگاه بررسی شد و مبلغ به کیف پول برگشت')
+                        ->example('بررسی شد و مبلغ به کیف پول برگشت')
                         ->limits(Sales::NOTE_LIMIT))
                     : $admin->ask((new Prompt('توضیح برای مشتری', self::ID, 'cxn', [$id, $seen], 'مشتری این متن را با خبر لغو می‌بیند.'))
                         ->example('سفارش تکراری بود')
@@ -282,6 +310,37 @@ final class PaymentScreen extends BaseScreen
     }
 
     /**
+     * Whether the payment was made straight on a blockchain: it has no gateway to speak of, its network is what is asked.
+     *
+     * @param array<string, mixed> $payment
+     */
+    private static function onChain(array $payment): bool
+    {
+        return Json::part($payment, 'coin') !== [];
+    }
+
+    /**
+     * Who says what came of the payment, in a word (`money_teller`, Payments\Enums\MoneyPlace): its gateway, its network,
+     * or Telegram.
+     *
+     * @param array<string, mixed> $payment
+     */
+    private static function teller(array $payment): string
+    {
+        return Json::text($payment, 'money_teller') ?? MoneyPlace::Panel->teller();
+    }
+
+    /**
+     * Whether that is a gateway, with a page of its own: neither a blockchain nor Telegram.
+     *
+     * @param array<string, mixed> $payment
+     */
+    private static function hasGateway(array $payment): bool
+    {
+        return self::teller($payment) === MoneyPlace::Panel->teller();
+    }
+
+    /**
      * Whether «لغو پرداخت» on the payment is support's word on an online payment held after its order had closed
      * (Payments\Services\PaymentService::cancel()) — cancelled already, held, and still to be settled — not a cancellation.
      *
@@ -334,11 +393,16 @@ final class PaymentScreen extends BaseScreen
         $id = (int) ($payment['id'] ?? 0);
         $seen = (string) Json::text($payment, 'status');
         $settles = self::settlesHeld($payment);
+        $place = Json::text($payment, 'money_place') ?? MoneyPlace::Panel->name();
 
         return Sales::choose(
             $admin,
             'پرداخت ' . Fmt::id($id) . ($settles ? ' تسویه‌شده ثبت شود؟' : ' لغو شود؟'),
-            Fmt::e($settles ? self::SETTLING_HELD : self::CANCELLING),
+            Fmt::e(match (true) {
+                $settles => sprintf(self::SETTLING_HELD, $place),
+                Json::on($payment, 'held') => sprintf(self::CANCELLING_HELD, $place) . "\n\n" . self::CANCELLING,
+                default => self::CANCELLING,
+            }),
             true,
             Button::to(Sales::WITH_NOTE, self::ID, 'cxn', $id, $seen),
             Button::to(Sales::WITHOUT_NOTE, self::ID, 'cxg', $id, $seen),
@@ -734,22 +798,28 @@ final class PaymentScreen extends BaseScreen
     /**
      * What the gateway said when asked: paid — into its order, or into the wallet, why said with it (the payment's own
      * note: its order closed meanwhile; a renewal it paid not delivered, said as an approval's is, never ✅) —, still
-     * waiting, or its page closed; or that it could not be asked at all (`$asked` false: it answers only with what the
-     * customer's return names, and none came — the panel's «ثبت شماره تراکنش» gives it one).
+     * waiting — with nothing in, or with money in that is not settled yet (`money_in`), which is never "not paid", or is
+     * less than the sum (`money_short`), which no waiting completes —, or its page closed; or that it could not be asked
+     * at all (`$asked` false: it answers only with what the customer's return names, and none came — the panel's «ثبت
+     * شماره تراکنش» gives it one). Of a payment made straight on a blockchain it is its network's word, of one in Telegram
+     * Stars Telegram's (teller()).
      *
      * @param array<string, mixed> $payment
      */
     private function checked(Admin $admin, array $payment, string $state, bool $asked = true): void
     {
         $number = 'پرداخت ' . Fmt::id((int) ($payment['id'] ?? 0)) . ' ';
+        $onChain = self::onChain($payment);
+        $teller = self::teller($payment);
+        $where = 'در ' . $teller;
         if ($state === 'paid' && Sales::landedInWallet($payment)) {
-            $admin->alert($number . 'در درگاه پرداخت شده بود ولی تمدید انجام نشد: ' . Sales::whyInWallet($payment));
+            $admin->alert($number . $where . ' پرداخت شده بود ولی تمدید انجام نشد: ' . Sales::whyInWallet($payment));
 
             return;
         }
         if ($state === 'paid' && Json::on($payment, 'to_wallet')) {
             // Past what a toast holds: atop the screen, whole, when it does not fit a popup.
-            $admin->alert('✅ ' . $number . 'در درگاه پرداخت شده بود؛ ' . (Json::text($payment, 'description') ?? 'مبلغ به کیف پول مشتری رفت'));
+            $admin->alert('✅ ' . $number . $where . ' پرداخت شده بود؛ ' . (Json::text($payment, 'description') ?? 'مبلغ به کیف پول مشتری رفت'));
 
             return;
         }
@@ -764,10 +834,24 @@ final class PaymentScreen extends BaseScreen
 
             return;
         }
+        if ($state === 'waiting' && Json::on($payment, 'money_short')) {
+            $admin->alert(self::CAME_SHORT);
+
+            return;
+        }
+        if ($state === 'waiting' && Json::on($payment, 'money_in')) {
+            $admin->alert('⏳ ' . $number . ($onChain ? 'در شبکه پیدا شد' : 'به ' . $teller . ' رسیده است') . ' ولی هنوز نهایی نیست؛ تا نهایی شدن آن صبر کنید و چند دقیقه بعد دوباره استعلام بگیرید');
+
+            return;
+        }
         $admin->notice(match ($state) {
-            'paid' => '✅ ' . $number . 'در درگاه پرداخت شده بود؛ تایید شد و ' . self::brings($payment)[1],
-            'waiting' => 'ℹ️ ' . $number . 'هنوز در درگاه پرداخت نشده است',
-            default => '⚠️ ' . $number . 'در درگاه پرداخت نشد و مهلت صفحه پرداخت تمام شده است',
+            'paid' => '✅ ' . $number . $where . ' پرداخت شده بود؛ تایید شد و ' . self::brings($payment)[1],
+            'waiting' => 'ℹ️ ' . $number . 'هنوز ' . $where . ($onChain ? ' پیدا نشده است' : ' پرداخت نشده است'),
+            default => '⚠️ ' . $number . $where . match (true) {
+                $onChain => ' پیدا نشد و مهلت آن تمام شده است',
+                self::hasGateway($payment) => ' پرداخت نشد و مهلت صفحه پرداخت تمام شده است',
+                default => ' پرداخت نشد و مهلت آن تمام شده است',
+            },
         });
     }
 
@@ -870,7 +954,8 @@ final class PaymentScreen extends BaseScreen
     /**
      * A payment asked of its gateway in another currency than Toman (NOWPayments' dollars), as its card says it: that sum
      * and the Toman a unit it was converted at (or what its exact price was worth at), and what it was worth in Toman —
-     * never more than its amount; none for a payment in Toman.
+     * never more than its amount; none for a payment in Toman. Held for support, that worth is said to be of the day it was
+     * opened: what came late is given at today's (PaymentService::NOTE_HELD_CAME_LATE, beside it).
      *
      * @param array<string, mixed> $payment
      * @return array<string, string>
@@ -886,20 +971,45 @@ final class PaymentScreen extends BaseScreen
         return [
             'مبلغ ارزی' => Currencies::amount(Json::text($payment, 'currency_amount'), $currency)
                 . ($rate === null ? '' : ' · هر ' . Fmt::e($currency->title()) . ' ' . Currencies::rate($rate)),
-            'ارزش به تومان' => Fmt::money(Json::text($payment, 'worth') ?? Json::text($payment, 'amount')),
+            (Json::on($payment, 'held') ? 'ارزش هنگام باز شدن' : 'ارزش به تومان') => Fmt::money(Json::text($payment, 'worth') ?? Json::text($payment, 'amount')),
         ];
     }
 
     /**
-     * The currency other than Toman the payment was asked in, with its sum there; null for one in Toman.
+     * What a payment made straight on a blockchain asked its customer to send, as its card says it: the exact amount that
+     * had to arrive (a little over the order's sum in the coin), the network, the address and the comment — what support
+     * looks the transfer up by; none for any other payment.
+     *
+     * @param array<string, mixed> $payment
+     * @return array<string, string|null>
+     */
+    private static function coin(array $payment): array
+    {
+        $coin = Json::part($payment, 'coin');
+        if ($coin === []) {
+            return [];
+        }
+        $memo = Json::text($coin, 'memo');
+
+        return [
+            'مقدار دقیق' => Fmt::code((string) Json::text($coin, 'amount')),
+            'شبکه' => Fmt::ltr(Json::text($coin, 'network')),
+            'آدرس' => Fmt::code((string) Json::text($coin, 'address')),
+            'کامنت' => $memo === null ? null : Fmt::code($memo),
+        ];
+    }
+
+    /**
+     * The currency other than Toman the payment was asked in, with its sum there; null for one in Toman. Any currency, not
+     * the catalog's alone (Currencies::of()): a payment may be in Telegram Stars.
      *
      * @param array<string, mixed> $payment
      */
     private static function foreign(array $payment): ?Currency
     {
-        $currency = Currencies::of(Json::text($payment, 'currency'));
+        $currency = Currency::tryFrom(Json::text($payment, 'currency') ?? '');
 
-        return $currency->isBase() || Json::text($payment, 'currency_amount') === null ? null : $currency;
+        return $currency === null || $currency->isBase() || Json::text($payment, 'currency_amount') === null ? null : $currency;
     }
 
     /**
@@ -1029,7 +1139,8 @@ final class PaymentScreen extends BaseScreen
     private static function noReceipt(array $payment): string
     {
         return match (true) {
-            ($payment['kind'] ?? '') === 'online' => 'پرداخت آنلاین در صفحه درگاه؛ رسیدی در کار نیست و نتیجه‌اش را درگاه می‌گوید',
+            self::onChain($payment) => 'پرداخت مستقیم در شبکه؛ رسیدی در کار نیست و فروشگاه واریز را خودش در شبکه پیدا می‌کند',
+            ($payment['kind'] ?? '') === 'online' => 'پرداخت آنلاین در ' . (self::hasGateway($payment) ? 'صفحه درگاه' : self::teller($payment)) . '؛ رسیدی در کار نیست و نتیجه‌اش را ' . self::teller($payment) . ' می‌گوید',
             ($payment['status'] ?? '') === 'pending' => 'مشتری هنوز رسیدی نفرستاده است',
             default => 'این پرداخت رسیدی ندارد',
         };
@@ -1044,6 +1155,42 @@ final class PaymentScreen extends BaseScreen
         return ($admin->state(self::ID)[self::WALK] ?? null) === $id || CustomerRowsScreen::from($admin, self::ID, $id, PaymentsScreen::ID);
     }
 
+    /**
+     * The hashes or transaction numbers named on an unpaid online payment (`named_transactions`), each to copy; null for
+     * none. Once it is paid, its reference is the one that counts.
+     *
+     * @param array<string, mixed> $payment
+     */
+    private static function named(array $payment): ?string
+    {
+        $named = in_array(Json::text($payment, 'status'), ['paid', 'refunded'], true) ? [] : array_filter((array) ($payment['named_transactions'] ?? []), is_string(...));
+
+        return $named === [] ? null : implode('، ', array_map(Fmt::code(...), $named));
+    }
+
+    /**
+     * What came on the blockchain that a held payment is about (`held_transfers`), the latest TRANSFERS_MOST, a few lines
+     * each (HTML): how much, when and its hash — and that its money is to be given once, when it held another payment first.
+     *
+     * @param array<string, mixed> $payment
+     * @return list<string>
+     */
+    private static function came(array $payment): array
+    {
+        $transfers = Json::rows($payment, 'held_transfers');
+        $lines = count($transfers) > self::TRANSFERS_MOST ? [Fmt::number(count($transfers) - self::TRANSFERS_MOST) . ' واریز پیش از این‌ها هم رسیده است.'] : [];
+        foreach (array_slice($transfers, -self::TRANSFERS_MOST) as $transfer) {
+            $currency = (string) Json::text($transfer, 'currency');
+            $lines[] = '• ' . Fmt::code((string) Json::text($transfer, 'amount')) . ' ' . Text::isolated(Currency::tryFrom($currency)?->unit() ?? $currency) . ' · ' . Fmt::date((string) Json::text($transfer, 'at'), true);
+            $lines[] = Fmt::code((string) Json::text($transfer, 'transaction'));
+            if (is_int($transfer['held_first'] ?? null)) {
+                $lines[] = sprintf(ShopReports::HELD_FIRST, $transfer['held_first']);
+            }
+        }
+
+        return $lines;
+    }
+
     /** @param array<string, mixed> $payment */
     private function view(Admin $admin, array $payment): View
     {
@@ -1053,6 +1200,8 @@ final class PaymentScreen extends BaseScreen
         $receipt = Json::part($payment, 'receipt');
         $held = Json::on($payment, 'held');
         $online = ($payment['kind'] ?? '') === 'online';
+        $onChain = self::onChain($payment);
+        $teller = self::teller($payment);
         $reviewer = Json::text($payment, 'reviewer');
         $brings = Sales::brings($order);
         $description = Json::text($payment, 'description');
@@ -1074,30 +1223,39 @@ final class PaymentScreen extends BaseScreen
             'وضعیت' => Fmt::e(Sales::word(Sales::paymentStatuses(), $status))
                 . (Json::on($payment, 'auto_approved') ? ' · خودکار، بعد از مهلت بررسی' : '')
                 . ($held ? ' · ' . Sales::HELD : '')
+                . (Json::on($payment, 'money_in') ? ' · ' . (Json::on($payment, 'money_short') ? self::MONEY_SHORT : self::MONEY_IN) : '')
                 . ($reviewer !== null && !Json::on($payment, 'auto_approved') ? ' · ' . Sales::reviewer($reviewer, Json::text($payment, 'reviewer_name')) : ''),
             'مبلغ' => '<b>' . Fmt::money(Json::text($payment, 'amount')) . '</b>',
             // Asked of its gateway in another currency: that sum and its rate, and what it was worth — what a refund, a
             // credit to the wallet, cashback and commission count.
             ...self::inCurrency($payment),
+            ...self::coin($payment),
             'تخفیف' => Sales::discounts($order),
             ...Sales::customerFacts(Json::part($payment, 'user')),
             'بابت' => Fmt::e(implode(' · ', array_filter([Sales::orderType($order['type'] ?? ''), $brings[1] ?? null, Json::text($order, 'plan') === null ? null : Sales::planMoved(Json::text($order, 'plan_was'), (string) Json::text($order, 'plan')), Json::text($order, 'server') === null ? null : Fmt::name(Json::text($order, 'server'))]))),
             Sales::GIFT_OF => is_int($order['gift_of'] ?? null) ? 'سفارش ' . Fmt::id($order['gift_of']) : null,
             Sales::REPLACED_BY => $replacedBy !== null ? Sales::replacedBy($replacedBy, (string) ($order['status'] ?? '')) : null,
             'روش' => Fmt::e((string) ($payment['method'] ?? '')) . (Json::text($payment, 'summary') !== null ? ' · ' . PaymentWords::summary((string) Json::text($payment, 'summary')) : '')
-                . ($online && Json::text($payment, 'gateway_label') !== null ? ' · درگاه ' . Fmt::e((string) Json::text($payment, 'gateway_label')) : ''),
-            ($online ? 'شناسه در درگاه' : 'مرجع') => Json::text($payment, 'reference') !== null ? Fmt::code(Json::text($payment, 'reference')) : null,
-            'مهلت پرداخت در درگاه' => $status === 'pending' && !$held && $expires !== null ? Fmt::date($expires, true) . ' (' . Sales::left($expires) . ')' : null,
+                . ($online && Json::text($payment, 'gateway_label') !== null ? (self::hasGateway($payment) ? ' · درگاه ' : ' · ') . Fmt::e((string) Json::text($payment, 'gateway_label')) : ''),
+            // On a blockchain, the transfer that paid it.
+            ($onChain ? 'هش تراکنش' : ($online ? 'شناسه در ' . $teller : 'مرجع')) => Json::text($payment, 'reference') !== null ? Fmt::code(Json::text($payment, 'reference')) : null,
+            ($onChain ? 'هش ثبت‌شده' : 'شماره تراکنش ثبت‌شده') => self::named($payment),
+            (self::hasGateway($payment) ? 'مهلت پرداخت در درگاه' : 'مهلت پرداخت') => $status === 'pending' && !$held && $expires !== null ? Fmt::date($expires, true) . ' (' . Sales::left($expires) . ')' : null,
             'آخرین استعلام' => Sales::when($payment, 'checked_at'),
             'ثبت' => $created,
             // The receipt sent with the payment: its moment said once.
             'رسید' => $sent !== null && $sent !== $created ? $sent : null,
             'پرداخت' => Sales::when($payment, 'paid_at'),
-            'بررسی پشتیبانی' => $held ? $note($description) : null,
+            // Whole: an online payment has no picture its card would be the caption of.
+            'بررسی پشتیبانی' => $held && $description !== null ? Fmt::e($description) : null,
             'دلیل' => !$held && in_array($status, ['failed', 'cancelled'], true) ? $note($description) : null,
             'کیف پول' => Json::on($payment, 'to_wallet') ? $note($description) : null,
             'توضیح بازپرداخت' => $note(Json::text($payment, 'refund_note')),
         ]);
+        $came = self::came($payment);
+        if ($came !== []) {
+            $view->section('📦 آنچه رسیده است')->lines(...$came);
+        }
         if (Json::text($receipt, 'note') !== null) {
             $view->section(Sales::CHAT . ' پیام مشتری')->line('<i>' . $note(Json::text($receipt, 'note')) . '</i>');
         }
@@ -1154,8 +1312,8 @@ final class PaymentScreen extends BaseScreen
             $admin->remember(self::ID, [self::REMINDER_KEY => ['id' => $id, 'nonce' => bin2hex(random_bytes(8))]]);
         }
         $view->tiles(
-            Json::on($actions, 'check') ? Button::to(Sales::CHECK . ' استعلام از درگاه', self::ID, 'ck', $id)->primary() : null,
-            Json::on($actions, 'transaction') ? Button::to(Sales::TRANSACTION . ' ثبت شماره تراکنش', self::ID, 'tx', $id) : null,
+            Json::on($actions, 'check') ? Button::to(Sales::CHECK . ' استعلام از ' . $teller, self::ID, 'ck', $id)->primary() : null,
+            Json::on($actions, 'transaction') ? Button::to(Sales::TRANSACTION . ($onChain ? ' ثبت هش تراکنش' : ' ثبت شماره تراکنش'), self::ID, 'tx', $id) : null,
             Json::on($actions, 'retry') ? Button::to(Sales::RETRY . ' تلاش دوباره برای تحویل', self::ID, 'rt', $id)->primary() : null,
             !$own && Json::on($actions, 'rikhtam') ? Button::to(Sales::ATTACH . ' پیوست واریز ریختم', self::ID, 'bg', $id) : null,
             Json::on($actions, 'remind') ? Button::to(Sales::REMIND . ' یادآوری به مشتری', self::ID, 'rm', $id, self::reminders($admin, $id)) : null,

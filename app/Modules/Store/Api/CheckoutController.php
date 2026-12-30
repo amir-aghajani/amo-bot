@@ -27,6 +27,7 @@ use App\Modules\Store\Services\CustomerReceipts;
 use App\Modules\Store\Services\CustomerSubscriptions;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Support\Input;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -246,6 +247,24 @@ final class CheckoutController extends ApiController
     public function check(Request $request, Response $response, array $args): Response
     {
         return $this->json($response, ['check' => $this->online->check(Customer::of($request)->user, $this->routeId($args))]);
+    }
+
+    /**
+     * POST /payments/{id}/transaction — {transaction}: the hash of the transfer the customer made for a payment made
+     * straight on a blockchain, kept on it and asked about now; answered as check() is.
+     *
+     * @param array<string, string> $args
+     * @throws ModelNotFoundException 404: no payment of theirs
+     * @throws ValidationException 422 on `transaction`: not a hash; on `status`: the payment takes none
+     * @throws PaymentHeldException 422 on `status`: held for support
+     * @throws TooManyAttemptsException 429
+     * @throws CheckoutRefusedException 503: its network could not be asked
+     */
+    public function transaction(Request $request, Response $response, array $args): Response
+    {
+        $typed = Input::text($this->input($request), 'transaction');
+
+        return $this->json($response, ['check' => $this->online->transaction(Customer::of($request)->user, $this->routeId($args), $typed)]);
     }
 
     /**

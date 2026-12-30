@@ -26,6 +26,21 @@ final class DecimalTest extends TestCase
         self::assertSame('99999999999999999999', Decimal::of('99999999999999999999'), 'a big integer kept as text');
     }
 
+    /** php.ini's `serialize_precision` is the host's: 17 writes a float's noise into JSON, 5 cuts its digits off. */
+    public function testAJsonNumberIsReadAlikeWhateverTheHostsSerializePrecision(): void
+    {
+        $host = (string) ini_get('serialize_precision');
+        try {
+            foreach (['17', '5', '-1'] as $precision) {
+                ini_set('serialize_precision', $precision);
+                self::assertSame(['8.03', '0.27047', '46770.5', '0.00001', '123456.789'], array_map(Decimal::of(...), [8.03, 0.27047, 46770.5, 1.0E-5, 123456.789]), $precision);
+                self::assertSame($precision, ini_get('serialize_precision'), 'left as the host has it');
+            }
+        } finally {
+            ini_set('serialize_precision', $host);
+        }
+    }
+
     public function testWhatIsNoPositivePriceIsNone(): void
     {
         foreach (['-', '', ' 5', '5 ', '5,000', '-5', '+5', '1e5', '0x1A', '.5', '5.', '0', '0.000', 'NaN', '۵'] as $text) {

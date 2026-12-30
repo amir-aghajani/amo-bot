@@ -226,7 +226,7 @@ final class RateSettings
             'agreement' => self::percent($sent['agreement'] ?? null, self::AGREEMENT_BOUNDS),
         ], static fn(string|int|false|null $read): bool => $read !== false && $read !== null);
         foreach (self::map($sent['currencies'] ?? []) as $code => $changes) {
-            $currency = Currency::tryFrom((string) $code);
+            $currency = Currency::listed((string) $code);
             if ($currency === null || $currency->isBase() || !is_array($changes)) {
                 continue;
             }
@@ -281,7 +281,7 @@ final class RateSettings
 
         $currencies = $before->currencies;
         foreach (self::map($input['currencies'] ?? []) as $code => $changes) {
-            $currency = Currency::tryFrom((string) $code);
+            $currency = Currency::listed((string) $code);
             if ($currency === null || $currency->isBase() || !is_array($changes)) {
                 $errors["currencies.{$code}"] = ["ارز {$code} در فهرست ارزها نیست."];
 

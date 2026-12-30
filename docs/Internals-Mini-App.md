@@ -34,7 +34,7 @@ resources/panel/
     app.tsx          the routes (APP_ROUTES), the sign-in gate, the shop's look
     app.css          the design tokens, from the user's Telegram theme
     lib/             the Store API client, the query client, the session, the recent sign-in, the checkout's hand-over,
-                     an attempt at an order, and the words of gifts, usage, renewals and prices
+                     an attempt at an order, and the words of gifts, usage, renewals, coins and prices
     telegram/        the typed bridge to Telegram.WebApp: buttons, haptics, theme, fingerprint
     ui/              the app's own kit: Screen, Section and Row, Button, MainAction, Sheet, fields, states, the tab bar,
                      the preview's mark
@@ -96,7 +96,10 @@ last-resort error boundary (`Crash`):
 
 - `webapp.ts` — `telegram()` (the object while the page was opened from Telegram, else `null`), `supports(version)` and
   `when(version, call)`, which also swallows a client's throw. `openLink()`, `shareToChat()`, `downloadFile()` and
-  `confirmBox()` each fall back to the page's own on an older client.
+  `confirmBox()` each fall back to the page's own on an older client. `openPayment(url, closed)` opens a gateway's
+  page: a Telegram invoice (a payment in Stars) in Telegram's own payment sheet over the app (`openInvoice`, 6.1), any
+  other address, and an invoice where there is no such sheet, as `openLink()` does. `closed` is called as the sheet
+  goes, and the shop is asked then: what the sheet says came of it is the device's word.
 - `buttons.ts` — `useBackButton(onBack)`: Telegram's back button held by a stack, the latest holder's handler called, so a
   `Sheet` over a `Screen` closes before the screen goes back; `useMainButton()`, put away while a sheet is open.
 - `haptics.ts`, `theme.ts`, and `biometric.ts` (Telegram's `BiometricManager`: null where the device has none).
@@ -130,6 +133,8 @@ The rest of `lib/`:
 - `checkout.ts` — what an ordering request answered (the card, the gateway's page) is kept in the tab's storage and handed
   to `/pay/:orderId`, so going back or a reload shows it again.
 - `hold.ts` — a button held after a `429` until its `Retry-After` passed. `back.ts` — where a back button leads.
+- `coin.ts` — what a payment straight on a blockchain says and which payment an order waits on; `terms.ts` — the
+  sentence a payment in Stars has beside its button, the same words as PHP's `StarsGateway::TERMS`.
 
 ## An attempt and its key
 
@@ -201,8 +206,31 @@ What every screen keeps to:
 - **An invoice kept as a picture** is drawn on a canvas and shown as a PNG to hold and save: Telegram's own download takes an
   https address only.
 
-Two screens with a trap of their own:
+Three screens with a trap of their own:
 
+- **The payment** (`/pay/:orderId`) shows the payment its order waits on, which is not always its newest (`awaitedOn()`
+  in `lib/coin.ts`): on an open order one held for support, else one with money in, else the newest; on a cancelled
+  one, a payment held or with money in, read on until it settles or its money is in the wallet. With `money_in` nothing
+  is offered to be paid again: a gateway's page stays a tap away while the answer still gives its `link`, which it does
+  where the rest of a sum may be paid there, without its card or the whole sum. The words are `moneyInWords()`'s: a
+  transfer on a blockchain not final yet, or — `money_short` — final and less than the sum, a warning with support's
+  button, over what to send again while the answer gives the `link` (the whole sum, never the rest). A check
+  that failed changes none of it and says so (`checkFailed()`); a screen that saw it short words the next transfer as a
+  new one (`seenShort`). In Telegram Stars they speak of Telegram, not a gateway (`payPlace()`). Before a gateway's page
+  the customer is told to let it bring them back, should it do so (`comeBack()`): the API does not tell which gateways
+  do. A payment straight on a blockchain (`link.coin`) shows what to send in the page's place (`parts/coin.tsx`), and
+  takes the transfer's hash while `takes_transaction`, after its time and its order's too: `lateHashOf()` is the payment
+  of a cancelled order that still does, for its pay screen (`Closed`) and its invoice. Coming back to the app asks what
+  came of it, for a coin quietly — its customer goes to the wallet and back for each value to copy —, and what an ask
+  came to is said while the payment stands where it stood then (`stillSaid()`).
+  - **What was said of a hash** (`Said.hash`) is where that hash is: `on` the payment, `kept` on it while the network is
+    silent, `unsure`, or `dropped`, surely not on it. A refusal is told by the failure's own facts, never by its words
+    (`hashFailed()`): `kept`, the answer's, is news, and the form closes; `unsent` (`lib/api.ts`: the browser was offline
+    as the request was made) means that nothing left the device.
+  - **The last said of a hash that is on the payment, or may be**, is `given`: it outlives whatever is said over it — a
+    check that found nothing (`afterCheck()`), one that failed — and the payment's closing with nothing in (`carried()`).
+    «انصراف» forgets a try that kept nothing, and brings back what was `given` before it (`givenUp()`). Paying again is
+    not offered to one who gave a hash, nor while the hash's form is open (`mayPayAgain()`).
 - **The configs inside a link** (`LinkConfigs`) are read by a tap alone, and their query departs from `query.ts`'s rule: each
   read asks the panel and counts in the customer's 10 a minute, so it is never retried, never read again as the app comes
   back, and forgotten with the page. The list closes on every «تغییر لینک» settled, a failed one too (it may have been

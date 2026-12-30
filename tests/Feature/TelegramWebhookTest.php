@@ -7,16 +7,27 @@ namespace Tests\Feature;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Enums\BotStatus;
 use App\Modules\Bots\Models\Bot;
+use App\Modules\Orders\DTO\OrderKey;
+use App\Modules\Orders\Enums\OrderType;
+use App\Modules\Orders\Models\Order;
+use App\Modules\Orders\Services\OrderService;
+use App\Modules\Payments\Enums\PaymentStatus;
+use App\Modules\Payments\Models\Payment;
+use App\Modules\Payments\Services\Checkout;
+use App\Modules\Rates\Services\RateUpdater;
 use App\Modules\Telegram\Controllers\WebhookController;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
+use App\Modules\Telegram\Services\BotLifecycle;
 use App\Modules\Telegram\Update\AgentWebhookBudget;
 use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
 use Monolog\Handler\TestHandler;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
+use Tests\Support\FakeStars;
 use Tests\Support\FakeTelegram;
 
 /**
@@ -148,6 +159,42 @@ final class TelegramWebhookTest extends HttpTestCase
         $customer = User::query()->withoutGlobalScope(CurrentBot::SCOPE)->where('telegram_id', self::TELEGRAM_ID)->sole();
         self::assertSame($bot->id, $customer->bot_id, "a customer of the agent's shop");
         self::assertFalse(User::query()->where('telegram_id', self::TELEGRAM_ID)->exists(), "not the main bot's");
+    }
+
+    /** The question before a payment in Stars and Telegram's word that it was made, by the door Telegram brings them to: answered, and settled, as the shop's own bot. */
+    #[TestWith([false], 'the main bot')]
+    #[TestWith([true], "an agent's")]
+    public function testAPaymentInStarsComesByTheWebhook(bool $agents): void
+    {
+        $this->config(['app.url' => 'https://shop.example']);
+        $stars = FakeStars::under($this->telegram());
+        $this->service(RateUpdater::class)->configure(['currencies' => ['USD' => ['enabled' => true, 'sources' => ['manual'], 'manual_rate' => '100000']]]);
+        $this->service(BotLifecycle::class)->enableWebhook(null, false);
+        $bot = $agents ? $this->agentBot(overrides: ['webhook_secret' => 'agent-secret']) : CurrentBot::main();
+        $secret = $agents ? 'agent-secret' : self::SECRET;
+        if ($agents) {
+            $this->service(BotLifecycle::class)->follow($bot);
+        }
+        $payment = CurrentBot::run($bot, function (): Payment {
+            $customer = $this->customer(['telegram_id' => 7373]);
+            $orders = $this->service(OrderService::class);
+
+            return $this->service(Checkout::class)->pay($customer, $this->starsMethod(), OrderType::WalletTopUp, '50000', static fn(?OrderKey $key): Order => $orders->openTopUp($customer, 50_000, $key))->payment()->refresh();
+        });
+        $payload = (string) $payment->reference;
+        $post = fn(array $update): ResponseInterface => $this->send('POST', '/webhooks/telegram/' . ($agents ? "bot/{$bot->id}/" : '') . $secret, $update, ['X-Telegram-Bot-Api-Secret-Token' => $secret]);
+        $payer = ['id' => FakeStars::PAYER, 'is_bot' => false, 'first_name' => 'Payer'];
+        $this->telegram()->reset();
+
+        self::assertSame(200, $post(['update_id' => 1, 'pre_checkout_query' => ['id' => '98765432109876543', 'from' => $payer, 'currency' => 'XTR', 'total_amount' => $payment->invoice['stars'] ?? 0, 'invoice_payload' => $payload]])->getStatusCode());
+        self::assertSame(['answerPreCheckoutQuery'], $this->telegram()->calls());
+        self::assertSame(['98765432109876543', 'true'], [$this->telegram()->params(0)['pre_checkout_query_id'], $this->telegram()->params(0)['ok']]);
+        self::assertSame($agents ? FakeTelegram::AGENT_TOKEN : FakeTelegram::TOKEN, $this->telegram()->tokenOf(0));
+
+        $charge = $stars->pay($payload);
+        $made = ['currency' => 'XTR', 'total_amount' => $payment->invoice['stars'] ?? 0, 'invoice_payload' => $payload, 'telegram_payment_charge_id' => $charge, 'provider_payment_charge_id' => ''];
+        self::assertSame(200, $post(['update_id' => 2, 'message' => ['message_id' => 2, 'date' => time(), 'chat' => ['id' => FakeStars::PAYER, 'type' => 'private'], 'from' => $payer, 'successful_payment' => $made]])->getStatusCode());
+        self::assertSame([PaymentStatus::Paid, $charge], CurrentBot::run($bot, static fn(): array => [$payment->refresh()->status, $payment->reference]));
     }
 
     public function testAnAgentsBotNeedsItsOwnSecretAndToRun(): void

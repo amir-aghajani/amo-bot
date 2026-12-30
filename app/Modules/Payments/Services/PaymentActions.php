@@ -28,6 +28,7 @@ use App\Modules\Payments\Contracts\RefundedOrders;
 use App\Modules\Payments\Deposits\Services\DepositSettings;
 use App\Modules\Payments\Enums\CancelOutcome;
 use App\Modules\Payments\Enums\GatewayKind;
+use App\Modules\Payments\Enums\MoneyPlace;
 use App\Modules\Payments\Enums\OnlineState;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
@@ -359,10 +360,11 @@ final class PaymentActions
     /**
      * Asks an online payment's gateway about `$typed`, what its own panel shows of the payment — what the customer's
      * return would have named, for one who paid and never came back (Contracts\NamingByHand: BitPay.ir's transaction
-     * id) —, kept on it and asked as a return's word is (OnlinePayments::heardReturn(), which says who gave it in the
-     * log): the gateway's own answer, and its checks of the amount and the payment's number, decide — paid by it, it is
-     * settled under `$by`'s name (into its order, or the wallet once the order closed) and the customer told, as a late
-     * answer of the gateway's would. Persian digits are read as digits.
+     * id; the transfer's hash, for a payment made straight on a blockchain) —, kept on it and asked as a return's word is
+     * (OnlinePayments::heardReturn(), which says who gave it in the log): the gateway's own answer, and its checks of the
+     * amount and the payment's number, decide — paid by it, it is settled under `$by`'s name (into its order, or the
+     * wallet once the order closed) and the customer told, as a late answer of the gateway's would. Persian digits are
+     * read as digits.
      *
      * @throws ValidationException 422 on `status`; on `transaction`: none given, or not such an id of its gateway's
      * @throws GatewayUnavailableException the gateway could not say — the word kept, asked again by the shop; `lost`
@@ -372,13 +374,14 @@ final class PaymentActions
     {
         $this->allow($payment, 'transaction');
         $typed = Persian::latinDigits(trim($typed));
+        $coin = $this->gateways->namedByPayer($payment->method->driver);
         if ($typed === '') {
-            throw ValidationException::on('transaction', 'شماره تراکنش را همان‌طور که پنل درگاه برای این پرداخت نشان می‌دهد وارد کنید.');
+            throw ValidationException::on('transaction', $coin ? CoinTransfers::NOT_A_HASH : 'شماره تراکنش را همان‌طور که پنل درگاه برای این پرداخت نشان می‌دهد وارد کنید.');
         }
         $gateway = $this->gateways->forPayment($payment);
         $word = $gateway instanceof NamingByHand ? $gateway->typed($payment, $typed) : null;
         if ($word === null) {
-            throw ValidationException::on('transaction', 'این شماره تراکنشی از این درگاه نیست؛ آن را همان‌طور که پنل درگاه برای این پرداخت نشان می‌دهد وارد کنید.');
+            throw ValidationException::on('transaction', $coin ? CoinTransfers::NOT_A_HASH : 'این شماره تراکنشی از این درگاه نیست؛ آن را همان‌طور که پنل درگاه برای این پرداخت نشان می‌دهد وارد کنید.');
         }
 
         return $this->online->heardReturn($payment, $word, $by?->reviewer);
@@ -417,16 +420,19 @@ final class PaymentActions
         // gateway's ever is (the card's and the built-ins' are part of the shop), opened on it or not.
         $kind = $this->gateways->kind($payment->method->driver);
         $online = $kind === GatewayKind::Online || $kind === null;
+        // Made straight on a blockchain, or in Telegram Stars: no gateway to speak of, only its network, or Telegram.
+        $place = MoneyPlace::of($payment->method->driver, $this->gateways);
+        $teller = $place->teller();
 
         // Held for support — what its gateway said does not fit it, it kept the money unsettled, closed it with money in,
         // or its driver is no longer installed —: its own note says which.
         $asks = in_array($action, ['check', 'transaction'], true);
         if ($asks && OnlinePayments::isHeld($payment)) {
-            return (in_array($payment->note, PaymentService::HELD_NOTES, true) ? $payment->note : PaymentService::NOTE_HELD) . '.';
+            return PaymentService::noteWords(in_array($payment->note, PaymentService::HELD_NOTES, true) ? $payment->note : PaymentService::NOTE_HELD, $place) . '.';
         }
         // A gateway that takes no word by hand: asked as it is.
         if ($action === 'transaction' && !$status->isSettled() && $payment->link !== null && $kind === GatewayKind::Online && !$this->gateways->namedByHand($payment->method->driver)) {
-            return 'این درگاه شماره تراکنش نمی‌گیرد؛ نتیجه را با «استعلام از درگاه» بپرسید.';
+            return ($place === MoneyPlace::Panel ? 'این درگاه' : 'این روش پرداخت') . " شماره تراکنش نمی‌گیرد؛ نتیجه را با «استعلام از {$teller}» بپرسید.";
         }
         // Opened on a gateway whose driver is no longer installed: nothing can ask it a transaction.
         if ($action === 'transaction' && !$status->isSettled() && $payment->link !== null && $kind === null) {
@@ -434,7 +440,7 @@ final class PaymentActions
         }
         // Unpaid, and no online payment opened on its gateway: nothing to ask it.
         if ($asks && !$status->isSettled()) {
-            return $online ? 'این پرداخت در درگاه باز نشد؛ چیزی برای استعلام ندارد.' : 'استعلام از درگاه فقط برای پرداخت آنلاین است.';
+            return $online ? ($place === MoneyPlace::Panel ? 'این پرداخت در درگاه باز نشد' : 'این پرداخت باز نشد') . '؛ چیزی برای استعلام ندارد.' : 'استعلام از درگاه فقط برای پرداخت آنلاین است.';
         }
         if ($status === PaymentStatus::Paid) {
             $untakable = $action === 'refund' && $order->status === OrderStatus::Fulfilled ? $this->refunded->refusal($order) : null;
@@ -467,7 +473,7 @@ final class PaymentActions
         // Open — pending, a receipt in review, refused —, which anyone may cancel: the money is not in.
         return match ($action) {
             'reject' => match (true) {
-                $online => 'پرداخت آنلاین رسیدی ندارد؛ نتیجه‌اش را درگاه می‌گوید.',
+                $online => "پرداخت آنلاین رسیدی ندارد؛ نتیجه‌اش را {$teller} می‌گوید.",
                 $status === PaymentStatus::Pending => 'رسید این پرداخت هنوز نرسیده است.',
                 default => self::failed($payment),
             },
@@ -476,7 +482,7 @@ final class PaymentActions
                 !$this->gateways->isManual($payment->method) => match ($action) {
                     'remind' => 'یادآوری فقط برای پرداخت کارت به کارت است.',
                     'receipt' => 'رسید فقط برای پرداخت کارت به کارت فرستاده می‌شود.',
-                    default => $online ? 'پرداخت آنلاین تایید دستی ندارد؛ نتیجه‌اش را درگاه می‌گوید.' : 'پرداخت از کیف پول تایید دستی ندارد.',
+                    default => $online ? "پرداخت آنلاین تایید دستی ندارد؛ نتیجه‌اش را {$teller} می‌گوید." : 'پرداخت از کیف پول تایید دستی ندارد.',
                 },
                 in_array($action, ['remind', 'receipt'], true) && $status === PaymentStatus::AwaitingReview => 'رسید این پرداخت رسیده و در انتظار بررسی است.',
                 $action === 'receipt' && $status === PaymentStatus::Failed => self::failed($payment),

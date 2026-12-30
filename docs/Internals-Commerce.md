@@ -290,9 +290,10 @@ quantity); `Quote::priced()` takes the discounts' share off each — exact × `a
 currency's scale; empty for nothing to pay — and `attributes()` writes it as `orders.priced` (`Order::pricedText()`,
 sorted JSON or null; `pricedIn()` reads it). `OrderService::open()` reuses an open order only at the same `priced` too.
 
-**A method's currency.** `GatewayDriver::currency($settings)` — Toman for every driver (`Drivers\InToman`) but
-NOWPayments' dollars; a driver may carry a rate of its own (`Contracts\OwnRate`: NOWPayments' `usd_rate`, 0 for the
-shop's) — `GatewayRegistry::currency()`, `ownRate()` ([Drivers](Drivers.md#a-payment-gateway)). `PaymentMethods`
+**A method's currency.** `GatewayDriver::currency($settings)` — Toman for most drivers (`Drivers\InToman`), dollars for
+NOWPayments, OxaPay, Crypto Pay and CoinPayments, Stars (`Currency::XTR`) for Telegram Stars; a driver may carry a rate
+of its own (`Contracts\OwnRate`: NOWPayments' `usd_rate`, 0 for the shop's; Stars', worked out of the shop's dollar) —
+`GatewayRegistry::currency()`, `ownRate()` ([Drivers](Drivers.md#a-payment-gateway)). `PaymentMethods`
 offers such a method only while it can ask (`asksNow()`: its own rate, or its currency usable — a free order whatever),
 refuses it otherwise (`MethodUnavailableException::currency()`), and `asks($method, $order)` / `asksFor($method, $toman,
 $priced)` say what it asks: the exact amount in its currency when `priced` has one, else the Toman converted at its own
@@ -320,7 +321,7 @@ refund questions say the foreign sum, its rate and what goes back.
 
 **Tests**: `ExactPricesTest`, `PlanCurrencyTest`, `PlanRepricerTest`, `CurrencySellabilityTest` (`tests/Feature/Catalog`),
 `QuotePricedTest`, `PricingExactTest`, `OrderPricedTest`, `NowPaymentsRatesTest`, `ForeignPaymentWorthTest`,
-`StoreCurrenciesTest`, `BotForeignCurrencyTest`.
+`StoreCurrenciesTest`, `BotForeignCurrencyTest`, `StarIsNeverPricedInTest`.
 
 ## Orders and the checkout
 
@@ -422,12 +423,15 @@ still settle. That is one rule, `Payment::keepsOrder($lateHours, $reviewHours)`,
   `ScheduleSettings::lateHours()` («پرسیدن پس از بسته شدن صفحه»), or still pending — the task closes each at its first ask
   after the late hours, so one still pending has that last ask due.
 
-A page closes, for all of this, where the task's late pace starts (`OnlinePaymentsTask::askedUntil()`): at its gateway's
-`ask_until` when that is later — NextPay, PayPing and Vandar, whose verify window outlives the page. Rikhtam moves a crypto
-payment's `link_expires_at` later when the coin's address outlives the page (`RikhtamGateway::waiting()`). A renewal or an
-extra of a service that changed hands is asked with no late hours (`Order::serviceChangedHands()`; `ExpireOrdersTask`
-lists them with `Order::expirable(0, 0)`): only its open page — and that window — keeps it, and money after that goes to
-the wallet.
+A page closes, for all of this, where the task's late pace starts (`OnlinePaymentsTask::askedUntil()`): at its
+gateway's `ask_until` when that is later — NextPay, PayPing, PayStar and Vandar, whose verify window outlives the page,
+and a payment straight on a blockchain, waited for half an hour past it. A word named on a payment (`named_until`,
+below) and money that comes late keep no order. Two gateways move the page's own end (`link_expires_at`) later, through
+`Drivers\OnlinePage::openUntil()`: Rikhtam when the coin's address outlives the page (`RikhtamGateway::waiting()`),
+AbanGateway when it gives an invoice paid in part more time for the rest (`AbanGateway::awaitingRest()`). A renewal or
+an extra of a service that changed hands is asked with no late hours (`Order::serviceChangedHands()`;
+`ExpireOrdersTask` lists them with `Order::expirable(0, 0)`): only its open page — and that window — keeps it, and
+money after that goes to the wallet.
 
 `PaymentService::expire()` leaves a refused receipt's upload in place;
 `ExpireOrdersTask::pruneReceipts()` discards those of orders dropped unpaid once `Deposit::KEEP_DAYS` old. A reminder
@@ -552,18 +556,22 @@ upgrade).
 ## Payments
 
 A payment method is a row: a gateway driver (`Payments\Drivers\*`, registered in `payment.drivers`) with its settings
-and a label. Eighteen drivers ship: the wallet (built in, one row per shop, settles at once), the outside row (built in
+and a label. The drivers that ship: the wallet (built in, one row per shop, settles at once), the outside row (built in
 too, support's alone, above), card-to-card (a manual gateway: shows a card, waits for a receipt), and CubePay,
 Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto payments, NOWPayments, Zibal,
-NextPay, BitPay.ir, Vandar and PayPing
-(online gateways: the customer pays on their page, and they are asked what came of it — Variza, which answers no
-question, tells it by a signed webhook; NOWPayments' signed notice names the payment to ask about; Rialit's unsigned
-webhook and Rikhtam's crypto word only make the shop ask; BitPay.ir is asked with what the customer's return names, or
-the transaction id support types from its panel (`Contracts\NamingByHand`, `PaymentActions::transaction()`) —
-[Drivers](Drivers.md#an-online-gateway)). Adding a gateway is a driver class, its registration and its request
-shapes — see [Drivers](Drivers.md#a-payment-gateway). A card payment may also be approved by a bank deposit
-(«تایید خودکار واریز»: `Payments\Deposits`, its sources ForApp and Rikhtam —
-[Payment methods](Payment-Methods.md#confirmed-by-the-banks-sms)).
+NextPay, BitPay.ir, Vandar, PayPing, PayStar, OxaPay, CoinPayments, Crypto Pay (@CryptoBot) and Telegram Stars (online
+gateways: the customer pays on their page, and they are asked what came of it — Variza, which answers no question,
+tells it by a signed webhook; NOWPayments' signed notice names the payment to ask about; Crypto Pay's signed webhook,
+Rialit's unsigned one and Rikhtam's crypto word only make the shop ask; PayStar is verified with what the customer's
+return names; Telegram Stars are paid in the shop's own bot and looked for in its transactions
+([below](#a-payment-in-telegram-stars)); BitPay.ir is asked with what the customer's return names, or the transaction
+id support types from its panel (`Contracts\NamingByHand`, `PaymentActions::transaction()`) —
+[Drivers](Drivers.md#an-online-gateway)), and three with no gateway at all, where the customer sends a coin straight to
+the owner's wallet on TRON, BNB Smart Chain or TON and the shop finds the transfer by itself (`Drivers\Chain`, online
+too — [Drivers](Drivers.md#payments-straight-on-a-blockchain)). Adding a gateway is a driver class, its registration
+and its request shapes — see [Drivers](Drivers.md#a-payment-gateway). A card payment may also be approved by a bank
+deposit («تایید خودکار واریز»: `Payments\Deposits`, its sources ForApp and Rikhtam — [Payment
+methods](Payment-Methods.md#confirmed-by-the-banks-sms)).
 
 ### What a method is offered for
 
@@ -789,27 +797,130 @@ nor a renewal's that went to the wallet undelivered (`Payment::notRenewed()`, re
 a renewal a newer one replaced gives the money alone, the service untouched (`RefundedDeliveries`).
 
 `transaction()` asks a `Contracts\NamingByHand` gateway with an id support read in its panel, kept on the payment as a
-return's word (`OnlinePayments::hear()`), allowed wherever `check()` is; both answer whether the gateway was asked at
-all (`OnlinePayments::checkAsked()`: false for a gateway with nothing to ask with).
+return's word (`OnlinePayments::heardReturn()`) — the hash of the transfer, for a payment straight on a blockchain,
+which its customer may give too (`CoinTransfers::name()`) —, allowed wherever `check()` is; both answer whether the
+gateway was asked at all (`OnlinePayments::checkAsked()`: false for a gateway with nothing to ask with).
 
-**One is held for support** (`OnlinePayments::isHeld()`) when its gateway answers what does not fit it, keeps money on it unsettled past
-`ScheduleSettings::reviewHours()` after its page closed (the default of `ScheduleSettings::REVIEW_HOURS`, 48), or closes
-it after saying money had come in on it — the last at once —, each with its note (`PaymentService::HELD_NOTES`):
-`NOTE_HELD` for an answer the gateway confirmed, `NOTE_HELD_MONEY_BACK` and `NOTE_HELD_UNCONFIRMED` for one the shop
-never verified (`Enums\UnverifiedHold`, the exception's `unverified`), the money gone back to the payer or its fate the
-gateway's panel's to show. A held one is asked about no more — only `cancel()` is allowed —, and while it still waits
-(pending, or failed with its page) its order neither expires (`PaymentService::expire()` keeps it) nor is paid another
-way (`Checkout::pay()` throws `PaymentHeldException`); cancelled, it holds nothing.
+`check()` and `checkAsked()` ask alike and tell differently: `checkAsked()` is somebody's own ask — the customer's, or
+support's by name —, `check()` the shop's or a gateway's call for one ([who is told of a hold](#an-online-payment),
+below).
 
-A held answer may come on a payment already cancelled with its order — dropped unpaid, or paid another way, nobody's word on it
-(`OnlinePayments::awaitsDecision()`: held, cancelled, with its page, no reviewer): its customer is told unprompted
-(`CustomerNotifier::paymentHeld()`, `BotText::PaymentHeld`, `NoticeType::PaymentHeld`) — unless the gateway hands the
-money back (`UnverifiedHold::money()`), when only the report group's line says so, or it was opened under a credential
-its method no longer has (`OnlinePayments::holdMoved()`: most never paid that page, and the report has support look in
-the old credential's panel) —, and `cancel()` on it is support's word that they settled it (`PaymentService::cancel()`:
-their name and note on it, nothing else moved). The payments screen lists the held ones still undecided under a tab of
-their own (`PaymentDirectory::HELD`, `Payment::whereHeld()`, the closed ones too), and the dashboard counts them among
-the admin's queues.
+**Money in, not settled yet** (`OnlinePayments::hasMoneyIn()`, the invoice's `money_in`) is a part of the sum, a
+receipt in the gateway's own review, a verify it would not answer just then, or a transfer its network has not made
+final. Its order waits for it, and **the customer is never offered a second page of the method beside it**
+(`PaymentService::withMoneyIn()`, under the order's lock, before anything is opened):
+
+- the same page is shown again, however little of its time is left or none, and it still takes the rest of a sum where
+  the gateway takes one in parts (`OnlinePayments::takesRest()`: while it is open);
+- a payment on a blockchain whose transfer is final and less than the sum (`OnlinePayments::cameShort()`, the invoice's
+  `money_short`) shows its address, amount and comment again while its page is open, for the whole sum to be sent anew:
+  no waiting completes it. `OnlinePayments::sendsWhole()` is that one rule, asked by the bot's checkout, the website's
+  order, the shop's own page and a checkout repeated. An ask that failed is no news of it: `markMoneyIn()` gets `short`
+  null then and leaves the mark as the last answer set it;
+- where it cannot be shown, a `PaymentConfirmingException`, a 422 on `status`, nothing written: `atGateway()` for a
+  page that opens once and whose customer was led on to it, replaced since or not; `onNetwork()` for a transfer found
+  on a blockchain, whose address is not shown to be sent to twice — in other words, which send to support, when what
+  came is less than the sum and the page's time is over —;
+  `moved()` for one opened under a credential its method no longer has, whose result no waiting brings.
+
+Two asks more keep an order from being paid twice. Before a new page is opened, the pages of the method the checkout
+would not show again are asked about (`OnlinePayments::paidBefore()`), since one may have been paid a moment ago; once
+their gateway is out of reach none of the others is, for the customer waits. And a page that opens once, or the address
+of a payment on a blockchain, is shown to nobody while the order waits for another of its payments
+(`OnlinePayments::awaitedBeside()`): one held for support, or one of the same method with money in that did not come
+short.
+
+A payment support cancelled is no such payment, nor one opened in test mode while its method is live.
+`OnlinePayments::awaitsMoney()` — unpaid, money in, not held — is the one rule of the `money_in` in the panels' row and
+the website's order, which says `cameShort()` beside it as `money_short`. The mark stays on the invoice once it is held.
+
+**The shop goes back to a payment it gave up on** for two things, each on
+[Drivers](Drivers.md#what-the-customers-return-names): a word named on it, followed until its gateway answers, 24 hours
+at most — a payer's own hash for all of them — (`named_until`, `named_answered`), and money its network finds late
+(`OnlinePayments::moneyCame()`), which settles an unpaid one, and of a settled or a held one is only told to the report
+group.
+
+A signed webhook about a payment settled already, or held and then decided by support, is asked about by itself
+(`OnlinePayments::hear()`, `heardAfter()`): what is new of its money is told to the report group once, and the payment
+stays as it is. While its gateway cannot be asked, the webhook is answered 503, to be sent again.
+
+**One is held for support** (`OnlinePayments::isHeld()`) when its gateway answers what does not fit it, keeps money on
+it unsettled past `ScheduleSettings::reviewHours()` after its page closed (the default of
+`ScheduleSettings::REVIEW_HOURS`, 48), or closes it after saying money had come in on it — the last at once —, each
+with its note (`PaymentService::HELD_NOTES`): `NOTE_HELD` for an answer the gateway confirmed, `NOTE_HELD_MONEY_BACK`,
+`NOTE_HELD_UNCONFIRMED`, `NOTE_HELD_UNCLAIMED` and `NOTE_HELD_CAME_LATE` for one the shop never verified, or cannot
+settle by itself (`Enums\UnverifiedHold`, the exception's `unverified`) — the money gone back to the payer, its fate the
+gateway's panel's to show, a transfer in the shop's wallet that nothing says is this customer's, or their own, sent
+[late](Payment-Methods.md#money-that-comes-late) and worth less by now. The note kept is the same whatever the gateway;
+`PaymentService::noteWords()` says it in the words of where the money is seen (`Enums\MoneyPlace`), in the panels, the
+bot, the reports and the website's order — as it does of a page that could not be opened: a coin's or a Stars method
+says «این روش پرداخت الان در دسترس نیست؛ …», where a gateway's says «درگاه پرداخت الان در دسترس نیست؛ …». A held one is asked about no more — only `cancel()` is allowed —, and while
+it still waits (pending, or failed with its page) its order neither expires (`PaymentService::expire()` keeps it) nor
+is paid another way (`PaymentService::refuseHeld()`, asked by the checkout and again under the order's lock, throws
+`PaymentHeldException`); cancelled, it holds nothing.
+
+A held answer may come on a payment already cancelled: with its order — dropped unpaid, or paid another way —, or by
+support, whose «لغو پرداخت» was given before the money or the hash it is held for now, or before money of its own came
+(the invoice's `held_anew`, written where a reviewer is found on it; its card then says that money came after they had
+cancelled it, `PaymentDirectory::HELD_AGAIN`). Both wait for support's word like one still
+waiting (`OnlinePayments::awaitsDecision()`), and `cancel()` on such a one is that word: they settled it
+(`PaymentService::cancel()`: their name and note on it, `held_anew` taken off, nothing else moved). The payments screen
+lists the held ones still undecided under a tab of their own (`PaymentDirectory::HELD`, `Payment::whereHeld()`, the
+closed ones too), and the dashboard counts them among the admin's queues.
+
+**Who is told of a hold.** The report group always, in the hold's own transaction (`ShopReports::heldPayment()`). The
+customer once (`OnlinePayments::tellHeld()`, `CustomerNotifier::paymentHeld()`, `NoticeType::PaymentHeld`):
+
+- not when the hold was made as they asked — «بررسی پرداخت», a return, a hash given, a checkout —: the answer they are
+  waiting for says it (`answering()`). Support's ask, the task's and a gateway's call are not theirs;
+- while the order waits for support: always;
+- once it closed: only when money came that may be the shop's, or something was named on the payment, whose customer
+  was told the shop looks for it;
+- never for a failed or cancelled payment held for its old credential alone (`holdMoved()`): most never paid that page,
+  and the report has support look in the old credential's panel.
+
+The words say what is known (`hold()`'s `$money`): `BotText::PaymentHeld` when money came; for money the gateway hands
+back (`NOTE_HELD_MONEY_BACK`), by `Enums\HeldMoney`, `PaymentMoneyBack` — asked in Toman: it returns to their account —
+or `PaymentMoneyBackEmail` — asked in another currency: they look at the email they gave on the gateway's page —; else `PaymentUnconfirmed`, or `PaymentUnconfirmedCoin` for a payment on
+a blockchain — for a transfer that is nobody's, what was named and never answered about, too many things named, a driver
+no longer installed, an old credential.
+
+### A payment in Telegram Stars
+
+It is an online payment like the others — opened, asked about, settled, held by the same code —, on a gateway that is the
+shop's own bot (`Payments\Drivers\Stars`, [Drivers](Drivers.md#telegram-stars)). What is its own comes from one fact:
+Telegram ends no payment link and lets anyone pay it, any number of times. So the one thing that keeps an order from being
+paid twice is the bot's answer to Telegram's question before the Stars move
+([how it is served](Internals-Telegram-Bot.md#a-payment-made-in-telegram)).
+
+**Who may pay** — `StarsPayments::refusal()`, null for a yes, else the words the payer reads, in this order:
+
+| Refused with | When |
+| --- | --- |
+| `UNKNOWN` | the payload is no payment in Stars of this shop, or the currency or the sum is not what it asked |
+| `PAID` | the payment is settled, or its order is paid, being delivered or delivered |
+| `HELD` | any payment of the order may be paid already: a receipt in review, one held for support, or one in Stars with money in or a sale Telegram told of — unless that one is closed knowing nothing was paid and has no money in |
+| `CLOSED` | its page ended, it was opened by another bot than the shop has now, or its order can no longer be paid |
+| `BUSY` | another payer was let through in the last `StarsGateway::APPROVAL_SECONDS` (60) |
+
+Whoever pays may: a link is the order's, not its customer's. **The turn** is a `RateLimiter` window of one attempt
+(`stars-approve|<payment>`), so of two payers at once one passes; it stands apart from the payment, whose invoice other
+calls write back whole. The invoice's `approved_at`, written after it, only keeps `check()` from closing the page while
+the Stars move. The turn is given back when that write fails, or when Telegram certainly did not take the yes; with
+nowhere to count, nobody is let through.
+
+**Telegram's word that it was paid** — `StarsPayments::paid()` — is kept as a word heard
+(`OnlinePayments::hear(…, each: true)`, its first field the sale's `charge_id`) and makes the shop ask at once, six times a
+minute at most for one payment. It is never believed: `StarsGateway::check()` delivers on the bot's list of transactions
+alone, and a word the list does not have yet, or that comes while the list cannot be read, is money in. A payment whose
+word never came is found by the scheduler. A second sale of a payment settled already is told to the report group
+(`paidBesides()`), never settled; so is a word about it that could not be followed up. **A known limit**: a settled payment
+is not asked about again, so a second sale listed only after the first settled, whose word never reached the shop, is told
+to nobody; the bot's own transactions in Telegram show it.
+
+The Stars asked are the payment's columns like any currency's: `currency` `XTR`, `currency_amount` whole Stars, rounded
+up, and `currency_rate` the method's own. A refund goes to the customer's wallet, never back as Stars. Tests:
+`StarsPaymentsTest`, `Unit\Payments\StarsDriverTest`.
 
 ### How card payments are taken
 

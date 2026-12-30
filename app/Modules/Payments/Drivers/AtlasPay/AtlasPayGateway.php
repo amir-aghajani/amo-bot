@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Drivers\AtlasPay;
 
 use App\Core\Security\Encrypter;
-use App\Modules\Payments\Contracts\OnlineGateway;
+use App\Modules\Payments\Contracts\TakesRest;
 use App\Modules\Payments\Drivers\GatewayHttp;
 use App\Modules\Payments\Drivers\OnlinePage;
 use App\Modules\Payments\DTO\CardTransfer;
@@ -33,7 +33,7 @@ use GuzzleHttp\ClientInterface;
  * AtlasPay shows the merchant the card ("direct payment info") — that card, encrypted, shown only while the page takes
  * money. Its tracking code, when it gave one, is the payment's reference.
  */
-final class AtlasPayGateway implements OnlineGateway
+final class AtlasPayGateway implements TakesRest
 {
     use OnlinePage;
 

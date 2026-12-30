@@ -35,7 +35,29 @@ Each part shows only while the shop offers it, as the bot's buttons do.
   - Where the shop could not learn from the gateway whether the customer paid (BitPay.ir with no return from its page, or a
     page opened under a merchant code or key changed since), the app never says that no payment was made: it sends a
     customer who paid to support, and offers «پرداخت دوباره» only to someone who has not.
+  - Before a gateway's page, a customer is told that if it brings them back to the shop once they have paid, they are not to
+    close it: that confirms the payment sooner, and at BitPay.ir and PayStar nothing else does by itself.
   - A payment held for support says so, on the pay screen and the invoice.
+  - **Paying with a coin** [straight to your own wallet](Payment-Methods.md#straight-to-your-own-wallet) happens on the
+    pay screen itself: the exact amount and until when, «ارز», «شبکه», «مقدار دقیق», «آدرس» and, on TON, the comment,
+    each value copied by a tap, and the address's QR code. On TON «باز کردن در کیف پول» opens the customer's wallet with
+    it filled in. The app looks for the transfer as the customer comes back to it, and says nothing when there is no
+    news; «بررسی پرداخت» looks at once, and says what it found. «ثبت هش تراکنش» takes the transaction's hash or a link
+    to it, also after the time is up or the order was cancelled — the pay screen of a cancelled order has it, and its
+    invoice leads there —, and the shop then looks for 24 hours ([when it is not
+    found](Payment-Methods.md#when-it-is-not-found-by-itself)). «پرداخت دوباره» is not offered to one who gave a hash.
+  - **Money in, not settled yet**, of any online payment: «پرداخت در حال بررسی است», or «واریز شما پیدا شد» for a coin,
+    and not to pay again. No card, address or sum is shown then, nor «پرداخت دوباره». While the page of a gateway that
+    takes a sum in parts is open (AbanGateway, AtlasPay, CoinPayments), «باز کردن صفحه درگاه» leads back to it, for the
+    rest. The order's invoice says that money has come, and leads there by «وضعیت پرداخت».
+  - **A transfer of less than the sum**, on TON: «واریز شما کامل نیست», with «پیام به پشتیبانی» and, while the payment's
+    time lasts, the amount, the address, the comment and the QR code again, for the whole sum to be sent once more. While the
+    network does not answer all of it stays, and a check says that one who sent the whole sum is not to send it again. A
+    new transfer seen on its way takes the address off the screen: «واریز تازه‌ای پیدا شد». After the time, support alone.
+  - Where an open order has several payments, the screen shows the one that matters: one held for support first, then
+    one with money in, then the newest.
+  - A payment in Telegram Stars says above its button that paying accepts the shop's terms, and where to read them
+    ([Telegram Stars](Payment-Methods.md#telegram-stars)).
 - **Services** — each service's page: its usage, end and devices, and what its server hands over
   ([what customers get](Servers.md#what-customers-get)):
   - **the link**, to copy, with the shop's QR card (enlarged with a tap, kept with a long press on a phone, or downloaded on
@@ -107,17 +129,18 @@ money sent — is read in the unit the app shows ([what customers type](Bot-Sett
 confirmation says the full Toman beside it while that display is not full Toman; what the app sends the shop is whole
 Toman.
 
-**A way to pay asked in another currency** — NOWPayments, in dollars ([Payment
-methods](Payment-Methods.md#a-method-that-asks-in-another-currency)) — shows what it asks at the end of its row on the
-checkout, «5.00 USD»: a price written exactly in its currency as it is, after the discounts, the rest converted. Where
+**A way to pay asked in another currency** — NOWPayments, OxaPay, Crypto Pay and CoinPayments, in dollars, Telegram
+Stars, in Stars, and the methods straight to your own wallet, in their coin ([Payment
+methods](Payment-Methods.md#a-method-that-asks-in-another-currency)) — shows what it asks on a line of its own under
+its name on the checkout, «5.00 USD»: a price written exactly in its currency as it is, after the discounts, the rest converted. Where
 the sum is not known yet — a top-up before its amount is typed, an amount of an extra typed under a discount or of
-devices — the row says
-only in what («… به دلار آمریکا»), and the pay screen says the sum («مبلغ در درگاه: 5.00 USD»). An order's invoice
-gives it beside the Toman paid, «مبلغ پرداخت: ۵۰۰٬۰۰۰ تومان (3.00 USD)». **While a currency's rate is not usable**
-([Exchange rates](Exchange-Rates.md#while-a-currency-cannot-be-used)), its plans are not in «خرید», a plan opened from
-before says «این پلن الان فروخته نمی‌شود» with why, a renewal on such a plan says why in place of its checkout, the
-extras and the builder in it say they are not offered now, and a way to pay in it without a rate of its own is not on
-the checkout — all in the bot's words.
+devices — the row says only in what («… به دلار آمریکا»), and the pay screen says the sum («مبلغ در درگاه: 5.00 USD»; for Stars
+«مبلغ در تلگرام: 250 Stars»).
+An order's invoice gives it beside the Toman paid, «مبلغ پرداخت: ۵۰۰٬۰۰۰ تومان (3.00 USD)». **While a currency's rate is
+not usable** ([Exchange rates](Exchange-Rates.md#while-a-currency-cannot-be-used)), its plans are not in «خرید», a plan
+opened from before says «این پلن الان فروخته نمی‌شود» with why, a renewal on such a plan says why in place of its
+checkout, the extras and the builder in it say they are not offered now, and a way to pay in it without a rate of its
+own is not on the checkout — all in the bot's words.
 
 ## How it signs customers in
 

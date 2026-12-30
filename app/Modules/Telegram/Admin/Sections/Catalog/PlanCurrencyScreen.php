@@ -149,7 +149,7 @@ final class PlanCurrencyScreen extends BaseScreen
      */
     private function picked(Admin $admin, array $draft, string $code, bool $sure): View
     {
-        $to = Currency::tryFrom($code);
+        $to = Currency::listed($code);
         if ($to === null) {
             return $this->picker($admin, $draft);
         }
@@ -238,7 +238,7 @@ final class PlanCurrencyScreen extends BaseScreen
      */
     private static function fixable(array $draft, string $code): ?Currency
     {
-        $currency = Currency::tryFrom($code);
+        $currency = Currency::listed($code);
 
         return $currency === null || $currency->isBase() || $currency === PlanEditScreen::currencyOf($draft) ? null : $currency;
     }

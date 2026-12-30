@@ -23,10 +23,12 @@ use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\Checkout;
 use App\Modules\Payments\Services\OnlineInvoices;
+use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Tasks\OnlinePaymentsTask;
 use App\Modules\Settings\Services\ScheduleSettings;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
+use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Updates\HeldRequests;
 use App\Modules\Updates\Http\UpdatingPage;
 use App\Modules\Updates\Tasks\HearHeldRequestsTask;
@@ -123,6 +125,25 @@ final class HeldRequestsTest extends UpdateTestCase
 
         $this->service(HearHeldRequestsTask::class)->run();
         self::assertSame(['50000.00', []], [$this->customer->balance(), $this->requests()->kept()]);
+    }
+
+    /** Nobody reads the answer to a return heard after the update: what it holds for support is told to its customer, as any hold they were not there for. */
+    public function testAPaymentHeldAsItsReturnIsHeardIsToldToItsCustomer(): void
+    {
+        $zarinpal = $this->outgoingFake(FakeZarinpal::class);
+        $payment = $this->topUp($this->zarinpalMethod());
+        $authority = (string) $payment->reference;
+        $zarinpal->pay($authority);
+        $zarinpal->payments[$authority]['amount'] = 200000;
+
+        $this->hold();
+        $this->browse($payment, "?Authority={$authority}&Status=OK");
+        $this->open();
+        $this->telegram()->reset();
+        $this->service(HearHeldRequestsTask::class)->run();
+
+        self::assertTrue(OnlinePayments::isHeld($payment->refresh()));
+        self::assertSame([self::text(BotText::PaymentHeld, ['order' => $payment->order_id])], $this->telegram()->sentTo((int) $this->customer->telegram_id));
     }
 
     public function testAForgedWebhookIsKeptAndRefusedAsItIsHeard(): void

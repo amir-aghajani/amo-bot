@@ -1663,7 +1663,7 @@ Ask an online payment's gateway what came of it, and act on its word: paid, the 
 
 ### POST /payments/{id}/transaction
 
-Give an online payment's gateway the transaction id its own panel shows for this payment, for a customer who paid and never came back to the shop: it is kept on the payment and asked of the gateway as the customer's return would have been, and the gateway's answer acts as in `POST …/check` — paid (for this payment's amount and number only), it settles, into its order or, the order closed, the customer's wallet, and the customer is told. Nobody decides it by hand: only the gateway's word moves it — settled by it, the payment names who of support gave the id (`reviewer`), and the log says so. `asked` is true.
+Give an online payment's gateway the transaction id its own panel shows for this payment, for a customer who paid and never came back to the shop — or, for one made straight on a blockchain, the hash of the transfer its customer made: it is kept on the payment and asked of the gateway as the customer's return would have been, and the gateway's answer acts as in `POST …/check` — paid (for this payment's amount and number only), it settles, into its order or, the order closed, the customer's wallet, and the customer is told. Nobody decides it by hand: only the gateway's word moves it — settled by it, the payment names who of support gave the id (`reviewer`), and the log says so. `asked` is true.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/payments/{id}/transaction`](Panels-API-Reference.md#post-apipanelpaymentsidtransaction).
@@ -1678,7 +1678,7 @@ Give an online payment's gateway the transaction id its own panel shows for this
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `transaction` | string | yes | The transaction id as the gateway's panel shows it for this payment (Persian digits are read as digits). |
+| `transaction` | string | yes | The transaction id as the gateway's panel shows it for this payment (Persian digits are read as digits) — or the hash of the transfer on its blockchain, bare or in an explorer's link. |
 
 **Answers**
 

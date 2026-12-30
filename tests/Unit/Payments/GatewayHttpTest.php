@@ -16,11 +16,13 @@ use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
 use GuzzleHttp\Client;
 use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\RejectedPromise;
 use GuzzleHttp\Psr7\FnStream;
+use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Utils;
 use Psr\Http\Message\RequestInterface;
@@ -65,7 +67,7 @@ final class GatewayHttpTest extends TestCase
             GatewayHttp::call(new Client(['handler' => HandlerStack::create(new MockHandler([new Response(200, [], '{}')]))]), 'Gateway', 'POST', self::API, $options, $headers);
         };
         $key = 'sk/live+"7c41&e9a2';
-        foreach ([[['json' => ['api_key' => $key]], []], [['form_params' => ['api' => $key]], []], [[], ['Authorization' => "Bearer {$key}"]], [[], ['X-API-Key' => $key]]] as [$options, $headers]) {
+        foreach ([[['json' => ['api_key' => $key]], []], [['form_params' => ['api' => $key]], []], [[], ['Authorization' => "Bearer {$key}"]], [[], ['X-API-Key' => $key]], [[], ['Crypto-Pay-API-Token' => $key]]] as [$options, $headers]) {
             $sent($options, $headers);
             foreach ([$key, strtoupper($key), rawurlencode($key), urlencode($key), trim((string) json_encode($key), '"'), htmlspecialchars($key), base64_encode($key)] as $written) {
                 self::assertSame('bad key ••••, try another', GatewayHttp::said("bad key {$written}, try another"));
@@ -75,6 +77,40 @@ final class GatewayHttpTest extends TestCase
 
         $sent(['json' => ['merchant' => 'zibal', 'amount' => 500000]], []);
         self::assertSame('Zibal knows no such track id of 500000', GatewayHttp::said('Zibal knows no such track id of 500000'));
+    }
+
+    /** A key that is part of the address, named by the caller, is out of what is said too — the client's own words of a failed call among them. */
+    public function testACredentialInTheAddressIsMaskedWhenItsCallerNamesIt(): void
+    {
+        $key = 'node-key-7c41e9a2';
+        $url = "https://node.example.com/v1/{$key}";
+        $unreachable = new MockHandler([new ConnectException("cURL error 6: Could not resolve host for {$url}", new Request('POST', $url))]);
+
+        try {
+            GatewayHttp::call(new Client(['handler' => HandlerStack::create($unreachable)]), 'The node', 'POST', $url, [], [], [$key]);
+            self::fail('A node out of reach answers nothing.');
+        } catch (GatewayUnavailableException $e) {
+            self::assertSame('The node is out of reach: cURL error 6: Could not resolve host for https://node.example.com/v1/••••', $e->detail);
+            self::assertFalse($e->oversized, 'out of reach is not an answer too large to read');
+        }
+        self::assertSame('no such key ••••', GatewayHttp::said("no such key {$key}"));
+    }
+
+    /** An address no request can be made of (a port no address has) is out of reach too, and what the client says of it masked: it quotes the address whole. */
+    public function testAnAddressTheClientCannotAskIsOutOfReachWithItsKeyMasked(): void
+    {
+        $key = 'node-key-7c41e9a2';
+        $answers = new MockHandler([new Response(200, [], '{}')]);
+
+        try {
+            GatewayHttp::call(new Client(['handler' => HandlerStack::create($answers)]), 'The node', 'POST', "https://node.example.com:99999/v1/{$key}", [], [], [$key]);
+            self::fail('No request is made of such an address.');
+        } catch (GatewayUnavailableException $e) {
+            self::assertStringStartsWith('The node is out of reach: ', $e->detail);
+            self::assertStringNotContainsString($key, $e->detail);
+            self::assertStringContainsString('••••', $e->detail);
+        }
+        self::assertCount(1, $answers, 'nothing was sent');
     }
 
     /** A server's error whose body says "paid" — or "unknown", "expired" — settles and closes nothing: it is asked again. */
@@ -133,6 +169,7 @@ final class GatewayHttpTest extends TestCase
                 self::fail("{$case}: past the cap");
             } catch (GatewayUnavailableException $e) {
                 self::assertSame('Pay answered more than 1024 KiB; the answer was not read', $e->detail, $case);
+                self::assertTrue($e->oversized, "{$case}: said so, for a caller that can ask for less at a time");
             }
         }
     }
@@ -151,6 +188,7 @@ final class GatewayHttpTest extends TestCase
                 self::fail("{$read}(): past the cap");
             } catch (GatewayUnavailableException $e) {
                 self::assertStringContainsString('answered more than 1024 KiB', $e->detail, $read);
+                self::assertTrue($e->oversized, $read);
             }
         }
     }

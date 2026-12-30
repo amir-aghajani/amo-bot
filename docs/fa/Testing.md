@@ -4,9 +4,9 @@
 
 # تست
 
-این صفحه می‌گوید تست‌ها را چطور اجرا کنید، هر نوع تست را چطور بنویسید، و مجموعه تست از تغییر شما چه می‌خواهد. هیچ چیز را
-نمی‌شود اینجا با پنل VPN، درگاه پرداخت یا تلگرام واقعی امتحان کرد؛ پس تنها دلیلی که نشان می‌دهد فروشگاه کار می‌کند همین
-تست‌هاست: حدود ۱۱٬۱۰۰ تست PHP، و ۱٬۱۰۰ تست برای منطق پنل‌ها.
+این صفحه می‌گوید تست‌ها را چطور اجرا کنید، هر نوع تست را چطور بنویسید، و مجموعه تست از تغییر شما چه می‌خواهد. هیچ چیز را نمی‌شود
+اینجا با پنل VPN، درگاه پرداخت یا تلگرام واقعی امتحان کرد؛ پس تنها دلیلی که نشان می‌دهد فروشگاه کار می‌کند همین تست‌هاست: حدود
+۱۴٬۶۰۰ تست PHP، و بیش از ۱٬۰۰۰ تست برای منطق پنل‌ها.
 
 ## اجرای تست‌ها
 
@@ -143,6 +143,24 @@ callback جعلی، تکراری یا زودتر از موعد. بعد نوبت 
 حرف درگاه حساب نمی‌شود، و پرسش بعدی پرداخت را فقط یک بار تسویه می‌کند. با <code dir="ltr">answerLost($path, $instead)</code> در هر
 تستی می‌شود چنین پاسخی را بازی کرد.
 
+درگاه آنلاین تازه این خط‌ها را آنجا دارد، همه زیر یک نام، یعنی نام سازنده‌اش در `Fixtures` بدون `Method` (`payStar` برای
+<code dir="ltr">payStarMethod()</code>): فیکش در `GATEWAYS`، کلیدی که هیچ‌وقت نباید به لاگ برسد در `KEYS`، یک `yield` در
+<code dir="ltr">asks()</code> برای هر درخواستی که <code dir="ltr">check()</code> آن می‌فرستد، یکی در
+<code dir="ltr">bareYeses()</code> برای بله‌ای که پرداخت یا مبلغی را نام نمی‌برد، و جایش در
+<code dir="ltr">gateway()</code>، که مشتری روی فیک پرداخت می‌کند. تست `testEveryOnlineGatewayTheShopHasIsAskedHere` تا
+وقتی اولی و سومی نباشند رد می‌شود. دو فهرست دیگر هم آن را می‌خواهند: `Unit\Payments\GatewayRegistryTest` (کلید همه
+درایورها، به ترتیب) و برای درگاهی که Webhook دارد `Updates\HeldRequestsTest` (`HeldRequests::WEBHOOKS`).
+
+برای [شبکه](Drivers.md#پرداخت-مستقیم-روی-بلاکچین) تازه‌ای از پرداخت مستقیم روی بلاکچین هم همین‌ها لازم است، بدون تکرار چیزی که همه
+شبکه‌ها یک جور انجام می‌دهند: آن کار `ChainGatewayTest` است، روی `FakeNetwork` که از نوع خاصی نیست، و آنچه باید فقط یک بار رخ بدهد
+کار `ChainBookTest`. تست خودش، مثل `TronChainPaymentsTest`، می‌گوید کیف پول را چطور می‌خواند (فهرستی که نیمه‌کاره بریده شده،
+فهرستی که جلو نمی‌رود، ردیفی که کسی نمی‌تواند بخواند، واریزی که فقط شبیه واریز است) و یک پرداخت را از اول تا آخر می‌برد.
+`LateCoinPaymentTest` آنچه را که بعد از تمام شدن پرسش‌های فروشگاه می‌آید در طول چند روز دنبال می‌کند: ساعت را جلو می‌برد و مثل
+زمان‌بند <code dir="ltr">OnlinePaymentsTask::run()</code> را اجرا می‌کند. همه چیزهای بالاتر از درگاه، یعنی صفحه، endpoint و گزارش، بدون هیچ شبکه‌ای تست
+می‌شوند: trait `Tests\Support\PaysOnChain` درایوری زیر فروشگاه می‌گذارد (`Support\ChainDriver`) که واریزش و حرف شبکه‌اش را خود تست
+تعیین می‌کند. کیف پولی که همین حالا خوانده شده دوباره خوانده نمی‌شود و ساعت هم ایستاده است: برای اینکه بررسی بعدی از نو بخواند،
+ساعت را بیش از ده ثانیه جلو ببرید.
+
 ### کانکتور یک پنل VPN
 
 تست قرارداد هر کانکتور، همه درخواست‌هایش را با توصیف خود پنل مقایسه می‌کند (`PanelDescription`، از روی
@@ -214,7 +232,10 @@ callback جعلی، تکراری یا زودتر از موعد. بعد نوبت 
 | `Support\FakePanel` | هر HTTP خروجی دیگر: یک پنل VPN، Resend | <code dir="ltr">panelHttp()</code>: <code dir="ltr">ok()</code>، <code dir="ltr">fail()</code>، <code dir="ltr">raw()</code>، <code dir="ltr">refuse()</code>، <code dir="ltr">calls()</code>، <code dir="ltr">request()</code>، <code dir="ltr">params()</code>، <code dir="ltr">options()</code>؛ درخواستی که برایش پاسخی در صف نباشد تست را ناموفق می‌کند، مگر با <code dir="ltr">$obliging</code> |
 | `Fakes\FakePanelDriver`، `Fakes\FakeProvider` | کانکتور یک پنل VPN، برای همه لایه‌های بالاتر از آن | <code dir="ltr">fakePanel()</code>، بعد سروری با `driver: fake`؛ <code dir="ltr">$failing</code> پیش از انجام کار خطا می‌دهد و <code dir="ltr">$unanswered</code> بعد از آن |
 | `Support\FakeCustomPanel`، `FakePackagePanel` | یک «پنل سفارشی» شبیه Marzban، و پنل فروشنده‌ای با پکیج‌های ثابت | <code dir="ltr">outgoingFake(FakeCustomPanel::class)</code>؛ هر کدام را با propertyهای publicش می‌شود عمدا خراب کرد |
-| `Support\FakeCubePay`، `FakeZarinpal`، `FakeAtlasPay`، `FakeAban`، `FakeAqayePardakht`، `FakeVariza`، `FakeBluepal`، `FakeRialit`، `FakeRikhtam`، `FakeNowPayments`، `FakeZibal`، `FakeNextPay`، `FakeBitPayIr`، `FakeVandar`، `FakePayPing` | API هر درگاه پرداخت | helper هم‌نام خودش (<code dir="ltr">cubePay()</code>، <code dir="ltr">zarinpal()</code> …)، و برای PayPing <code dir="ltr">outgoingFake(FakePayPing::class)</code>. هر کدام مثل درگاه واقعی پرداخت را انجام می‌دهد، می‌بندد یا رد می‌کند، و <code dir="ltr">down()</code> از دسترس خارجش می‌کند؛ آن‌هایی که خودشان به فروشگاه خبر می‌دهند webhook خود را می‌نویسند تا تست بفرستدش (<code dir="ltr">FakeVariza::webhook()</code>، <code dir="ltr">FakeNowPayments::ipn()</code>، <code dir="ltr">FakeRikhtam::deposit()</code>) |
+| `Support\FakeCubePay`، `FakeZarinpal`، `FakeAtlasPay`، `FakeAban`، `FakeAqayePardakht`، `FakeVariza`، `FakeBluepal`، `FakeRialit`، `FakeRikhtam`، `FakeNowPayments`، `FakeZibal`، `FakeNextPay`، `FakeBitPayIr`، `FakeVandar`، `FakePayPing`، `FakePayStar`، `FakeOxaPay`، `FakeCryptoPay`، `FakeCoinPayments` | API هر درگاه پرداخت | helper هم‌نام خودش (<code dir="ltr">cubePay()</code>، <code dir="ltr">zarinpal()</code>، <code dir="ltr">oxaPay()</code>، <code dir="ltr">coinPayments()</code> …)، و برای PayPing، PayStar و Crypto Pay <code dir="ltr">outgoingFake(FakePayStar::class)</code>. هر کدام مثل درگاه واقعی پرداخت را انجام می‌دهد، می‌بندد یا رد می‌کند، و <code dir="ltr">down()</code> از دسترس خارجش می‌کند؛ آن‌هایی که خودشان به فروشگاه خبر می‌دهند webhook خود را می‌نویسند تا تست بفرستدش (<code dir="ltr">FakeVariza::webhook()</code>، <code dir="ltr">FakeCryptoPay::webhook()</code>، <code dir="ltr">FakeNowPayments::ipn()</code>، <code dir="ltr">FakeRikhtam::deposit()</code>)، و <code dir="ltr">FakeOxaPay::notice()</code> و <code dir="ltr">FakeCoinPayments::notice()</code> بدنه یک اعلان را. <code dir="ltr">FakePayStar::pay()</code> چیزی را که بازگشت مشتری همراه دارد پس می‌دهد، برای <code dir="ltr">OnlinePayments::heardReturn()</code>؛ <code dir="ltr">FakeCoinPayments::clockAhead()</code> ساعتش را از ساعت فروشگاه جدا می‌کند، چون امضایی را که بیش از یک دقیقه از آن گذشته نمی‌پذیرد |
+| `Support\FakeStars` | ستاره‌های تلگرام یک ربات: لینک‌هایی که ساخته و فهرست تراکنش‌هایش | <code dir="ltr">FakeStars::under($this-&gt;telegram())</code>: <code dir="ltr">pay()</code> یک لینک را با payload آن می‌پردازد، <code dir="ltr">refund()</code>، <code dir="ltr">fill()</code> فهرست را با فروش‌های دیگر پر می‌کند، و <code dir="ltr">$leftOut</code> موردهایی است که تلگرام از یک صفحه جا می‌اندازد. برای پاسخی که گم می‌شود، <code dir="ltr">outgoingFake(FakeStars::class)</code> همراه <code dir="ltr">telegramAsOutgoing()</code>، که درخواست‌های Bot API را از کلاینت خروجی می‌فرستد. فیکسچر <code dir="ltr">starsMethod()</code> ربات فروشگاه را در حال polling می‌گذارد، چون رباتی که پیام‌ها به آن نمی‌رسد ستاره نمی‌خواهد |
+| `Support\FakeTronGrid`، `FakeBscNodes`، `FakeToncenter` | چیزی که سه بلاکچین از آن خوانده می‌شوند: TronGrid، نودهای عمومی BNB Smart Chain همراه یک نود اختصاصی، و toncenter؛ هر کدام روی زنجیره کوچکی مال خود تست | <code dir="ltr">outgoingFake(FakeTronGrid::class)</code>، و روشش از <code dir="ltr">tronChainMethod()</code>، <code dir="ltr">bscChainMethod()</code> و <code dir="ltr">tonChainMethod()</code>. متد <code dir="ltr">pay()</code> همان را می‌فرستد که پرداخت خواسته، و <code dir="ltr">transfer()</code>، <code dir="ltr">gram()</code> و <code dir="ltr">usdt()</code> هر چیز دیگری را: نهایی یا نه، ناموفق، یا از توکنی که فقط همان نام را دارد؛ <code dir="ltr">down()</code> از دسترس خارجش می‌کند (در نودها <code dir="ltr">$down</code>، یکی یکی با هاستشان)، و <code dir="ltr">stall()</code> فهرستی قدیمی را سر جایش نگه می‌دارد که همچنان جواب می‌دهد |
+| `Support\FakeNetwork` | یک بلاکچین که از نوع خاصی نیست، یک `Network` بدون HTTP: فهرست بریده، جاافتادگی، تراکنشی که درباره‌اش چیزی نمی‌گوید | در خود تست ساخته و به `ChainGateway` داده می‌شود |
 | `Support\FakeTelegramLogin`، `FakeGoogleLogin` | سرویس‌دهنده‌های OpenID | <code dir="ltr">telegramLogin()</code>، <code dir="ltr">googleLogin()</code> |
 | `Support\FakeTurnstile`، `AltchaWidget` | بررسی Cloudflare؛ مرورگری که ALTCHA را حل می‌کند | <code dir="ltr">turnstile()</code>؛ <code dir="ltr">AltchaWidget::solve()</code> |
 | `Fakes\RecordingMailTransport`، `RecordingSmsSender` | سرور ایمیل، سرویس پیامک | <code dir="ltr">mail()</code>، <code dir="ltr">sms()</code> |
@@ -224,7 +245,8 @@ callback جعلی، تکراری یا زودتر از موعد. بعد نوبت 
 | `Fakes\NullSleeper`، `RecordingSleeper` | صبر کردن | از موقع boot سر جایش است؛ دومی وقتی که تست می‌خواهد صبرها را بسنجد |
 
 فیک هر درگاه از روی مستنداتش نوشته شده، نه از روی پاسخ‌های ضبط‌شده: جایی که مستندات چیزی نگفته، docblock فیک می‌گوید چه فرضی کرده
-است.
+است. فیک‌های سه بلاکچین شکل پاسخ‌هایی را دارند که از خود سرویس‌ها خوانده شده، و درباره آنچه آن پاسخ‌ها نشان نداده‌اند همین را
+می‌گویند.
 
 ## کنترل‌هایی فراتر از تست‌ها
 
@@ -283,7 +305,13 @@ callback جعلی، تکراری یا زودتر از موعد. بعد نوبت 
   نمونه واقعی امتحان کنید، و در Pull request بنویسید امتحان شده یا نه.
 - **دیتابیس MySQL و MariaDB.** مجموعه روی SQLite اجرا می‌شود، که قفل ردیف و بن‌بست ندارد و در نوع ستون‌ها آسان‌گیرتر است. اینکه دو
   پروسه واقعا با یک ردیف چه می‌کنند، و ارتقا روی دیتابیسی پر، را باید روی دیتابیس دورریختنی خودتان امتحان کنید (نه دیتابیس یک
-  فروشگاه). فقط منبع دیتابیس انتقال تستی برای این کار دارد، که وقتی `AMOBOT_TEST_MYSQL` یک دیتابیس را نام ببرد اجرا می‌شود.
+  فروشگاه). فقط منبع دیتابیس انتقال تستی برای این کار دارد، که وقتی `AMOBOT_TEST_MYSQL` یک دیتابیس را نام ببرد اجرا می‌شود. قاعده‌هایی که
+  نمی‌گذارند پرداخت روی بلاکچین دو بار حساب شود برای 0.15.0 همین‌طور امتحان شدند، روی MariaDB 10.11 و با پروسه‌هایی که با هم مسابقه
+  می‌دادند. قاعده‌ها برقرار ماندند و دو ایراد پیدا شد که مجموعه تست نشانشان نمی‌دهد: دو نوشتن که منتظر هم می‌ماندند، و یک update روی JSON که
+  MariaDB رد می‌کند ([دیتابیس](Database.md#قیدهای-اسکیما)). حالا `Unit\Database\JsonKeysTest` با خواندن SQL ساخته‌شده برای MySQL مراقب دومی
+  است. بعد هر دو راه‌حل دوباره همان‌جا امتحان شدند و درست بودند: در ۶٬۰۰۰ دور اجباری هیچ بن‌بستی پیش نیامد، هر نوع مقداری نوشته و
+  دوباره خوانده شد، و `LateCoinPaymentTest` و `TronChainPaymentsTest` آنجا کامل پاس شدند. دستور JSON روی MySQL 8 واقعی هنوز اجرا
+  نشده است.
 - **ظاهر صفحه‌ها.** هیچ تستی صفحه‌ای را نمی‌کشد: خودتان نگاهش کنید.
 - **چند چیز در ویندوز** — مجوز فایل‌ها، لینک‌ها، PHP وب‌سرور — آنجا skip می‌شوند؛ CI روی لینوکس است. تعداد skipشده‌ها را ببینید: تستی
   که اجرا نشده چیزی را ثابت نمی‌کند.

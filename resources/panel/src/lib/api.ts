@@ -23,6 +23,8 @@ export interface FailureFacts {
   timedOut?: boolean
   /** No answer while the browser said it was offline. */
   offline?: boolean
+  /** It said so as the request was made, too: nothing left the device. Offline without it, the server may have had the request. */
+  unsent?: boolean
   /** With APP_DEBUG, what the server threw: «RuntimeException: disk on fire». */
   debug?: string | null
   /**
@@ -30,6 +32,11 @@ export interface FailureFacts {
    * `insufficient_user_authentication` (a sign-in more recent is needed first).
    */
   challenge?: string | null
+  /**
+   * A 503 to a transfer's hash (`POST /payments/{id}/transaction`): whether the hash was kept all the same, to be asked
+   * with again. Null for any other failure, where nothing is known of it.
+   */
+  kept?: boolean | null
 }
 
 export class ApiError extends Error {
@@ -200,6 +207,7 @@ async function request<T>(
   signal?.addEventListener('abort', giveUp, { once: true })
   const send = (address: string, init: RequestInit) => (onUploadProgress ? sendTracked(address, init, onUploadProgress) : fetch(address, init))
 
+  const unsent = navigator.onLine === false
   let response: Response
   let text = ''
   let bytes: Blob | null = null
@@ -225,7 +233,12 @@ async function request<T>(
   } catch {
     // The browser's own words ("Failed to fetch") mean nothing to the admin; lib/failure words what happened.
     const offline = navigator.onLine === false
-    throw new ApiError(0, timedOut ? `No answer within ${timeoutMs / 1000} seconds` : 'No answer: the request did not reach the server', {}, { endpoint, timedOut, offline, foreign: true })
+    throw new ApiError(
+      0,
+      timedOut ? `No answer within ${timeoutMs / 1000} seconds` : 'No answer: the request did not reach the server',
+      {},
+      { endpoint, timedOut, offline, unsent: unsent && offline, foreign: true },
+    )
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', giveUp)
@@ -266,6 +279,7 @@ async function request<T>(
       foreign: message === null,
       debug: data.debug ? `${data.debug.exception}: ${data.debug.detail}` : null,
       challenge: response.headers.get('WWW-Authenticate'),
+      kept: data.kept ?? null,
     })
     if (!signIn && (error.status === 401 || sessionReplaced(error))) {
       sessionEndListeners.forEach((listener) => listener(error))

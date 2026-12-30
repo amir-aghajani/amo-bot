@@ -27,7 +27,9 @@ use Psr\Log\LoggerInterface;
 /**
  * Routes each update to its handler, as routes/bot.php registers them. Every update is served once: a copy Telegram
  * sends again is recognised by its id, and a chat sending faster than a person is ignored while it floods
- * (ReceivedUpdates). A group's update goes to the group routes only (no user, session or gates). A private chat's update
+ * (ReceivedUpdates). A payment made in Telegram goes to the payment route alone, whoever paid and wherever: no gate, ban
+ * or pace holds it back, and the chat's step stays. A group's update goes to the group routes only (no user, session or
+ * gates). A private chat's update
  * — whose chat must be its sender's — passes the ban check and the gates (a /start link a gate holds back waits in the
  * chat for the update that gets through), then takes the first route that matches:
  *   1. /command             (navigation)
@@ -77,6 +79,9 @@ final class Dispatcher
 
     /** @var class-string<GroupHandler>|null What else a group sends */
     private ?string $group = null;
+
+    /** @var class-string<PaymentHandler>|null What Telegram asks and says of a payment made in it */
+    private ?string $payment = null;
 
     public function __construct(
         private readonly ContainerInterface $container,
@@ -205,9 +210,24 @@ final class Dispatcher
         return $this;
     }
 
+    /** @param class-string<PaymentHandler> $handler Telegram's question before a payment, and its word of one made */
+    public function payment(string $handler): self
+    {
+        $this->payment = $handler;
+
+        return $this;
+    }
+
     /** Serve one update, as the class comment describes; nothing it throws escapes (it is logged). */
     public function dispatch(Update $update): void
     {
+        // Before the chat is looked for: the question names none.
+        if ($update->isPayment()) {
+            $this->servePayment($update);
+
+            return;
+        }
+
         $chatId = $update->chatId();
         if ($chatId === null) {
             return;
@@ -287,6 +307,33 @@ final class Dispatcher
         }
     }
 
+    /**
+     * A payment's update, to its route, once — a flooding chat's too: money moved, or waits on the answer. A question whose
+     * claim fails is served all the same: its payer is waiting, and answering one twice does no harm.
+     */
+    private function servePayment(Update $update): void
+    {
+        if ($this->payment === null) {
+            return;
+        }
+        try {
+            try {
+                $new = $this->isNew($update);
+            } catch (\Throwable $e) {
+                if ($update->preCheckout() === null) {
+                    throw $e;
+                }
+                $this->logger->error('Whether payment question {id} is new could not be told, so it is answered: {message}', ['id' => $update->id(), 'message' => $e->getMessage(), 'exception' => $e]);
+                $new = true;
+            }
+            if ($new) {
+                $this->container->get($this->payment)->handle($update);
+            }
+        } catch (\Throwable $e) {
+            $this->logger->error('Payment update {id} failed: {message}', ['id' => $update->id(), 'message' => $e->getMessage(), 'exception' => $e]);
+        }
+    }
+
     /** A group's update, to its route, once; whatever fails there is logged — nobody in the group is told. */
     private function serveGroup(Update $update): void
     {
@@ -311,12 +358,21 @@ final class Dispatcher
         }
     }
 
+    /** Whether the bot gets the update for the first time: a copy of one served already is logged, and left. */
+    private function isNew(Update $update): bool
+    {
+        if ($this->received->claim($update)) {
+            return true;
+        }
+        $this->logger->info('Telegram sent update {id} again; it was served once already', ['id' => $update->id()]);
+
+        return false;
+    }
+
     /** Whether to serve the update: not a copy of one served already, nor from a chat flooding the bot (logged once). */
     private function claim(Update $update): bool
     {
-        if (!$this->received->claim($update)) {
-            $this->logger->info('Telegram sent update {id} again; it was served once already', ['id' => $update->id()]);
-
+        if (!$this->isNew($update)) {
             return false;
         }
 

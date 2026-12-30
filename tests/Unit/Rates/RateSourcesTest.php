@@ -16,7 +16,7 @@ use Tests\Support\FakeRates;
 use Tests\TestCase;
 
 /**
- * The rate sources read on their real answers (tests/Fixtures/rates, captured 2026-12-11; tgju's built from its source
+ * The rate sources read on their real answers (tests/Fixtures/rates, captured 2026-12-11, GRAM's markets 2026-12-29; tgju's built from its source
  * code): every quote out of a driver is Toman per unit — Nobitex's Rial divided by ten, tgju's Toman as it is, a price
  * in Tether or dollars crossed with the same answer's —, each side where the source gives it; what a source has no
  * price for ("-", a closed market, an item it marks stale, a unit it does not know, another asset) is no quote, and an
@@ -42,7 +42,7 @@ final class RateSourcesTest extends TestCase
         self::assertSame(['last' => '296112', 'buy' => '296002', 'sell' => '296112', 'mid' => '296057', 'higher' => '296112', 'lower' => '296002'], $quotes['USDT']->prices, 'TMN is Toman: the strings padded to sixteen places read whole');
         self::assertSame('13868410175', $quotes['BTC']->price(RateSide::Last));
         self::assertSame('13886', $quotes['DOGE']->price(RateSide::Last));
-        self::assertArrayNotHasKey('TON', $quotes, 'TONTMN answers "-" on every side: no price');
+        self::assertSame(['204473', '203851'], [$quotes['TON']->price(RateSide::Last), $quotes['TON']->price(RateSide::Buy)], 'GRAM, the name its coin has now');
         self::assertArrayNotHasKey('USD', $quotes, 'no money markets');
         self::assertSame(['GET https://api.wallex.ir/v1/markets'], $this->sources->calls(), 'one call for every market');
     }
@@ -120,7 +120,7 @@ final class RateSourcesTest extends TestCase
         self::assertSame(['last' => '295480', 'buy' => '295480', 'sell' => '295699', 'mid' => '295589.5', 'higher' => '295699', 'lower' => '295480'], $quotes['USDT']->prices, 'bestBuy the bid, bestSell the ask, each a tenth');
         self::assertSame('13809260132', $quotes['BTC']->price(RateSide::Last));
         self::assertSame('13865.1', $quotes['DOGE']->price(RateSide::Last), 'a tenth of a Toman kept');
-        self::assertArrayNotHasKey('TON', $quotes, 'no Toncoin market');
+        self::assertSame('205029', $quotes['TON']->price(RateSide::Last), 'GRAM, the name its coin has now');
         self::assertSame(['GET https://apiv2.nobitex.ir/market/stats?dstCurrency=rls'], $this->sources->calls(), 'one call while no symbol is in Tether');
     }
 
@@ -351,10 +351,20 @@ final class RateSourcesTest extends TestCase
         self::assertSame([], $this->source('sarfe')->quotes([], []), 'nothing asked: nothing to price, no failure');
     }
 
-    public function testWallexOffersNoToncoinWhoseMarketsHaveNoPrice(): void
+    /** Toncoin was renamed Gram: the exchanges price the new name — the old one's markets are dead —, Sarfe the old one still. */
+    public function testTonsCoinIsReadByTheNameEachSourceListsItBy(): void
     {
-        self::assertArrayNotHasKey('TON', $this->source('wallex')->symbols());
-        self::assertArrayHasKey('TON', $this->source('sarfe')->symbols());
+        self::assertSame(['GRAMTMN', 'gram-rls', 'TON/IRT'], array_map(fn(string $source): string => $this->source($source)->symbols()['TON'], ['wallex', 'nobitex', 'sarfe']));
+        self::assertSame('228871', $this->quotes('sarfe')['TON']->price(RateSide::Last));
+        self::assertSame('204317.28', $this->quotes('wallex', ['TON' => 'GRAMUSDT'])['TON']->price(RateSide::Last), '0.69 USDT × 296,112 Toman');
+        self::assertSame('202994.76', $this->quotes('nobitex', ['TON' => 'gram-usdt'])['TON']->price(RateSide::Last), '0.687 USDT × 295,480 Toman');
+        self::assertArrayNotHasKey('TON', $this->quotes('wallex', ['TON' => 'TONTMN', 'BTC' => 'BTCTMN']));
+
+        // Sarfe on the new name too, one day: the owner's symbol is all there is to change.
+        $this->sources->edit('sarfe', static fn(array $json): array => ['GRAM/IRT' => $json['TON/IRT'], 'GRAM/USDT' => $json['TON/USDT']] + array_diff_key($json, ['TON/IRT' => true, 'TON/USDT' => true]));
+        self::assertSame('228871', $this->quotes('sarfe', ['TON' => 'GRAM/IRT'])['TON']->price(RateSide::Last));
+        self::assertSame('228871.026', $this->quotes('sarfe', ['TON' => 'GRAM/USDT'])['TON']->price(RateSide::Last));
+        self::assertArrayNotHasKey('BTC', $this->quotes('sarfe', ['BTC' => 'GRAM/IRT']), 'another coin\'s');
     }
 
     public function testNobitexsTetherCallFailingCostsOnlyItsTetherMarkets(): void
@@ -364,7 +374,7 @@ final class RateSourcesTest extends TestCase
         $quotes = $this->quotes('nobitex', ['BTC' => 'btc-usdt']);
 
         self::assertArrayNotHasKey('BTC', $quotes, 'its Tether market not read');
-        self::assertSame(['USDT', 'USDC', 'ETH', 'TRX', 'LTC', 'DOGE'], array_keys($quotes), 'the Rial ones stand');
+        self::assertSame(['USDT', 'USDC', 'ETH', 'TRX', 'TON', 'LTC', 'DOGE'], array_keys($quotes), 'the Rial ones stand');
     }
 
     public function testAPriceThatRoundsToNothingIsNone(): void

@@ -72,16 +72,44 @@ never the order's Toman.
 - **«⚠️ پرداخت آنلاین برای بررسی پشتیبانی نگه داشته شد»** — an online payment the shop would not settle by itself, said
   once: the customer, what it pays for, the amount, the method, its id at the gateway, why, and what the gateway said —
   and who asked, when support's «استعلام از درگاه» found it. The report says what to do for its case: while the order is
-  open it takes no other payment and is never cancelled by itself; after the order closed, look in the gateway's panel
-  before «لغو پرداخت»; opened under a merchant code or key changed since, look it up there under the old one
-  ([Payment methods](Payment-Methods.md#a-payment-held-for-you)).
-- **«⚠️ شماره تراکنش پرداخت آنلاین از درگاه پرسیده نشد»** — a transaction id the shop will not ask the gateway about again,
-  with the id («🔢 شماره تراکنش»), why, and where it came from: look it up in the gateway's panel, and give it with «ثبت
-  شماره تراکنش» where the gateway takes it. Three a payment a day at most
-  ([Payment methods](Payment-Methods.md#every-online-gateway)).
-- **«⚠️ پول دیگری روی پرداخت آنلاین تسویه‌شده»** — a second payment of one NOWPayments invoice: the shop neither settles
-  nor holds it; check it at the gateway and give the customer what is theirs by hand
-  ([Payment methods](Payment-Methods.md#nowpayments)).
+  open it takes no other payment and is never cancelled by itself, so give the customer what is theirs by hand first and
+  press «لغو پرداخت» after, which closes the order too; after the order closed, look in the gateway's panel before «لغو
+  پرداخت»; opened under a merchant code or key changed since, look it up there under the old one ([Payment
+  methods](Payment-Methods.md#a-payment-held-for-you)). It names the place to look: the gateway's panel, for Telegram
+  Stars the bot's Star transactions in Telegram, and for a coin sent to [your own
+  wallet](Payment-Methods.md#what-is-held-for-you) its network and that wallet. For such a coin it says the exact amount
+  asked («🪙 مقدار دقیقی که باید می‌رسید»), the address, the hashes given, and what arrived, what that is worth today,
+  when and by which transaction («📦 آنچه رسیده است»). A transfer [sent after the payment's
+  time](Payment-Methods.md#money-that-comes-late) is said to be so, whatever the payment is held for: what is due is its
+  worth today, not the payment's sum, and the report says how to work it out; one held for that very reason has both
+  worths («💱 ارزش آن: هنگام باز شدن پرداخت … · حالا …»). **A hash does not say who sent the coin**: make sure it is this customer's before
+  you give anything. «⛔️ همین واریز پیش‌تر پرداخت #… را هم نگه داشته است …» means that the same transfer was named on
+  another payment too: give it once.
+- **«⚠️ درگاه نتیجه پرداخت آنلاین را نگفت»** — a payment closed without the shop learning whether it was paid, with the
+  last error: look it up in the gateway's panel, and if it was paid press «استعلام از درگاه» once the gateway answers.
+  For Telegram Stars it is «⚠️ تلگرام نتیجه پرداخت با ستاره را نگفت», and for a coin sent to your own wallet «⚠️ نتیجه
+  پرداخت آنلاین از شبکه گرفته نشد»: look in the wallet, and give the transfer's hash with «ثبت هش تراکنش» if it is
+  there. The first five of a method a day; the rest have the same note on «پرداخت‌ها».
+- **«⚠️ شماره تراکنش پرداخت آنلاین از درگاه پرسیده نشد»** — a transaction id the shop will not ask the gateway about
+  again, with the id («🔢 شماره تراکنش»), why, and where it came from: look it up in the gateway's panel, and give it
+  with «ثبت شماره تراکنش» where the gateway takes it. For a coin sent to your own wallet it is «⚠️ هش تراکنش پرداخت
+  آنلاین از شبکه پرسیده نشد», given with «ثبت هش تراکنش». Three a payment a day at most ([Payment
+  methods](Payment-Methods.md#every-online-gateway)).
+- **«⚠️ پول دیگری روی پرداخت آنلاین تسویه‌شده»** — a second payment of one NOWPayments invoice, or of one order in
+  Telegram Stars; for a coin sent to your own wallet it is «⚠️ پول بیشتری روی پرداخت آنلاین تسویه‌شده», more than the sum
+  in the transfer that paid it, or another transfer. The shop neither settles nor holds it; check it at the gateway (for
+  Stars, in the bot's transactions in Telegram; for a coin, in your wallet) and give the customer what is theirs by hand
+  ([NOWPayments](Payment-Methods.md#nowpayments), [Telegram Stars](Payment-Methods.md#telegram-stars)) — of a coin, what
+  the part beyond the sum is worth today. For a coin, a whole second sum is always reported, and small transfers four
+  times a payment at the most, since anyone may send them to a public address: the last says there will be no more («🔕
+  …»).
+- **«⚠️ خبر تازه از پول پرداختی که پشتیبانی لغو کرده بود»** — a gateway, or Telegram for Stars, says something new of the
+  money of a payment that was held for support and that support cancelled. The cancel stands, and the customer is told
+  nothing: check it there, and if the money is with you and the customer never had what is theirs, give it by hand.
+- **«⚠️ واریز پرداخت نگه‌داشته‌شده رسید»** — a coin sent to your own wallet came for a payment that support already has:
+  nothing is settled by itself. Look at the payment again before you give or refuse anything ([Payment
+  methods](Payment-Methods.md#what-is-held-for-you)). One support had cancelled is back in the «نگه داشته شده» list, and
+  the report says so: press «لغو پرداخت» again once you have looked.
 
 In the main bot's group alone:
 

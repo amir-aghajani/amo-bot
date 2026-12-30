@@ -191,7 +191,8 @@ final class RateCurrencyScreen extends BaseScreen
         $held = Json::text($currency, 'held_rate');
         $enabled = ($settings['enabled'] ?? false) === true;
 
-        $view = View::make(Rates::chip($status) . ' ' . $name . ' (' . $code . ')', ...Rates::under());
+        // Beside its name, what follows an amount of it — the panels' word for it —, not the code a row keeps (TON's is GRAM).
+        $view = View::make(Rates::chip($status) . ' ' . $name . ' (' . Currencies::of($code)->unit() . ')', ...Rates::under());
         $reason = Json::text($currency, 'reason');
         if ($reason !== null && $status !== 'off') {
             $view->line('⚠️ ' . Fmt::e($reason));

@@ -8,6 +8,7 @@ use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
 use App\Core\Http\IdempotencyKey;
 use App\Modules\Auth\Principal;
+use App\Modules\Payments\Enums\MoneyPlace;
 use App\Modules\Payments\Enums\OnlineState;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\GatewayAskFailedException;
@@ -42,10 +43,24 @@ final class PaymentsController extends ApiController
     public const GATEWAY_DOWN_UNKEPT = 'درگاه پرداخت الان جواب نمی‌دهد و شماره تراکنش روی پرداخت نماند؛ کمی بعد دوباره ثبتش کنید.';
 
     /**
+     * GATEWAY_DOWN and its two of a payment made straight on a blockchain: no gateway, a network that did not say — out of
+     * reach, or the wallet not read whole —, and the transfer's hash in the transaction id's place.
+     */
+    public const NETWORK_DOWN = 'نتیجه این پرداخت الان از شبکه گرفته نشد و چیزی تغییر نکرد؛ کمی بعد دوباره استعلام کنید یا هش تراکنش را ثبت کنید.';
+    public const NETWORK_DOWN_KEPT = 'نتیجه این هش الان از شبکه گرفته نشد، ولی هش روی پرداخت ماند و فروشگاه تا ۲۴ ساعت خودش دوباره با آن از شبکه می‌پرسد. اگر شبکه در این مدت هیچ جوابی ندهد، پرداخت برای بررسی شما نگه داشته می‌شود؛ زودتر هم می‌توانید «استعلام از شبکه» را بزنید.';
+    public const NETWORK_DOWN_UNKEPT = 'نتیجه این هش الان از شبکه گرفته نشد و هش روی پرداخت هم نماند؛ کمی بعد دوباره ثبتش کنید.';
+
+    /**
      * What the admin reads when the payment was opened under a merchant code or key its method no longer has (Payments\
      * GatewayRegistry::credentialMoved()): its gateway is not asked with the one it has now — no outage to wait out.
      */
     public const GATEWAY_MOVED = 'این پرداخت با کد مرچنت یا کلید قبلی درگاه باز شده است و با کد یا کلیدی که روش پرداخت الان دارد از درگاه پرسیده نمی‌شود؛ برای استعلام، همان کد یا کلید قبلی را در روش پرداخت برگردانید، یا پرداخت را در پنل درگاه با همان کد یا کلید بررسی کنید.';
+
+    /** GATEWAY_DOWN of a payment in Telegram Stars: Telegram is what was asked. */
+    public const TELEGRAM_DOWN = 'نتیجه این پرداخت الان از تلگرام گرفته نشد و چیزی تغییر نکرد؛ کمی بعد دوباره استعلام کنید.';
+
+    /** GATEWAY_MOVED of a payment in Telegram Stars, whose only credential is the bot itself: another is the shop's now. */
+    public const BOT_MOVED = 'این پرداخت را ربات قبلی فروشگاه باز کرده است و با رباتی که فروشگاه الان دارد از تلگرام پرسیده نمی‌شود؛ برای استعلام، توکن همان ربات قبلی را برگردانید، یا پرداخت را در تراکنش‌های ستاره همان ربات در تلگرام بررسی کنید.';
 
     /** …of a transaction id support gave: kept on the payment, asked once the old code or key is back. */
     public const GATEWAY_MOVED_KEPT = self::GATEWAY_MOVED . ' شماره تراکنش روی پرداخت ماند.';
@@ -218,8 +233,9 @@ final class PaymentsController extends ApiController
      * An ask of the payment's gateway (`$ask`: what it said, and whether it was asked) answered with the payment as it
      * stands after: a 503 in the admin's words while the gateway cannot be asked (the log says why) — of a transaction id,
      * whether it was kept on the payment or not; of one opened under a merchant code or key its method no longer has,
-     * that it is not asked until that is back (GATEWAY_MOVED) —; held by this very ask — the gateway's answer did not fit
-     * it, or closed it with money in —, a 422 on `status` in its note's words.
+     * that it is not asked until that is back (GATEWAY_MOVED, BOT_MOVED); in the words of who was asked (Enums\MoneyPlace):
+     * a blockchain's network (NETWORK_DOWN), or Telegram (TELEGRAM_DOWN) —; held by this very ask — the gateway's answer did not fit it, or closed it with
+     * money in —, a 422 on `status` in its note's words.
      *
      * @param 'check'|'transaction' $action
      * @param \Closure(): array{OnlineState, bool} $ask
@@ -238,8 +254,15 @@ final class PaymentsController extends ApiController
             $this->logger->warning('Payment {id}\'s gateway could not be asked from a panel: {detail}', ['id' => $payment->id, 'detail' => $e->detail]);
             // Opened under a code or key its method no longer has: not asked until that is back — no outage to wait out.
             $moved = $this->gateways->credentialMoved($payment);
+            $place = MoneyPlace::of($payment->method->driver, $this->gateways);
 
             throw new GatewayAskFailedException(match (true) {
+                $place === MoneyPlace::Network => match (true) {
+                    $action !== 'transaction' => self::NETWORK_DOWN,
+                    $e->lost => self::NETWORK_DOWN_UNKEPT,
+                    default => self::NETWORK_DOWN_KEPT,
+                },
+                $place === MoneyPlace::Telegram => $moved ? self::BOT_MOVED : self::TELEGRAM_DOWN,
                 $action !== 'transaction' => $moved ? self::GATEWAY_MOVED : self::GATEWAY_DOWN,
                 $e->lost => $moved ? self::GATEWAY_MOVED_UNKEPT : self::GATEWAY_DOWN_UNKEPT,
                 default => $moved ? self::GATEWAY_MOVED_KEPT : self::GATEWAY_DOWN_KEPT,

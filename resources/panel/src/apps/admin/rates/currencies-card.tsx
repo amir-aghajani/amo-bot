@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import { api, ApiError } from '@/lib/api'
 import type { RateCurrency, Rates, RatesResponse, RateStatus } from '@/lib/api-types'
-import { formatRate, markupWords } from '@/lib/currencies'
+import { currencyUnit, formatRate, markupWords } from '@/lib/currencies'
 import { messageOf } from '@/lib/failure'
 import { formatDate, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
@@ -191,7 +191,7 @@ function CurrencyRow({ currency, source, heldSource, busy, onToggle, onEdit, onA
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-body font-medium">{currency.name}</span>
         <bdi dir="ltr" className="text-footnote text-muted-foreground">
-          {currency.code}
+          {currencyUnit(currency.code)}
         </bdi>
         <StatusBadge status={{ label: currency.status_label, tone: TONES[currency.status] }} />
         <span className="ms-auto flex items-center gap-2">

@@ -52,10 +52,12 @@ use Tests\Support\FakeAqayePardakht;
 use Tests\Support\FakeAtlasPay;
 use Tests\Support\FakeBitPayIr;
 use Tests\Support\FakeBluepal;
+use Tests\Support\FakeCoinPayments;
 use Tests\Support\FakeCubePay;
 use Tests\Support\FakeGoogleLogin;
 use Tests\Support\FakeNextPay;
 use Tests\Support\FakeNowPayments;
+use Tests\Support\FakeOxaPay;
 use Tests\Support\FakePanel;
 use Tests\Support\FakeRialit;
 use Tests\Support\FakeRikhtam;
@@ -423,6 +425,12 @@ abstract class TestCase extends BaseTestCase
         return $this->telegram;
     }
 
+    /** The Bot API's calls sent through the outgoing client's transport, so the fake under it (outgoingFake()) answers them. */
+    protected function telegramAsOutgoing(): void
+    {
+        self::transport('telegram.transport')->setHandler(self::transport('http.transport'));
+    }
+
     /**
      * A picture's width, height and type off its header; null for bytes that are no picture.
      *
@@ -546,6 +554,18 @@ abstract class TestCase extends BaseTestCase
     protected function nowPayments(): FakeNowPayments
     {
         return $this->outgoingFake(FakeNowPayments::class);
+    }
+
+    /** OxaPay's API as the outgoing client's transport for this test; its notices are the test's to send. */
+    protected function oxaPay(): FakeOxaPay
+    {
+        return $this->outgoingFake(FakeOxaPay::class);
+    }
+
+    /** CoinPayments' API as the outgoing client's transport for this test; its notices are the test's to send. */
+    protected function coinPayments(): FakeCoinPayments
+    {
+        return $this->outgoingFake(FakeCoinPayments::class);
     }
 
     /** Vandar's IPG API as the outgoing client's transport for this test. */

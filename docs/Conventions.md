@@ -110,7 +110,9 @@ under its field.
 A refusal the user can act on is a `Core\Exceptions\DomainRuleException` whose message is already written for them:
 `status()` (422 by default: refused in this state; 409 another row holds on to it; 413 too large; 429 try later, with
 `Retry-After`; 502 a panel or service failed) and `field()` for the request field it concerns. `ValidationException`
-carries several fields (`ValidationException::on()` for one, `ifAny()` to throw only when there are errors). A
+carries several fields (`ValidationException::on()` for one, `ifAny()` to throw only when there are errors). What a
+program must read beside the message is `facts()`: each a field of the answer of its own, described in the API's
+description (`now` of a settings form changed since, `kept` of a transfer's hash), never left to the words. A
 controller never catches these to word them again: `Core\Http\ErrorHandler` answers every failure in the one JSON shape
 (`Core\Http\Json::error()`), a missing row (`findOrFail()`, `ApiController::load()`) is a 404, and anything else is a
 logged 500. Never hand a raw exception message to a user; a VPN panel's failure is worded by

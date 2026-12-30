@@ -10,6 +10,7 @@ use App\Modules\Orders\Exceptions\FirstPurchaseUsedException;
 use App\Modules\Orders\Exceptions\ServiceChangedHandsException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\DTO\Shortfall;
+use App\Modules\Payments\Exceptions\PaymentConfirmingException;
 use App\Modules\Payments\Models\Payment;
 use App\Support\Money;
 use App\Support\Prices\CustomerPriceStyle;
@@ -39,8 +40,35 @@ final class CheckoutRefusedException extends DomainRuleException
     public const CANCELLED = 'این سفارش لغو شده است؛ پرداخت نشد یا پشتیبانی آن را لغو کرد. برای خرید دوباره، از نو شروع کنید.';
     public const REFUSED = 'پرداخت انجام نشد؛ دوباره امتحان کنید یا روش پرداخت دیگری انتخاب کنید.';
     public const PAUSED = 'فروشگاه فعلا سفارش نمی‌گیرد؛ کمی بعد دوباره سر بزنید.';
-    public const UNREACHABLE = 'درگاه الان جواب نمی‌دهد؛ اگر پرداخت کرده‌اید، کمی بعد دوباره بررسی کنید.';
-    public const MOVED = 'فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.';
+    /** Of any online payment, one in Telegram Stars too, which has no gateway to its customer. */
+    public const UNREACHABLE = 'نتیجه پرداخت الان معلوم نشد. اگر پرداخت کرده‌اید، دوباره پرداخت نکنید؛ کمی بعد دوباره بررسی کنید و اگر تایید نشد، به پشتیبانی پیام بدهید.';
+    /** UNREACHABLE of a payment made straight on a blockchain: the bot's BotText::PayCoinUnreachable. */
+    public const NETWORK_UNREACHABLE = 'شبکه الان جواب نمی‌دهد. اگر فرستاده‌اید، دوباره پرداخت نکنید؛ کمی بعد دوباره بررسی کنید یا هش تراکنش را ثبت کنید.';
+    /**
+     * NETWORK_UNREACHABLE of a payment a transfer of less came for, the whole sum still to be sent (OnlinePayments::
+     * sendsWhole()): beside the address and what is said over it. The bot's BotText::PayCoinShortUnread.
+     */
+    public const SHORT_UNREAD = 'الان معلوم نیست کل مبلغ رسیده است یا نه، چون شبکه جواب نمی‌دهد. اگر کل مبلغ را فرستاده‌اید دوباره نفرستید؛ چند دقیقه دیگر دوباره بررسی کنید.';
+    /**
+     * UNREACHABLE of a payment with money in, not settled yet: beside words that say so already (the order's `money_in`),
+     * what this answer adds — nothing changed, the shop goes on asking, when to look again.
+     */
+    public const MONEY_IN_UNREACHABLE = 'الان جواب تازه‌ای نرسید و چیزی عوض نشد. دوباره پرداخت نکنید؛ فروشگاه خودش باز هم می‌پرسد و شما هم می‌توانید چند دقیقه دیگر دوباره بررسی کنید.';
+    /** After it while the rest of a sum paid in part is paid on the gateway's page (OnlinePayments::takesRest()): BotText::PayOnlineRest. */
+    public const REST = ' اگر فقط بخشی از مبلغ را پرداخت کرده‌اید، بقیه آن را در همان صفحه درگاه پرداخت کنید.';
+    public const MOVED = PaymentConfirmingException::MOVED;
+
+    /**
+     * The hash of a payer's transfer given while its network cannot be asked: kept on the payment and asked with for
+     * OnlinePayments::NAMED_HOURS, what is found told in a message — or (UNKEPT) not even kept.
+     */
+    public const HASH_KEPT = 'شبکه الان جواب نمی‌دهد. هش ثبت شد و فروشگاه تا ۲۴ ساعت خودش دوباره بررسی می‌کند و اگر واریز را پیدا کند به شما پیام می‌دهد؛ دوباره پرداخت نکنید. اگر تا آن موقع خبری نشد، با همین هش به پشتیبانی پیام بدهید.';
+    /**
+     * HASH_KEPT of a payment whose whole sum is still to be sent (OnlinePayments::sendsWhole()): only who sent it is told
+     * not to send it again. The bot's BotText::PayCoinHashShortKept.
+     */
+    public const HASH_KEPT_SHORT = 'شبکه الان جواب نمی‌دهد و معلوم نیست کل مبلغ رسیده است یا نه. هش ثبت شد و فروشگاه تا ۲۴ ساعت خودش دوباره بررسی می‌کند. اگر کل مبلغ را فرستاده‌اید دوباره نفرستید و چند دقیقه صبر کنید؛ اگر نفرستاده‌اید، تا پایان مهلت کل مقدار را یک‌جا به همان آدرس و با همان کامنت بفرستید. اگر خبری نشد، با همین هش به پشتیبانی پیام بدهید.';
+    public const HASH_UNKEPT = 'شبکه الان جواب نمی‌دهد و هش ثبت نشد؛ چند دقیقه بعد دوباره آن را بفرستید.';
 
     /** Why a paid order was refused at its delivery (notDeliveredWords()). */
     public const NOT_FIRST = 'این سفارش انجام نشد: قیمت یا کد تخفیف آن مخصوص خرید اول بود و خرید دیگری از شما زودتر پرداخت شده بود.';
@@ -54,8 +82,15 @@ final class CheckoutRefusedException extends DomainRuleException
         string $message,
         private readonly int $answer,
         private readonly ?string $about,
+        private readonly ?bool $kept = null,
     ) {
         parent::__construct($message);
+    }
+
+    /** @return array{kept?: bool} Of a hash its network could not be asked with (hashUnasked()): whether it was kept */
+    public function facts(): array
+    {
+        return $this->kept === null ? [] : ['kept' => $this->kept];
     }
 
     public static function short(Shortfall $shortfall): self
@@ -144,7 +179,7 @@ final class CheckoutRefusedException extends DomainRuleException
         };
     }
 
-    /** `$reason`: the payment's note, the gateway's words. */
+    /** `$reason`: the payment's note, as its customer reads it (OrderPresenter::note()). */
     public static function refused(?string $reason): self
     {
         return new self($reason ?? self::REFUSED, 422, 'method_id');
@@ -163,11 +198,31 @@ final class CheckoutRefusedException extends DomainRuleException
 
     /**
      * The online gateway could not say what came of a payment asked about (GatewayUnavailableException): UNREACHABLE —
-     * not the checkout's «another way to pay» (GatewayUnavailableException::UNAVAILABLE): the customer may have paid.
+     * not the checkout's «another way to pay» (GatewayUnavailableException::UNAVAILABLE): the customer may have paid. Made
+     * straight on a blockchain (`$onChain`), it is its network that did not answer; one with money in (`$moneyIn`) was paid
+     * already, and is not to be paid again — but the rest of a sum paid in part, where the gateway's page still takes it
+     * (`$rest`), and the whole sum where a transfer of less came on a blockchain (`$short`), if it was not sent yet.
      */
-    public static function unreachable(): self
+    public static function unreachable(bool $onChain = false, bool $moneyIn = false, bool $rest = false, bool $short = false): self
     {
-        return new self(self::UNREACHABLE, 503, null);
+        return new self(match (true) {
+            $short => self::SHORT_UNREAD,
+            $onChain => self::NETWORK_UNREACHABLE,
+            $moneyIn => self::MONEY_IN_UNREACHABLE . ($rest ? self::REST : ''),
+            default => self::UNREACHABLE,
+        }, 503, null);
+    }
+
+    /**
+     * The network of a payment made straight on a blockchain could not be asked with the hash its payer gave: whether it was
+     * `$kept`; `$short`: the whole sum is still to be sent for it (OnlinePayments::sendsWhole()).
+     */
+    public static function hashUnasked(bool $kept, bool $short = false): self
+    {
+        // Not kept, it is to be given again: said under its field too.
+        return $kept
+            ? new self($short ? self::HASH_KEPT_SHORT : self::HASH_KEPT, 503, null, true)
+            : new self(self::HASH_UNKEPT, 503, 'transaction', false);
     }
 
     /**

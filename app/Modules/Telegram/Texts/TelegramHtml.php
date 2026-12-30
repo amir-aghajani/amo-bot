@@ -49,6 +49,16 @@ final class TelegramHtml
     /** What an admin means as an entity: a number, or a name closed by «;» — unlike the «&» of «R&D». */
     private const LOOKS_LIKE_ENTITY = '/\G&(?:#[xX]?[0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*;)/';
 
+    /** What a pictograph carries on: its variation mark, tone, keycap, a flag's tags, a half-space typed after it. */
+    private const MARKS = '\p{M}\x{200C}\x{1F3FB}-\x{1F3FF}\x{E0020}-\x{E007F}';
+    private const PICTOGRAPH = '[\x{00A9}\x{00AE}\x{203C}-\x{3299}\x{1F000}-\x{1F1E5}\x{1F200}-\x{1F3FA}\x{1F400}-\x{1FAFF}]';
+
+    /**
+     * A pattern (with `u`) of one character as a reader sees it, an emoji with its modifiers and joiners whole. The emoji
+     * are spelled out before `\X`: PCRE2 up to 10.42 — PHP 8.3's own — reads emoji side by side («🔥🔥») as one `\X`.
+     */
+    public const GRAPHEME = '(?:' . self::PICTOGRAPH . '(?:[' . self::MARKS . ']*+\x{200D}' . self::PICTOGRAPH . ')*+[' . self::MARKS . '\x{200D}]*+|\X)';
+
     private const ALLOWED = 'b، i، u، s، code، pre، a، blockquote، tg-spoiler، tg-emoji و tg-time';
     private const STRAY = 'نماد < فقط برای شروع تگ است؛ برای نوشتن خودش &lt; بنویسید.';
     private const EMOJI_ID = 'تگ <tg-emoji> باید شناسه عددی ایموجی پرمیوم را داشته باشد؛ مثلا <tg-emoji emoji-id="5368324170671202286">👍</tg-emoji>.';

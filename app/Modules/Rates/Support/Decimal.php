@@ -136,12 +136,19 @@ final class Decimal
         return $decimal;
     }
 
-    /** A float as its shortest exact text (JSON's), an exponent written out ("1.0e-5" is "0.00001"). */
+    /**
+     * A float as its shortest exact text, an exponent written out ("1.0e-5" is "0.00001"); none for one that is no
+     * number. A precision of -1 asks for those digits whatever the host's `serialize_precision` says — at 17, JSON
+     * writes 8.03 as "8.0299999999999994", and a host may lock that setting.
+     */
     private static function fromFloat(float $value): ?string
     {
-        $text = json_encode($value);
-        if (!is_string($text) || preg_match(self::EXPONENT, $text, $match) !== 1) {
-            return is_string($text) ? $text : null;
+        if (!is_finite($value)) {
+            return null;
+        }
+        $text = sprintf('%.*h', -1, $value);
+        if (preg_match(self::EXPONENT, $text, $match) !== 1) {
+            return $text;
         }
 
         $digits = $match[1] . $match[2];

@@ -97,7 +97,7 @@ final class SupportDashboardTest extends BotTestCase
     {
         $this->owner();
         $this->service(Installation::class)->markInstalled();
-        $this->service(BotState::class)->webhookSet('https://shop.example/webhooks/telegram/secret');
+        $this->service(BotState::class)->webhookSet('https://shop.example/webhooks/telegram/secret', ['message']);
         $this->service(Scheduler::class)->run(force: true);
         $fixes = [Nav::to('ppw'), Nav::to('ppv'), Nav::to('ppt'), Nav::to('ppu')];
 

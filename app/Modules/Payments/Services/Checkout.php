@@ -22,6 +22,7 @@ use App\Modules\Payments\DTO\Shortfall;
 use App\Modules\Payments\Enums\OnlineSettlement;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\MethodUnavailableException;
+use App\Modules\Payments\Exceptions\PaymentConfirmingException;
 use App\Modules\Payments\Exceptions\PaymentHeldException;
 use App\Modules\Payments\Exceptions\ReceiptInReviewException;
 use App\Modules\Payments\GatewayRegistry;
@@ -89,7 +90,10 @@ final class Checkout
      * - an order with an online payment held for support (OnlinePayments::isHeld()) is refused, whatever the method;
      * - an online method's page of the order that is closing is asked about first (OnlinePayments::paidBefore()): paid
      *   there, the order as it stands is the answer — `closed` when another call settled it a moment earlier, or its
-     *   order closed in that moment —, and no new page is opened.
+     *   order closed in that moment —, and no new page is opened;
+     * - an online payment of the order with that method that has money in, not settled yet, is not paid beside: its own
+     *   page is shown again, or the checkout is refused where it may not be — it opens once, its method would not offer it
+     *   now, or a transfer on a blockchain was found that is not short (PaymentService::withMoneyIn()).
      *
      * @param \Closure(?OrderKey): Order $open
      * @param (\Closure(): bool)|null $guard
@@ -103,6 +107,8 @@ final class Checkout
      * @throws MethodUnavailableException 422 on `method_id`: the amount is outside the method's bounds, or no card of it
      *                                    has room for it today — nothing left ordered, nothing paid
      * @throws PaymentHeldException 422 on `status`: the order's online payment is held for support — nothing paid
+     * @throws PaymentConfirmingException 422 on `status`: an online payment of the order with the method has money in,
+     *                                    and its page — or its address on a blockchain — is not shown again: nothing paid
      * @throws DomainRuleException 422: any other refusal of the order `$open` makes (a purchase whose term would end its
      *                             service past the last day the shop keeps) — nothing ordered, nothing paid
      */
@@ -114,7 +120,7 @@ final class Checkout
             if (!self::payable($order)) {
                 return $this->standing($order, madeAgain: true);
             }
-            self::refuseHeld($order);
+            PaymentService::refuseHeld($order);
         }
 
         $amount = $order === null ? $price : $order->amount;
@@ -138,7 +144,7 @@ final class Checkout
             $order ??= $open($request);
             // An order made just now has no payment to be held; one the caller found again may.
             if ($opening && !$order->wasRecentlyCreated) {
-                self::refuseHeld($order);
+                PaymentService::refuseHeld($order);
             }
             // A page of it about to close may have been paid already: asked before another is opened, so nobody pays twice.
             $paid = $this->online->paidBefore($order, $method);
@@ -237,21 +243,6 @@ final class Checkout
     }
 
     /**
-     * An online payment of the order held for support may be money the gateway took: the order is paid no other way
-     * meanwhile.
-     *
-     * @throws PaymentHeldException
-     */
-    private static function refuseHeld(Order $order): void
-    {
-        // Still waiting — pending, or failed with its page —: one support cancelled holds nothing (OnlinePayments::awaitsSupport()).
-        $held = $order->payments()->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::Failed->value])->whereNotNull('invoice->held')->first();
-        if ($held !== null) {
-            throw new PaymentHeldException($held);
-        }
-    }
-
-    /**
      * A request's order as it stands now: settled (delivered, failed or refunded), processing, or still open — then its
      * card transfer. A cancelled order is `closed` just now elsewhere, or `cancelled` for a request `$madeAgain` later.
      */
@@ -271,12 +262,17 @@ final class Checkout
      * An open order's card payment (the one with a receipt in review, else a pending one) and the card it was shown — the
      * same card every time —, or support's private chat for one shown none; or its latest online payment's page — never
      * one held for support, nor one of a method whose driver is no longer installed (nothing shows its page).
+     *
+     * @throws PaymentConfirmingException it was made straight on a blockchain and its transfer found: nothing more to send
      */
     private function awaiting(Order $order): CheckoutResult
     {
         $open = $order->payments()->with('method')->whereIn('status', [PaymentStatus::AwaitingReview->value, PaymentStatus::Pending->value])->latest('id')->get()
             ->reject(fn(Payment $payment): bool => OnlinePayments::isHeld($payment) || $this->gateways->find($payment->method->driver) === null);
         $payment = $open->first(static fn(Payment $payment): bool => $payment->status === PaymentStatus::AwaitingReview) ?? $open->first();
+        if ($payment !== null && OnlinePayments::hasMoneyIn($payment) && !OnlinePayments::sendsWhole($payment) && $this->gateways->namedByPayer($payment->method->driver)) {
+            throw PaymentConfirmingException::onNetwork($payment);
+        }
         $initiation = $payment === null ? null : $this->gateways->forPayment($payment)->initiate($payment);
 
         return match (true) {

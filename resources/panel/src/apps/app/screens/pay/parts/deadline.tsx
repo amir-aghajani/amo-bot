@@ -29,8 +29,8 @@ export function PayDeadline({ order }: { order: StoreOrder }) {
   if (words === null) return null
 
   return (
-    <p role="status" className="flex items-center justify-center gap-2 text-footnote font-medium" style={{ color: 'color-mix(in srgb, var(--app-warning) 80%, var(--app-text))' }}>
-      <Hourglass aria-hidden className="size-4 shrink-0" />
+    <p role="status" className="flex items-center justify-center gap-2 text-footnote font-medium">
+      <Hourglass aria-hidden className="size-4 shrink-0 text-warning" />
       {words}
     </p>
   )

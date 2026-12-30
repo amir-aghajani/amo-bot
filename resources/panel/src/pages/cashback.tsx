@@ -101,7 +101,7 @@ export function CashbackPage() {
                     )}
                   </TableCell>
                   <TableCell className="hidden md:table-cell">{rule.customer_group?.name ?? 'همه مشتری‌ها'}</TableCell>
-                  <TableCell className="hidden md:table-cell">{rule.payment_method?.label ?? 'همه روش‌ها'}</TableCell>
+                  <TableCell className="hidden whitespace-normal md:table-cell">{rule.payment_method?.label ?? 'همه روش‌ها'}</TableCell>
                   <TableCell>
                     <Switch checked={rule.enabled} onCheckedChange={(enabled) => list.patch.mutate({ row: rule, changes: { enabled } })} aria-label={`فعال بودن کش‌بک ${ruleName(rule)}`} />
                   </TableCell>

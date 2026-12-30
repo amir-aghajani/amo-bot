@@ -11,6 +11,234 @@ While a version is being made its changes collect under **Unreleased**; releasin
 
 ## Unreleased
 
+## Version 0.15.0
+
+**Eight new ways to pay: five payment methods, and a coin straight to your own wallet on three networks. None of them has
+been tried against a live account, a live network or with real money**: each was written from what its service publishes
+(but for PayStar, below), and tested against stand-ins made from that. Before customers use one, make one small payment of
+your own with it, and see the money arrive and the order delivered.
+
+### Five new payment methods
+
+Your customers can pay in five more ways: PayStar, for Iran's bank cards; OxaPay, Crypto Pay and CoinPayments, in
+crypto; and Telegram Stars, inside your own bot. Each is added in «فروشگاه › روش‌های پرداخت» › «افزودن روش پرداخت»,
+takes no receipt, and delivers the order once the payment is confirmed.
+
+- **PayStar** («پی‌استار») — online payment with any Iranian bank card ([Payment methods](Payment-Methods.md#paystar)).
+  Register a gateway for your shop's domain at my.paystar.ir, then enter its «شناسه درگاه» and «کلید امضا» here. Things
+  to know:
+  - **try this one first of all**: PayStar's own documentation is closed to the network we wrote it from, so it was
+    written from second-hand descriptions of PayStar's API;
+  - a customer who pays and does not come back to the shop within 10 minutes gets the money back from PayStar, and the
+    order is not delivered. The payment is held for you, and the report group says so;
+  - keep «بررسی پرداخت‌های آنلاین» and its «فاصله پرسیدن، صفحه پرداخت باز» at a few minutes.
+- **OxaPay** — the customer pays in the crypto they pick on OxaPay's page ([Payment
+  methods](Payment-Methods.md#oxapay)). Make a Merchant API key in OxaPay's dashboard (Merchant Service) and enter it
+  here; there is no address to paste. Things to know:
+  - a payment that comes short is never delivered by itself: it is held for you. Set the underpaid cover at OxaPay to 0
+    all the same;
+  - its test mode moves no money but does deliver the order;
+  - we could not read OxaPay's terms: read them before you rely on it.
+- **Crypto Pay** («کریپتوبات») — the customer pays an invoice in Telegram's `@CryptoBot` from their balance there
+  ([Payment methods](Payment-Methods.md#crypto-pay)). Make an app in that bot (Crypto Pay › Create App) and enter its
+  token here; give the bot your shop's webhook address too, for payments to be confirmed at once. Things to know:
+  - **Crypto Bot lists Iran among the regions it does not serve**: by its rule, residents and citizens of these may only
+    withdraw, and an account may be limited. Weigh that for the money gathered there;
+  - it refuses deposits from some services, the exchanges Nobitex, Wallex, Bitpin and Ramzinex among them.
+- **CoinPayments** — crypto again, on CoinPayments' page ([Payment methods](Payment-Methods.md#coinpayments)). It takes
+  the Client ID and Client Secret of an API integration, and the letter your dashboard's address starts with. Things to
+  know:
+  - **by CoinPayments' terms, residents and citizens of Iran cannot have an account**, and payments need a verified
+    Business account;
+  - only its new platform works, not a *Legacy* account's keys;
+  - switch its test coin LTCT off in Payment Settings: while it is on, anyone can pay a real invoice with it. The shop
+    takes it for no money, and delivers nothing for it;
+  - the coin must be confirmed within 60 minutes of the page being opened. A later one goes back to the customer, who
+    claims it from CoinPayments' e-mail.
+- **Telegram Stars** («ستاره‌های تلگرام») — the customer pays in Telegram itself, in your shop's own bot, with no
+  gateway and no key ([Payment methods](Payment-Methods.md#telegram-stars)). An agent's bot takes its own Stars. An
+  order's Stars are worked out of «ارزش هر ستاره به دلار» (0.013 dollars, what Telegram pays you for one) and your
+  dollar rate. The bot answers `/paysupport`, as Telegram asks of a bot that sells for Stars, with «پشتیبانی». Things to
+  know:
+  - **make sure you can get the money out first**: Telegram pays through Fragment, from 1000 Stars up, a Star may have
+    to wait up to 21 days before it can be withdrawn, and Fragment is reported to refuse Iranian phone numbers;
+  - a customer of your website pays them in Telegram, not on the site;
+  - a bot that does not hear Telegram opens no payment in Stars: with no `bot:poll` running, its webhook must be
+    registered («ثبت Webhook» in «تنظیمات پنل › ربات تلگرام» registers every bot's);
+  - a refund goes to the customer's wallet in the shop, never back as Stars;
+  - a buyer who gets their money back from Apple or Google has the Stars taken from your bot, and the shop is not told.
+
+**What to do first**: OxaPay, Crypto Pay, CoinPayments and Telegram Stars are priced by the dollar, so switch «دلار
+آمریکا» on in «نرخ ارز» and see its rate accepted. Until then customers are not offered them. A price a plan has exactly
+in dollars is asked as it is by the first three.
+
+### Toncoin is GRAM now
+
+- **The coin «تون‌کوین» is «گرام» (GRAM)** in «نرخ ارز», in the plans' and extras' prices and in Rikhtam's crypto
+  payments, as the exchanges list it since its renaming. Its prices and its settings stay as they were, and its code in
+  the API is still `TON` ([Exchange rates](Exchange-Rates.md#the-currencies)).
+- **Its rate can be read from Nobitex and Wallex too**, not from Sarfe alone. If you saved its settings before, its
+  sources stay as you saved them: add the two in «نرخ ارز» › «تنظیم». A symbol of the old name you typed yourself for
+  Nobitex or Wallex gives no price any more: clear that field.
+
+### Coins straight to your own wallet
+
+Three more ways to pay need no gateway at all: the customer sends the coin to a wallet of yours, and the shop finds the
+transfer on the network and delivers the order ([Payment methods](Payment-Methods.md#straight-to-your-own-wallet)).
+
+- **«واریز مستقیم روی شبکه TON»** takes Tether or GRAM ([TON](Payment-Methods.md#ton)). Every payment has a comment the
+  customer writes on the transfer.
+- **«واریز مستقیم روی شبکه ترون»** takes Tether or TRX ([TRON](Payment-Methods.md#tron)). Beyond a few payments a day it
+  needs TronGrid's free key.
+- **«واریز مستقیم روی شبکه BNB Smart Chain»** takes Tether ([BNB Smart Chain](Payment-Methods.md#bnb-smart-chain)). It
+  needs no key.
+
+How it goes: the customer sees the exact amount, the network, the address and its QR code, in the bot, in the mini app
+and on a page of the shop's. The amount is not round, since it is what tells one payment from another. If a transfer is
+not found by itself, the customer or you give the transaction's hash with «ثبت هش تراکنش», and the shop looks for it for
+24 hours. Things to know:
+
+- **there is no one to call**: a coin sent to a wrong address or on another network does not come back;
+- use a wallet of your own, never an exchange's deposit address, and enter the address in this one installation alone;
+- a transfer of another amount, an exchange's fee taken off it say, pays nothing: once its hash is given, the payment is
+  held for you. On TON alone, one with the payment's comment that is no less than the order's price does pay it. **A hash
+  shows a transfer, not who made it**: have the customer show that it is theirs, and give each transfer once;
+- on TON, a transfer that comes to less than the sum is not completed by the rest: while the payment's time lasts the
+  customer is shown the address again and sends the whole sum once more; the first transfer is yours to settle by hand;
+- a payment's amount is kept for it, and a late transfer looked for, for 48 hours after its 60 minutes. After that the
+  amount may be another payment's; only the hash brings the transfer to its own, which is held for you;
+- **a coin sent more than 30 minutes after those 60 must still be worth the sum** at your shop's rate then (up to 3% less
+  is taken). Worth less, or with no rate the shop can go by, the payment is held for you, and you give the customer what
+  the coin is worth today ([Payment methods](Payment-Methods.md#money-that-comes-late));
+- the shop's tasks must run every minute, and its server's clock must be right.
+
+**What to do first**: switch the coin on in «نرخ ارز» («تتر», «گرام» or «ترون») and see its rate accepted, and set the
+method's least amount above what exchanges send at the least.
+
+### Every online gateway
+
+- **Customers are told when their payment goes to support.** When the shop holds an online payment by itself, its
+  customer now gets a message while the order is still open too, not only when it had closed ([Payment
+  methods](Payment-Methods.md#a-payment-held-for-you)). Four texts for it are new in «متن‌های ربات»: «پرداخت آنلاین
+  تایید نشد و به پشتیبانی رسید», for a payment nobody knows was paid; the same for a coin; «پول پرداخت آنلاین
+  برمی‌گردد», for one whose gateway gives the money back; and «پول پرداخت آنلاین با ایمیل برمی‌گردد», for one at
+  NOWPayments, OxaPay or CoinPayments, whose customer may have to claim it from an email. The text that was «پرداخت در
+  بررسی پشتیبانی پس از بسته شدن سفارش» is now «پرداخت آنلاین به بررسی پشتیبانی رسید» and is sent for open orders too: if
+  you reworded it, read it once more.
+- **At Zarinpal, Zibal, Vandar, PayPing and AbanGateway more orders wait for you than before.** When one of them says a
+  payment was paid, does not confirm it, and then gives the money back or calls it unpaid, the payment is held for you
+  and its order waits. Before, the customer could pay it again at once. Look the payment up in the gateway's panel, give
+  the customer what is theirs if the money is with you, and press «لغو پرداخت».
+- **No second page while money is in.** Once a gateway says a payment was paid, or money came in on it, and it is not
+  settled yet, paying the order again with the same method opens no other page. Where the gateway takes a sum in parts
+  (AbanGateway, AtlasPay, CoinPayments), the customer is led back to its open page to pay the rest. Nor does the
+  «💳 پرداخت» of a page that opens once (Vandar, PayStar) lead anybody on while another payment of the order is with
+  support or has money in.
+- **AbanGateway: an invoice paid in part stays payable** on the same page for as long as AbanGateway gives it, not only
+  for the shop's 30 minutes ([AbanGateway](Payment-Methods.md#abangateway)).
+- **A transaction named on a payment is followed until the gateway answers about it, for up to 24 hours**, whatever
+  became of the order: one named by the customer's return (BitPay.ir, PayPing, PayStar), by the gateway's own signed
+  word (NOWPayments, Crypto Pay), or by you. If the gateway gives no answer in all that time, the payment is held for
+  you.
+- **The customer is asked to come back from the gateway's page.** At BitPay.ir, PayPing and PayStar the payment is
+  confirmed with what their return brings, so the bot's payment message asks for it, in a text of its own («بازگشت به
+  فروشگاه بعد از پرداخت آنلاین»). The mini app asks it before every gateway's page.
+- **The customer is told not to pay twice** when a gateway does not answer their check: the text «درگاه پرداخت جواب
+  نمی‌دهد» says so now, and to write to support if the payment is still not confirmed.
+- **A payment you cancelled may come back to «نگه داشته شده»**, when its gateway says afterwards that money came. One
+  that was held for you already when you cancelled it stays cancelled: at Crypto Pay, NOWPayments and Telegram Stars the
+  report group tells you once what is new about its money. Only one made straight to your wallet is held again, when
+  another transfer comes for it ([Payment methods](Payment-Methods.md#a-payment-held-for-you)).
+- **«لغو پرداخت» on a payment held for you reminds you first**: if the money is with you and is this customer's, give
+  them their due by hand before you cancel.
+- **Notes and reports say where to look**: the gateway's panel, for Telegram Stars the bot's transactions in Telegram,
+  and for a coin its network and your wallet. The payment shows what came for it and what was named on it, too («آنچه
+  رسیده است», «شماره تراکنش ثبت‌شده»: [Orders and payments](Orders-And-Payments.md#payments)).
+- **The bot answers `/terms`** with the text «شرایط فروشگاه», in every shop. Telegram asks it of a bot that sells for
+  Stars, and every payment in Stars says that paying accepts these terms. Write your own in «متن‌های ربات».
+
+### Fixed
+
+- **Two emoji side by side in a bot text each get their premium emoji on every host.** On PHP 8.3 with an older PCRE
+  library the two were read as one, and stayed plain.
+
+### For website developers
+
+- **A payment may be a coin sent straight to the shop's wallet**
+  ([Buying](Store-API-Buying.md#a-payment-made-straight-on-a-blockchain)). The outcome is `link` as before, with a new
+  field, `link.coin`: `currency`, `network`, `address`, `amount`, `memo`, `uri`, `qr`; `null` for every other payment.
+  Show `coin.amount`, never `currency_amount`, as what to send. A site that changes nothing may go on opening
+  `link.url`: the shop's own page shows the same.
+- **`money_in` on a payment**: money came in and is not settled yet. Say so, and offer no way to pay again. Its `link` is
+  `null` then, but with `money_short` (next), and on a gateway whose page takes a sum in parts (AbanGateway, AtlasPay,
+  CoinPayments): there it stays, while the page is open, for the rest ([Buying](Store-API-Buying.md#money-in-not-settled-yet)).
+- **`money_short` on a payment**, beside `money_in`: a transfer on a blockchain is final and less than the sum. While
+  `link` is there the customer does pay again: show `link.coin` under a warning, for the whole sum. Without it, send them
+  to support. `false` means only wait. Once it is `true`, a `503` of the check changes neither it nor `link`: go on
+  showing what the last answer gave ([Buying](Store-API-Buying.md#money-in-not-settled-yet)).
+- **`link` is `null`, too, for a page that opens once** (Vandar, PayStar) and for a coin sent straight to the shop's
+  wallet, while another payment of the order is `held`, or one with the same way has `money_in` without `money_short`.
+- **Say beside a gateway's button that the customer should let its page bring them back**: BitPay.ir, PayPing and PayStar
+  are asked with what that return brings. The sentence is in [Buying](Store-API-Buying.md#paying-online).
+- **`takes_transaction` on a payment, and `POST /payments/{id}/transaction`** with `{ "transaction": "…" }`: the
+  customer gives the hash of their transfer. It is answered as `POST /payments/{id}/check` is, and the shop goes on
+  looking for 24 hours. While the network is silent its `503` says in a new field, `kept`, whether the hash was kept: go by
+  that, not by the words. A hash is no proof of who paid: only the shop's answer is
+  ([Buying](Store-API-Buying.md#the-hash-of-a-transfer)).
+- **`currency` may be `XTR`**, Telegram Stars, on a way to pay, a payment and a link. Amounts are whole; write «93
+  Stars». The link opens Telegram. Show Telegram's terms sentence beside your pay button
+  ([Buying](Store-API-Buying.md#a-payment-in-telegram-stars)). `TON` is written «GRAM»; its code is unchanged.
+- **A checkout has new `422`s on `status`**: an earlier payment of the order with the same way has money in and cannot
+  be shown again. Show the message, read the order, and go by `held`, `money_in` and `money_short`, not by the words.
+- **The check's `503` has more messages**: a network that does not answer, and a payment with money in. Read the order
+  again after one.
+- **`payment_held` is now sent for an order still open too**, not only for one that had closed.
+
+### For developers
+
+- **Payment drivers** ([Drivers](Drivers.md#a-payment-gateway)): `GatewayHttp::call()` takes a last argument,
+  `$secrets`, for a key that is part of the address, and masks any header whose name holds `token` as well.
+  `GatewayUnavailableException` has `moneyIn` (money came in, the rest could not be said) and `oversized` (an answer too
+  large to read). `Drivers\OnlinePage::openUntil()` moves a page's end later.
+- **A gateway that signs its webhook or names a payment in it** must have its key in `Updates\HeldRequests::WEBHOOKS`,
+  or what it sends during an update is lost; a test asks for it.
+- **A method's own rate may be worked out of another currency's**: `Contracts\OwnRate`, as Telegram Stars do from the
+  dollar ([Drivers](Drivers.md#telegram-stars)).
+- **`Currency::XTR`, the Telegram Star, is a payment's currency only** ([Internals: exchange
+  rates](Internals-Rates.md#the-telegram-star)). Read a code an owner sends with `Currency::listed()` and a payment's
+  with `Currency::tryFrom()`, and write an amount with `unit()`. In the API a price takes `CurrencyCode`, and a payment
+  or a method answers `PaymentCurrencyCode`.
+- **The coin `TON` keeps its code**; its title is «گرام» and its symbol and unit are `GRAM`.
+- **The bot hears one more kind of update, `pre_checkout_query`** ([Internals: Telegram
+  bot](Internals-Telegram-Bot.md#a-payment-made-in-telegram)). Payments made in Telegram have a route of their own,
+  `Dispatcher::payment()`, before any gate. A feature that needs another kind adds it to `allowed_updates` and calls
+  `BotLifecycle::hearEverything()`. `BotState::webhookSet()` now takes the kinds too.
+- **Payments straight on a blockchain have one base, `Payments\Drivers\Chain`**; a network is two classes
+  ([Drivers](Drivers.md#payments-straight-on-a-blockchain)). Three tables of the installation's are new:
+  `chain_wallets`, `chain_transfers`, `chain_asks` ([Database](Database.md#what-0150-changed)).
+- **Two contracts for an online gateway**: `NamingByPayer`, whose payer may give the transaction too, and
+  `FindsLateMoney` (`arrived()`, `cameFor()`), asked about every 15 minutes
+  ([Drivers](Drivers.md#money-that-comes-late)). A `PayLink` may carry a `coin`.
+- **A checkout may be refused with a `PaymentConfirmingException`** (422 on `status`): no second page is opened beside a
+  payment with money in. A gateway whose page takes a sum in parts implements `Contracts\TakesRest`, and its customer is
+  led back to that page.
+- **A word named on a payment is followed until its gateway answers**, 24 hours at most (`OnlinePayments::NAMED_HOURS`): a
+  gateway that knows no such transaction answers so, and never throws.
+- **A gateway that says "paid" and then has to confirm it** wraps the confirming in `Drivers\OnlinePage::confirming()`,
+  so what fails there leaves the money marked as in, and answers money given back with `wentBack()`
+  ([Drivers](Drivers.md#a-payment-gateway)).
+- **A payment's note is worded where it is shown**: `PaymentService::noteWords()` with `Enums\MoneyPlace`.
+  `UnverifiedHold` has two new cases, `Unclaimed` and `CameLate`; `GatewayUnavailableException` has `seen` and `words`.
+- **A payment in the panels' API** ([PaymentRow](API-Schemas.md#paymentrow)) has new fields: `coin`, `money_place`,
+  `money_teller`, `money_in`, `money_short`, `held_transfers` and `named_transactions`.
+- **`OnlinePayments::check()` is the shop's own ask, `checkAsked()` somebody's**: a hold made in the first is told to the
+  customer by a notice.
+- **A refusal may carry a fact for a program to read** beside its message: `DomainRuleException::facts()`
+  ([Conventions](Conventions.md#errors)).
+- **A list or a map is written into one key of a JSON column by `Core\Database\JsonKeys::write()`**: MariaDB refuses
+  Laravel's own statement for it ([Database](Database.md#what-the-schema-must-keep)).
+- **Floats are written with their shortest digits** whatever the host's `serialize_precision` is.
+
 ## Version 0.14.0
 
 **If you sell traffic on a «پنل سفارشی», read the first item of «Upgrading» before you press «به‌روزرسانی»**: such a

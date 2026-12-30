@@ -16,8 +16,9 @@ use Psr\Http\Message\RequestInterface;
  * A stand-in for AbanGateway's API (v1), as its documentation and OpenAPI file describe it: POST /invoices opens an
  * invoice in Rial — the same order id again is the first invoice, as it stands —, its sum to pay a few Rial more (10 for
  * the first, 20 for the next…), the merchant's card, its page and deadline; GET /invoices/{id} says its state — pending
- * until pay() (paid), payPart() (partially_paid), expire() or cancel(); POST …/verify claims a paid one once (200, then
- * 409 already_verified), 402 not_yet_paid before, 410 once expired. Errors are shaped as its API's: `{error: {code,
+ * until pay() (paid), payPart() (partially_paid, its deadline later when told), expire() or cancel(); POST …/verify
+ * claims a paid one once (200, then 409 already_verified), 402 not_yet_paid before, 410 once expired. An invoice's
+ * deadline is the text its answers say (`ends`; null for none said). Errors are shaped as its API's: `{error: {code,
  * message}}`, and `{detail}` for a key it does not know (401). KEY is live, TEST_KEY its test mode, each seeing only its
  * own invoices. `feeWallet` false is the fee wallet empty (402). down() takes it out of reach. Records each call
  * (`calls`). A Guzzle handler: TestCase::aban() makes it the outgoing client's transport.
@@ -39,7 +40,7 @@ final class FakeAban
     /** @var list<array{method: string, url: string, key: string, body: array<string, mixed>}> */
     public array $calls = [];
 
-    /** @var array<string, array{amount: int, payable: int, order: ?string, status: string, verified: bool, test: bool, opened: int, paid: ?int, request: array<string, mixed>}> By id */
+    /** @var array<string, array{amount: int, payable: int, order: ?string, status: string, verified: bool, test: bool, ends: ?string, paid: ?int, request: array<string, mixed>}> By id */
     public array $invoices = [];
 
     private bool $down = false;
@@ -90,10 +91,13 @@ final class FakeAban
         $this->invoice($id)['paid'] = now()->getTimestamp();
     }
 
-    /** One part of a split invoice came. */
-    public function payPart(string $id): void
+    /** One part of a split invoice came — the rest awaited until `$until` (Unix seconds), when given: more time for it. */
+    public function payPart(string $id, ?int $until = null): void
     {
         $this->invoice($id)['status'] = 'partially_paid';
+        if ($until !== null) {
+            $this->invoice($id)['ends'] = self::moment($until);
+        }
     }
 
     public function expire(string $id): void
@@ -149,7 +153,8 @@ final class FakeAban
             return self::error(402, 'insufficient_fee_wallet', 'Fee wallet balance is not enough to open this invoice', ['required_rial' => 40000, 'available_rial' => 0]);
         }
         $id = 'inv_' . bin2hex(random_bytes(8));
-        $this->invoices[$id] = ['amount' => $amount, 'payable' => $amount + 10 * (count($this->invoices) + 1), 'order' => $order, 'status' => 'pending', 'verified' => false, 'test' => $test, 'opened' => now()->getTimestamp(), 'paid' => null, 'request' => $body];
+        $minutes = is_int($body['expiry_minutes'] ?? null) ? $body['expiry_minutes'] : 60;
+        $this->invoices[$id] = ['amount' => $amount, 'payable' => $amount + 10 * (count($this->invoices) + 1), 'order' => $order, 'status' => 'pending', 'verified' => false, 'test' => $test, 'ends' => self::moment(now()->getTimestamp() + $minutes * 60), 'paid' => null, 'request' => $body];
 
         return self::answer(201, $this->describe($id));
     }
@@ -175,7 +180,6 @@ final class FakeAban
     private function describe(string $id): array
     {
         $invoice = $this->invoices[$id];
-        $minutes = is_int($invoice['request']['expiry_minutes'] ?? null) ? $invoice['request']['expiry_minutes'] : 60;
 
         return [
             'invoice_id' => $id,
@@ -192,7 +196,7 @@ final class FakeAban
             'iban' => null,
             'account_number' => null,
             'payment_url' => "https://abangateway.ir/pay/{$id}",
-            'expires_at' => self::moment($invoice['opened'] + $minutes * 60),
+            'expires_at' => $invoice['ends'],
             'paid_at' => self::moment($invoice['paid']),
             'is_test' => $invoice['test'],
         ];
@@ -204,7 +208,7 @@ final class FakeAban
         return $timestamp === null ? null : gmdate('Y-m-d\TH:i:sP', $timestamp);
     }
 
-    /** @return array{amount: int, payable: int, order: ?string, status: string, verified: bool, test: bool, opened: int, paid: ?int, request: array<string, mixed>} */
+    /** @return array{amount: int, payable: int, order: ?string, status: string, verified: bool, test: bool, ends: ?string, paid: ?int, request: array<string, mixed>} */
     private function &invoice(string $id): array
     {
         if (!isset($this->invoices[$id])) {

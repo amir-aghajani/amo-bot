@@ -9,6 +9,7 @@ use App\Modules\Backups\BackupAnalysis;
 use App\Modules\Backups\BackupScope;
 use App\Modules\Backups\BackupTables;
 use App\Modules\Bots\Models\Bot;
+use App\Modules\Telegram\Admin\Sections\Panel\Backups\Tables;
 use Illuminate\Database\Connection;
 use Tests\DatabaseTestCase;
 
@@ -32,6 +33,19 @@ final class BackupTablesTest extends DatabaseTestCase
         self::assertEqualsCanonicalizing($this->service(Schema::class)->tables(), $kinds, 'every table, and no other');
         self::assertSame(array_values(array_unique($kinds)), $kinds, 'each one kind');
         self::assertSame([], array_values(array_diff(BackupTables::KEPT_ON_RESTORE, BackupTables::TRANSIENT)));
+    }
+
+    /** The panel and the bot list a backup's tables by a name of their own each, the same in both: never the database's. */
+    public function testEveryTableABackupHoldsHasItsNameInThePanelAndInTheBot(): void
+    {
+        $panel = (string) file_get_contents(dirname(__DIR__, 3) . '/resources/panel/src/components/backups/table-names.ts');
+        preg_match_all('/^  (\w+): \'(.+)\',$/m', $panel, $names);
+        $names = array_combine($names[1], $names[2]);
+
+        foreach ([...BackupTables::SHOP, ...array_keys(BackupTables::CHILDREN), ...BackupTables::OWNER] as $table) {
+            self::assertArrayHasKey($table, $names);
+            self::assertSame($names[$table], Tables::name($table));
+        }
     }
 
     public function testAShopsOwnCarryItsBotAndAChildReachesThemThroughItsParents(): void

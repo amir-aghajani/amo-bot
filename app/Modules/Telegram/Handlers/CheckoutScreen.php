@@ -19,20 +19,29 @@ use App\Modules\Orders\Exceptions\UsageServiceOffException;
 use App\Modules\Orders\Exceptions\WalletInDebtException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Deposits\Services\DepositSettings;
+use App\Modules\Payments\Drivers\Stars\StarsGateway;
 use App\Modules\Payments\DTO\CardTransfer;
 use App\Modules\Payments\DTO\CheckoutResult;
+use App\Modules\Payments\DTO\CoinTransfer;
 use App\Modules\Payments\DTO\PayLink;
 use App\Modules\Payments\DTO\Shortfall;
 use App\Modules\Payments\Enums\CheckoutOutcome;
+use App\Modules\Payments\Enums\MoneyPlace;
 use App\Modules\Payments\Exceptions\MethodUnavailableException;
+use App\Modules\Payments\Exceptions\PaymentConfirmingException;
 use App\Modules\Payments\Exceptions\PaymentHeldException;
 use App\Modules\Payments\Exceptions\ReceiptInReviewException;
+use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\Checkout;
+use App\Modules\Payments\Services\CoinTransfers;
+use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PayDeadline;
 use App\Modules\Payments\Services\PaymentMethods;
+use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Payments\Services\PaymentSettings;
+use App\Modules\Rates\Enums\Currency;
 use App\Modules\Rates\Exceptions\CurrencyUnavailableException;
 use App\Modules\Rewards\DTO\GiftAsk;
 use App\Modules\Rewards\DTO\GiftDeal;
@@ -61,6 +70,7 @@ use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\ForeignAmount;
 use App\Modules\Telegram\Texts\Html;
+use App\Modules\Telegram\Texts\PlainWording;
 use App\Modules\Telegram\Texts\PremiumText;
 use App\Modules\Users\Models\User;
 use App\Support\Money;
@@ -125,6 +135,9 @@ final class CheckoutScreen
         private readonly GiftLines $gifts,
         private readonly GiftGiving $giving,
         private readonly OwedMessages $owed,
+        private readonly CoinTransfers $coins,
+        private readonly OnlinePayments $online,
+        private readonly GatewayRegistry $gateways,
         private readonly LoggerInterface $logger,
     ) {}
 
@@ -481,10 +494,12 @@ final class CheckoutScreen
      * Nor does an online gateway: a tap finds the same page while it takes money a few minutes yet
      * (PaymentService::LINK_SPARE_MINUTES), else a new one, and two taps at once both show the one page the shop keeps
      * (OnlineInvoices::open()). An order whose online payment is held for support is paid no other way meanwhile: the
-     * customer is sent to support (held()). Gifts that changed since the checkout showed them (giftsAsked()) stop every way
-     * to pay alike: nothing is ordered, and the checkout is drawn again. A renewal paid that its delivery would not replace a renewal ahead by — one
-     * its checkout did not show, delivered meanwhile — is cancelled, its money in the wallet and the customer told why in
-     * a notice of its own: in place of the checkout, that it went to the wallet (toWallet(), with the way to `$service`).
+     * customer is sent to support (held()). One its gateway has money on, not settled yet, and whose page is not shown
+     * again gets no other page with that way: the customer is told not to pay again (PayOnlineConfirming). Gifts that
+     * changed since the checkout showed them (giftsAsked()) stop every way to pay alike: nothing is ordered, and the
+     * checkout is drawn again. A renewal paid that its delivery would not replace a renewal ahead by — one its checkout did
+     * not show, delivered meanwhile — is cancelled, its money in the wallet and the customer told why in a notice of its
+     * own: in place of the checkout, that it went to the wallet (toWallet(), with the way to `$service`).
      *
      * @param \Closure(?OrderKey): Order $open
      * @param \Closure(): void $redraw
@@ -526,6 +541,21 @@ final class CheckoutScreen
             return;
         } catch (PaymentHeldException $e) {
             $this->held($ctx, $checkout, $e);
+
+            return;
+        } catch (PaymentConfirmingException $e) {
+            // Its gateway has their money on a page that is not shown again: no other is opened beside it. One opened under
+            // a code or key changed since is not asked about, so support is who can say.
+            $words = match (true) {
+                $e->moved => $this->texts->message(BotText::PayOnlineCredentialMoved),
+                $e->onNetwork => PlainWording::html(OnlinePaymentHandler::found($e->payment, $this->texts)),
+                default => $this->texts->render(BotText::PayOnlineConfirming, ['order' => $e->payment->order_id]),
+            };
+            $ctx->edit($words, ['reply_markup' => $e->moved ? $this->buttons->supportOrBack($checkout) : InlineKeyboard::make()
+                ->row($this->checkButton($e->payment))
+                ->row(...$e->onNetwork && OnlinePayments::cameShort($e->payment) ? $this->buttons->supportChat() : [])
+                ->row($this->buttons->back($checkout))
+                ->build()]);
 
             return;
         } catch (MethodUnavailableException $e) {
@@ -594,7 +624,7 @@ final class CheckoutScreen
             CheckoutOutcome::Settled => $result->order()->status === OrderStatus::Fulfilled
                 ? $this->delivered($ctx, $result->order())
                 : $this->undelivered($ctx, $result->order()),
-            CheckoutOutcome::Refused => $this->failed($ctx, $result->payment()->note, $checkout),
+            CheckoutOutcome::Refused => $this->failed($ctx, $result->payment(), $checkout),
             CheckoutOutcome::Processing => $this->paid($ctx, $result->order()),
         };
     }
@@ -784,24 +814,24 @@ final class CheckoutScreen
 
     /**
      * The payment was refused — the wallet's, or an online gateway's that would not open it —, its note the reason: the
-     * customer's words (an online gateway's own reason is the owner's, in the log). The order stays open.
+     * customer's words (an online gateway's own reason is the owner's, in the log), of the way it was to be paid
+     * (PaymentService::noteWords()). The order stays open.
      */
-    private function failed(Context $ctx, ?string $reason, string $checkout): void
+    private function failed(Context $ctx, Payment $refused, string $checkout): void
     {
         $ctx->replace($this->texts->render(BotText::PayFailed, [
-            'reason' => $reason ?? $this->texts->part(BotText::ServiceUnknown),
+            'reason' => PaymentService::noteWords($refused->note, MoneyPlace::of($refused->method->driver, $this->gateways)) ?? $this->texts->part(BotText::ServiceUnknown),
         ]), ['reply_markup' => $this->buttons->backOnly($checkout)]);
     }
 
     /**
      * The order's online payment is held for support (Payments\Exceptions\PaymentHeldException): nothing is paid, and the
-     * customer is told not to pay again but to write to support (PayOnlineHeld, as «بررسی پرداخت» tells them) — or, its
-     * gateway handing the money back (`$held->moneyBack`), that it is on its way back (PayOnlineHeldMoneyBack) —, with the
-     * button to support's chat and «بازگشت».
+     * customer is told what «بررسی پرداخت» tells them (OnlinePaymentHandler::held()): to write to support and not to pay
+     * again, or that the gateway gives the money back — with the button to support's chat and «بازگشت».
      */
     private function held(Context $ctx, string $checkout, PaymentHeldException $held): void
     {
-        $ctx->edit($this->texts->message($held->moneyBack ? BotText::PayOnlineHeldMoneyBack : BotText::PayOnlineHeld), [
+        $ctx->edit($this->texts->message(OnlinePaymentHandler::held($held->payment)), [
             'reply_markup' => $this->buttons->supportOrBack($checkout),
         ]);
     }
@@ -937,24 +967,43 @@ final class CheckoutScreen
     /**
      * An online gateway's page to pay on (PayOnline): the order's number, the exact sum the page asks (a gateway may add a
      * few Toman to the order's, and its fee when the customer pays it), until when it takes money and what comes once
-     * paid — under it, for a gateway asked in another currency, the sum its page asks in it (inCurrency()) —, with
-     * «💳 پرداخت» to the page, «🔄 بررسی پرداخت» (OnlinePaymentHandler) and «بازگشت» to the checkout. Nothing
-     * is awaited in the chat: the gateway's word settles it, and the notice of it comes as any settled payment's. A
-     * gateway that gave a card to show in the bot gets it under the page (PayOnlineCard: its holder and bank when the
-     * gateway named them) with the copy buttons, protected as a card transfer is (showCard()).
+     * paid — under it, for a gateway asked in another currency, the sum its page asks in it (inCurrency()), for Telegram
+     * Stars that paying accepts the shop's terms (StarsGateway::TERMS: no text of the admin's, who could empty it), and for
+     * a gateway asked with what the customer's return names that they are to come back once they paid (PayOnlineReturn) —,
+     * with «💳 پرداخت» to the page, «🔄 بررسی پرداخت» (OnlinePaymentHandler) and «بازگشت» to the checkout. Nothing is
+     * awaited in the chat: the gateway's word settles it, and the notice of it comes as any settled payment's. A gateway
+     * that gave a card to show in the bot gets it under the page (PayOnlineCard: its holder and bank when the gateway named
+     * them) with the copy buttons, protected as a card transfer is (showCard()). A payment made straight on a blockchain
+     * has no gateway's page: coin() shows it. One with money in already is reviewing()'s.
      */
     private function link(Context $ctx, Payment $payment, PayLink $link, string $checkout): void
     {
         $ctx->session->clear();
+        if ($link->coin !== null) {
+            $this->coin($ctx, $payment, $link, $link->coin, $checkout);
+
+            return;
+        }
+        if (OnlinePayments::hasMoneyIn($payment)) {
+            $this->reviewing($ctx, $payment, $link, $checkout);
+
+            return;
+        }
         $text = $this->texts->render(BotText::PayOnline, [
             'order' => $payment->order_id,
             'amount' => Money::format($link->amount),
             'gateway_fee' => $link->fee === null ? '' : $this->texts->part(BotText::PayOnlineFee, ['fee' => Money::format($link->fee)]),
-            'deadline' => $link->expiresAt === null ? '' : $this->texts->part(BotText::PayOnlineDeadline, ['until' => Persian::date($link->expiresAt, withTime: true)]),
+            'deadline' => $this->until($link),
             'outcome' => $this->texts->part(ReceiptHandler::outcome($payment->order->type)),
         ]);
         // A gateway asked in another currency: the sum its page asks in it, under the page's words (a reworded PayOnline too).
-        $text = BotTexts::paragraphs($text, $this->inCurrency($payment));
+        // Paid in Telegram Stars, what paying accepts under that; confirmed by the customer's return, that they come back.
+        $text = BotTexts::paragraphs(
+            $text,
+            $this->inCurrency($payment),
+            $payment->currency === Currency::XTR ? StarsGateway::TERMS : '',
+            $this->gateways->namedByReturn($payment->method->driver) ? $this->texts->part(BotText::PayOnlineReturn) : '',
+        );
         $keyboard = InlineKeyboard::make()->row(InlineKeyboard::url($this->texts->get(BotText::PayOnlineButton), $link->url));
         // A card only with its number.
         $transfer = (string) $link->card?->card === '' ? null : $link->card;
@@ -971,14 +1020,84 @@ final class CheckoutScreen
             ]));
             $keyboard->row(...$this->copyRow($rials, $card));
         }
-        $keyboard->row(InlineKeyboard::callback($this->texts->get(BotText::PayOnlineCheck), OnlinePaymentHandler::checkCallback($payment)))
-            ->row($this->buttons->back($checkout));
+        $keyboard->row($this->checkButton($payment))->row($this->buttons->back($checkout));
 
         if ($transfer === null) {
             $ctx->edit($text, ['reply_markup' => $keyboard->build()]);
         } else {
             $this->showCard($ctx, $text, $keyboard);
         }
+    }
+
+    /**
+     * An online payment its gateway has money on, not settled yet (OnlinePayments::hasMoneyIn()), in place of its page:
+     * under its gateway's review, not to be paid again (OnlinePaymentHandler::reviewing()). While its page takes the rest
+     * of a sum paid in part (OnlinePayments::takesRest()) it stays a tap away, for one who paid a part to pay the rest
+     * there (PayOnlineRest) — never the whole sum, nor the card, as if nothing came.
+     */
+    private function reviewing(Context $ctx, Payment $payment, PayLink $link, string $checkout): void
+    {
+        $open = $this->online->takesRest($payment);
+        $text = BotTexts::paragraphs($this->texts->message(OnlinePaymentHandler::reviewing($payment, $this->gateways)), $open ? $this->texts->part(BotText::PayOnlineRest, ['deadline' => $this->until($link)]) : '');
+
+        $ctx->edit($text, ['reply_markup' => InlineKeyboard::make()
+            ->row(...$open ? [InlineKeyboard::url($this->texts->get(BotText::PayOnlineButton), $link->url)] : [])
+            ->row($this->checkButton($payment))
+            ->row($this->buttons->back($checkout))
+            ->build()]);
+    }
+
+    /** Until when an online payment's page takes money (PayOnlineDeadline); '' when its gateway gave no end. */
+    private function until(PayLink $link): Html|string
+    {
+        return $link->expiresAt === null ? '' : $this->texts->part(BotText::PayOnlineDeadline, ['until' => Persian::date($link->expiresAt, withTime: true)]);
+    }
+
+    /** @return array<string, mixed> «🔄 بررسی پرداخت» of the payment (OnlinePaymentHandler) */
+    private function checkButton(Payment $payment): array
+    {
+        return InlineKeyboard::callback($this->texts->get(BotText::PayOnlineCheck), OnlinePaymentHandler::checkCallback($payment));
+    }
+
+    /**
+     * A payment made straight on a blockchain (PayCoin): the order and its Toman, the coin and its network, the exact
+     * amount, the shop's address and — where the transfer must carry one — the comment, each with a button that copies it;
+     * until when, and what comes once it arrived. The amount is the payment's own, never the rounder sum its order comes
+     * to in the coin (inCurrency()): it is how the transfer is told apart. Under it the shop's page with the address's QR
+     * code, «🔄 بررسی پرداخت» and, where the payer may give the transfer's hash, «🔎 ثبت هش تراکنش»
+     * (TransactionHashHandler). Nothing is awaited in the chat until that is tapped. One whose transfer was found does not
+     * come here: its checkout is refused (PaymentConfirmingException, buy()) — but for a transfer of less, the whole sum
+     * still to be sent (OnlinePayments::sendsWhole()): PayCoinShort stands above it all then, with support's chat below.
+     */
+    private function coin(Context $ctx, Payment $payment, PayLink $link, CoinTransfer $coin, string $checkout): void
+    {
+        $byHash = $this->coins->takesHash($payment);
+        $short = OnlinePayments::sendsWhole($payment);
+        $text = BotTexts::paragraphs($short ? $this->texts->message(BotText::PayCoinShort) : '', $this->texts->render(BotText::PayCoin, [
+            'order' => $payment->order_id,
+            'amount' => Money::format($link->amount),
+            'deadline' => $this->until($link),
+            'coin' => sprintf('%s (%s)', $coin->coin->title(), $coin->coin->unit()),
+            'network' => PremiumText::name($coin->network, null),
+            'coin_amount' => $coin->amount,
+            'coin_address' => $coin->address,
+            'memo_line' => $coin->memo === null ? '' : $this->texts->part(BotText::PayCoinMemo, ['memo' => $coin->memo]),
+            'outcome' => $this->texts->part(ReceiptHandler::outcome($payment->order->type)),
+        ]), $byHash ? $this->texts->part(BotText::PayCoinHashHint) : '');
+
+        $ctx->edit($text, ['reply_markup' => InlineKeyboard::make()
+            // In reading order: the amount first, on the right.
+            ->row(
+                InlineKeyboard::copy($this->texts->get(BotText::PayCoinCopyAddress), $coin->address),
+                InlineKeyboard::copy($this->texts->get(BotText::PayCoinCopyAmount), $coin->amount),
+            )
+            ->row(...$coin->memo === null ? [] : [InlineKeyboard::copy($this->texts->get(BotText::PayCoinCopyMemo), $coin->memo)])
+            ->row(InlineKeyboard::url($this->texts->get(BotText::PayCoinPage), $link->url))
+            ->row($this->checkButton($payment))
+            ->row(...$byHash ? [InlineKeyboard::callback($this->texts->get(BotText::PayCoinHash), TransactionHashHandler::stateFor($payment))] : [])
+            ->row(...$short ? $this->buttons->supportChat() : [])
+            ->row($this->buttons->back($checkout))
+            ->build()]);
     }
 
     /** The card's bank line (CardBank) when its owner or its gateway named one; empty otherwise. */

@@ -1538,6 +1538,95 @@ return [
             $table->index(['bot_id', 'created_at']);
         },
 
+        /*
+         * Payments made straight on a blockchain (Payments\Drivers\Chain): the installation's, no shop's — one wallet may
+         * serve several methods and shops, and a transfer pays one payment of them all. A payment is named by its number
+         * with no foreign key, on purpose: an amount shown and a transfer spent stay so when the payment's row is gone.
+         * Sums are the coin's base units as digits (Drivers\Chain\Units), too long for an integer column.
+         *
+         * `chain_wallets` — each coin's wallet the shop reads, in the network's one form of an `address`; `account` is where
+         * the network keeps the coin's transfers to it (the address itself, but for a token on TON). `cursor` is where the
+         * next read goes on from, in the network's own words; `read_at` when the last read that came to the list's end
+         * ended; `read_to` the moment, on the network's clock, up to which the list was then whole; before `gap_until`
+         * transfers may be missing, the network not listing them. Neither ever goes back. `failures` counts the reads in a
+         * row that came no further, the last one made at `failed_at`; `failing_from` is the first of them that the network
+         * answered beside, none while it is out of reach. The lease is held by the one reader at work.
+         *
+         * `chain_transfers` — each transfer that came to a wallet, once: `position` tells apart equal ones of one
+         * transaction. `payment_id` is the payment it paid, taken in one conditional update; null for none yet.
+         * `held_payment_id` the payment support was told of it for: the first one it held as a stranger's or was more money
+         * of, until it is told as a held payment's own, which then takes that one's place (ChainBook::tellOnce()).
+         *
+         * `chain_asks` — the amount each payment asks (`units`): the shop's ask (`asked`) and a part below its last decimal
+         * (`tail`) that no other row of the wallet has, until `until`, well after the shop stops asking; `memo` the comment
+         * its transfer is to carry, where the network has one. `opened_at` and `until` are on the network's clock. The shop
+         * (`bot_id`) and customer (`user_id`) are kept for the most each may ask at once, with no foreign key as the
+         * payment. `looked`: when each transaction named on the payment was last asked about, last came to nothing, and
+         * was not known to the network.
+         *
+         * An address and a transaction's id are told apart by their bytes (`binary`): a letter's case is part of both on TON.
+         */
+        'chain_wallets' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->string('network', 16);
+            $table->string('coin', 8);
+            $table->binary('address', 128);
+            $table->binary('account', 128);
+            $table->string('cursor', 64);
+            $table->timestamp('read_at')->nullable();
+            $table->timestamp('read_to')->nullable();
+            $table->timestamp('gap_until')->nullable();
+            $table->unsignedInteger('failures')->default(0);
+            $table->timestamp('failing_from')->nullable();
+            $table->timestamp('failed_at')->nullable();
+            $table->string('lease_token', 32)->nullable();
+            $table->timestamp('leased_until')->nullable();
+            $table->timestamps();
+
+            $table->unique(['network', 'coin', 'address']);
+        },
+
+        'chain_transfers' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('wallet_id')->constrained('chain_wallets')->restrictOnDelete();
+            $table->binary('transaction', 80);
+            $table->string('units', 78);
+            $table->unsignedSmallInteger('position')->default(0);
+            $table->timestamp('made_at')->nullable();
+            $table->string('memo', 16)->nullable();
+            $table->unsignedBigInteger('payment_id')->nullable();
+            $table->unsignedBigInteger('held_payment_id')->nullable();
+
+            $table->unique(['wallet_id', 'transaction', 'units', 'position'], 'chain_transfers_once_unique');
+            // A payment's transfer, by its amount or its memo; those that paid nothing: the late ones, and the oldest, dropped.
+            $table->index(['wallet_id', 'units', 'made_at']);
+            $table->index(['wallet_id', 'memo']);
+            $table->index(['wallet_id', 'payment_id', 'made_at'], 'chain_transfers_unpaid_index');
+        },
+
+        'chain_asks' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('wallet_id')->constrained('chain_wallets')->restrictOnDelete();
+            $table->unsignedBigInteger('payment_id');
+            $table->unsignedBigInteger('bot_id')->nullable();
+            $table->unsignedBigInteger('user_id')->nullable();
+            $table->string('asked', 78);
+            $table->string('units', 78);
+            $table->unsignedSmallInteger('tail');
+            $table->string('memo', 16)->nullable();
+            $table->timestamp('opened_at')->nullable();
+            $table->timestamp('until')->nullable();
+            $table->json('looked')->nullable();
+
+            // One amount a payment however often it is opened; no amount, end of one or memo two payments'.
+            $table->unique(['wallet_id', 'payment_id', 'asked']);
+            $table->unique(['wallet_id', 'units']);
+            $table->unique(['wallet_id', 'tail']);
+            $table->unique(['wallet_id', 'memo']);
+            // The ones whose time is over, freed.
+            $table->index(['wallet_id', 'until']);
+        },
+
         'referral_commissions' => static function (Blueprint $table): void {
             $table->bigIncrements('id');
             $table->foreignId('bot_id')->default(1)->constrained('bots')->restrictOnDelete();

@@ -71,6 +71,20 @@
    "dayClose": "799000",
    "dayChange": "-2.08"
   },
+  "gram-rls": {
+   "isClosed": false,
+   "bestSell": "2050290",
+   "bestBuy": "2050140",
+   "volumeSrc": "191461.3849722218",
+   "volumeDst": "397962151030.97673038",
+   "latest": "2050290",
+   "mark": "2034170",
+   "dayLow": "2048000",
+   "dayHigh": "2100000",
+   "dayOpen": "2083130",
+   "dayClose": "2050290",
+   "dayChange": "-1.58"
+  },
   "ltc-rls": {
    "isClosed": false,
    "bestSell": "111689640",

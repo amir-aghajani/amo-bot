@@ -684,6 +684,7 @@ return static function (App $app): void {
             $customer->post('/discount-codes/check', [CheckoutController::class, 'checkCode']);
             $customer->post('/payments/{id:[0-9]+}/receipt', [CheckoutController::class, 'receipt'])->setArgument(JsonBodiesMiddleware::UPLOAD, 'picture');
             $customer->post('/payments/{id:[0-9]+}/check', [CheckoutController::class, 'check']);
+            $customer->post('/payments/{id:[0-9]+}/transaction', [CheckoutController::class, 'transaction']);
             $customer->get('/wallet', [WalletController::class, 'show']);
             $customer->post('/wallet/top-up', [CheckoutController::class, 'topUp']);
             $customer->get('/wallet/transfer', [WalletController::class, 'transferRecipient']);

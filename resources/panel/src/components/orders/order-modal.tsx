@@ -266,7 +266,8 @@ function Payments({ order }: { order: OrderRow }) {
             <li key={payment.id}>
               <Link to={searchLink('/payments', payment.id)} className="flex items-center gap-3 px-3 py-2 text-body outline-none hover:bg-fill focus-visible:bg-fill focus-visible:focus-ring">
                 <span className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="truncate">
+                  {/* Wrapped, never cut: two methods may differ in the label's last word alone. */}
+                  <span className="min-w-0 wrap-anywhere">
                     <span dir="ltr">#{payment.id}</span> · {payment.method}
                   </span>
                   <span className="text-footnote text-muted-foreground">{formatDate(payment.paid_at ?? payment.created_at)}</span>{' '}

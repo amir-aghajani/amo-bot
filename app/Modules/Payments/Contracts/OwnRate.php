@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Contracts;
 
 /**
- * A driver in a foreign currency (GatewayDriver::currency()) whose method may carry a rate of its own — Toman per unit,
- * the owner's to keep up with the market — that its payments are converted at instead of the shop's pricing rate
- * («نرخ ارز»): NOWPayments' `usd_rate`, from before the shop had rates. Asked of the method's settings, its secrets left
- * out.
+ * A driver in a foreign currency (GatewayDriver::currency()) whose method may carry a rate of its own — Toman per unit —
+ * that its payments are converted at instead of the shop's pricing rate («نرخ ارز»): one the owner keeps up with the
+ * market (NOWPayments' `usd_rate`, from before the shop had rates), or one worked out of another currency's (Telegram
+ * Stars: the dollar's rate by what a Star is worth in dollars). Asked of the method's settings, its secrets left out.
  */
 interface OwnRate
 {

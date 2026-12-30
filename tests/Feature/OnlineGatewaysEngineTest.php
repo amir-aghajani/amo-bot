@@ -28,13 +28,18 @@ use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\Checkout;
 use App\Modules\Payments\Services\OnlineInvoices;
 use App\Modules\Payments\Services\OnlinePayments;
+use App\Modules\Payments\Services\PaymentDirectory;
 use App\Modules\Payments\Tasks\OnlinePaymentsTask;
 use App\Modules\Settings\Services\ScheduleSettings;
+use App\Modules\Store\Exceptions\CheckoutRefusedException;
+use App\Modules\Store\Presenters\OrderPresenter;
+use App\Modules\Store\Services\CustomerOnlinePayments;
 use App\Modules\Users\Models\User;
 use App\Support\LocalTime;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Http\Message\RequestInterface;
 use Tests\HttpTestCase;
 use Tests\Support\FakeTelegram;
@@ -199,6 +204,102 @@ final class OnlineGatewaysEngineTest extends HttpTestCase
         self::assertSame(OnlineState::Waiting, $this->service(OnlinePayments::class)->check($payment->refresh()));
         self::assertTrue(OnlinePayments::hasMoneyIn($payment->refresh()));
         self::assertSame(PaymentStatus::Pending, $payment->status);
+    }
+
+    /** A sum paid in part is finished on the same page alone: the shop's page and the website's check say so while it is open. */
+    public function testOneWhoPaidAPartIsToldToPayTheRestOnTheSamePage(): void
+    {
+        $aban = $this->aban();
+        $payment = $this->topUp($this->abanMethod())->payment();
+        $aban->payPart($aban->onlyInvoice());
+        $rest = 'اگر فقط بخشی از مبلغ را پرداخت کرده‌اید، بقیه آن را در همان صفحه درگاه پرداخت کنید.';
+        $page = fn(): string => (string) $this->send('GET', $this->callbackPath($payment), null, ['Accept' => 'text/html'])->getBody();
+        $refused = function () use ($payment): string {
+            try {
+                $this->service(CustomerOnlinePayments::class)->check($this->customer, $payment->id);
+            } catch (CheckoutRefusedException $e) {
+                return $e->getMessage();
+            }
+            self::fail('answered');
+        };
+
+        self::assertStringContainsString($rest, $page());
+        self::assertNotNull($this->service(OrderPresenter::class)->payment($payment->refresh())['link'], 'the page stays');
+        $aban->down();
+        self::assertStringContainsString($rest, $page());
+        self::assertSame(CheckoutRefusedException::MONEY_IN_UNREACHABLE . ' ' . $rest, $refused());
+
+        // Its page over, nothing more is paid there.
+        Payment::query()->whereKey($payment->id)->update(['link_expires_at' => now()->subMinute()]);
+        self::assertStringContainsString('دوباره پرداخت نکنید', $page());
+        self::assertStringNotContainsString($rest, $page());
+        self::assertSame(CheckoutRefusedException::MONEY_IN_UNREACHABLE, $refused());
+    }
+
+    /**
+     * With money in and its page open, only a gateway that takes a sum in parts is one to go back to: every other one's
+     * page is given to nobody again, and nothing is said of a rest.
+     */
+    #[TestWith(['abanMethod', true])]
+    #[TestWith(['atlasPayMethod', true])]
+    #[TestWith(['coinPaymentsMethod', true])]
+    #[TestWith(['nowPaymentsMethod', false])]
+    #[TestWith(['oxaPayMethod', false])]
+    #[TestWith(['payPingMethod', false])]
+    #[TestWith(['payStarMethod', false])]
+    #[TestWith(['vandarMethod', false])]
+    #[TestWith(['starsMethod', false])]
+    #[TestWith(['cryptoPayMethod', false])]
+    public function testTheRestIsPaidOnlyWhereAPageTakesASumInParts(string $method, bool $takes): void
+    {
+        $order = $this->service(OrderService::class)->openTopUp($this->customer, 50000);
+        $payment = Payment::query()->create(['order_id' => $order->id, 'payment_method_id' => $this->{$method}()->id, 'status' => PaymentStatus::Pending, 'amount' => $order->amount]);
+        $payment->forceFill(['link' => 'https://pay.example/1', 'link_expires_at' => now()->addHour(), 'invoice' => []])->save();
+        self::assertNotNull($this->service(OrderPresenter::class)->payment($payment)['link'], 'open, nothing paid yet');
+
+        $payment->forceFill(['invoice' => ['money_in' => true]])->save();
+
+        self::assertSame($takes, $this->service(OnlinePayments::class)->takesRest($payment));
+        self::assertSame($takes, $this->service(OrderPresenter::class)->payment($payment)['link'] !== null);
+    }
+
+    /**
+     * What a return, its payer or support named on a payment is support's to look up; what a signed webhook said is the
+     * gateway's own.
+     *
+     * @param array<array-key, mixed> $heard
+     * @param list<string> $named
+     */
+    #[TestWith(['bitPayIrMethod', [['trans_id' => '25000'], ['trans_id' => '25001']], ['25000', '25001']])]
+    #[TestWith(['payPingMethod', [['paymentRefId' => '7001']], ['7001']])]
+    #[TestWith(['payStarMethod', [['tracking_code' => 'TR-1', 'card_number' => '6037'], ['tracking_code' => 'TR-1', 'card_number' => '5022']], ['TR-1']])]
+    #[TestWith(['cryptoPayMethod', [['invoice_id' => '12']], []])]
+    #[TestWith(['varizaMethod', ['status' => 'paid'], []])]
+    public function testThePaymentsRowSaysWhatWasNamedOnIt(string $method, array $heard, array $named): void
+    {
+        $order = $this->service(OrderService::class)->openTopUp($this->customer, 50000);
+        $payment = Payment::query()->create(['order_id' => $order->id, 'payment_method_id' => $this->{$method}()->id, 'status' => PaymentStatus::Pending, 'amount' => $order->amount]);
+        $payment->forceFill(['link' => 'https://pay.example/1', 'link_expires_at' => now()->addHour(), 'invoice' => ['heard' => $heard]])->save();
+
+        $row = $this->service(PaymentDirectory::class)->present($payment);
+
+        self::assertSame([$named, [], false], [$row['named_transactions'], $row['held_transfers'], $row['money_short']]);
+    }
+
+    /** Long after its page, its gateway out of reach: nothing will ask of itself, so nothing is promised. */
+    public function testAGatewayThatDoesNotAnswerPromisesNoConfirmation(): void
+    {
+        $atlas = $this->atlasPay();
+        $payment = $this->topUp($this->atlasPayMethod())->payment();
+        $atlas->down();
+        Carbon::setTestNow(now()->addHours(6));
+
+        $html = (string) $this->send('GET', $this->callbackPath($payment), null, ['Accept' => 'text/html'])->getBody();
+
+        self::assertStringNotContainsString('خودکار', $html);
+        foreach (['دوباره پرداخت نکنید', 'این صفحه را دوباره باز کنید', 'با شماره سفارش به پشتیبانی پیام بدهید'] as $said) {
+            self::assertStringContainsString($said, $html);
+        }
     }
 
     public function testATapTheGatewayRefusedAsAnotherOpenedThePageLeavesThatPageLive(): void

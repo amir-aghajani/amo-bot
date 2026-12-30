@@ -63,9 +63,12 @@ the Jalali calendar. The code is English; the documentation is English and Persi
 
 - The wallet, and card-to-card with a receipt — approved by hand, by itself after a review window, or the moment the
   bank's deposit SMS arrives (through ForApp or Rikhtam).
-- Online gateways, which confirm a payment by themselves: Zarinpal, Zibal, NextPay, BitPay.ir, Vandar, PayPing,
+- Online gateways, which confirm a payment by themselves: Zarinpal, Zibal, NextPay, BitPay.ir, Vandar, PayPing, PayStar,
   AqayePardakht and Bluepal (Iranian bank cards), CubePay, AtlasPay, AbanGateway and Variza (card-to-card, confirmed from
-  the bank's SMS), Rialit, and Rikhtam and NOWPayments (crypto).
+  the bank's SMS), Rialit, and Rikhtam, NOWPayments, OxaPay, CoinPayments and Crypto Pay of `@CryptoBot` (crypto).
+- Telegram Stars, paid inside Telegram.
+- Crypto straight to your own wallet, with no gateway in between: GRAM and USDT on TON, TRX and USDT on TRON, USDT on
+  BNB Smart Chain — the shop finds each transfer on the network itself.
 
 **Running the shop**
 

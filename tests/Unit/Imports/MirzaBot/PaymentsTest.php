@@ -113,6 +113,21 @@ final class PaymentsTest extends TestCase
         self::assertContains('حساب ریالیت اعلان پرداخت‌ها را به آدرس ربات قبلی می‌فرستد؛ پیش از روشن کردن روش ریالیت، در پنجره‌اش در «روش‌های پرداخت» «جایگزین کردن با آدرس فروشگاه» را بزنید.', $payments->warnings());
     }
 
+    /** The shop has a method of the kind, whose settings the bot's are not: neither brought, nor said to be missing here. */
+    public function testStarsAndADirectTronPaymentAreTheOwnersToMakeAnew(): void
+    {
+        $on = ['digistatus' => 'ondigi', 'walletaddress' => 'TJRabPrwbZy45sbavfcjinPJC18kjpRTv8', 'statusstar' => '1'];
+        $anew = '؛ این فروشگاه هم این روش را دارد، ولی تنظیمش از ربات قبلی نمی‌آید؛ خودتان در «روش‌های پرداخت» بسازیدش';
+
+        $mirza = Payments::mirzaBot(self::mirzaBot($on, cards: false));
+        self::assertSame([], iterator_to_array($mirza->methods()));
+        self::assertSame(["درگاه پرداخت مستقیم ترون (\u{2068}TRX\u{2069}){$anew}", "درگاه \u{2068}Telegram Stars\u{2069}{$anew}"], self::what($mirza->left()));
+
+        $faoxima = Payments::faoxima(new ArrayStaged(['card_number' => [], 'paysetting' => self::pay($on)]));
+        self::assertSame([], iterator_to_array($faoxima->methods()));
+        self::assertSame(["درگاه واریز رمزارز ترون{$anew}", "درگاه \u{2068}Telegram Stars\u{2069}{$anew}"], self::what($faoxima->left()));
+    }
+
     public function testTheCardMethodsApprovalAndPictureHelpStayBehindAndAFirstPaymentRuleIsAWarning(): void
     {
         $payments = Payments::mirzaBot(self::mirzaBot(['Cartstatus' => 'oncard', 'autoconfirmcart' => 'onauto', 'helpcart' => '{"type":"photo","photoid":"AgAD","text":"راهنما"}', 'checkpaycartfirst' => 'onpayverify'], settings: ['timeauto_not_verify' => '90']));

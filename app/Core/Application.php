@@ -28,7 +28,7 @@ use Symfony\Component\Console\Application as ConsoleApplication;
 final class Application
 {
     public const NAME = 'AmoBot';
-    public const VERSION = '0.14.0';
+    public const VERSION = '0.15.0';
 
     private Config $config;
     private Container $container;
@@ -145,6 +145,9 @@ final class Application
         date_default_timezone_set('UTC');
         LocalTime::use((string) $this->config->get('app.timezone', 'UTC'));
         mb_internal_encoding('UTF-8');
+        // A float is written as its shortest digits: a php.ini saying 17 writes 8.03 as 8.0299999999999994, a price
+        // that then fits no payment.
+        ini_set('serialize_precision', '-1');
 
         error_reporting($this->isDebug() ? E_ALL : E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
         if ($this->runningInConsole() && $this->isDebug()) {

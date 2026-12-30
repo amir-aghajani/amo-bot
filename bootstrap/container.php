@@ -80,14 +80,22 @@ use App\Modules\Payments\Drivers\AqayePardakht\AqayePardakhtDriver;
 use App\Modules\Payments\Drivers\AtlasPay\AtlasPayDriver;
 use App\Modules\Payments\Drivers\BitPayIr\BitPayIrDriver;
 use App\Modules\Payments\Drivers\Bluepal\BluepalDriver;
+use App\Modules\Payments\Drivers\Chain\Bsc\BscChainDriver;
+use App\Modules\Payments\Drivers\Chain\Ton\TonChainDriver;
+use App\Modules\Payments\Drivers\Chain\Tron\TronChainDriver;
+use App\Modules\Payments\Drivers\CoinPayments\CoinPaymentsDriver;
+use App\Modules\Payments\Drivers\CryptoPay\CryptoPayDriver;
 use App\Modules\Payments\Drivers\CubePay\CubePayDriver;
 use App\Modules\Payments\Drivers\Manual\ManualDriver;
 use App\Modules\Payments\Drivers\NextPay\NextPayDriver;
 use App\Modules\Payments\Drivers\NowPayments\NowPaymentsDriver;
 use App\Modules\Payments\Drivers\Outside\OutsideDriver;
+use App\Modules\Payments\Drivers\OxaPay\OxaPayDriver;
 use App\Modules\Payments\Drivers\PayPing\PayPingDriver;
+use App\Modules\Payments\Drivers\PayStar\PayStarDriver;
 use App\Modules\Payments\Drivers\Rialit\RialitDriver;
 use App\Modules\Payments\Drivers\Rikhtam\RikhtamDriver;
+use App\Modules\Payments\Drivers\Stars\StarsDriver;
 use App\Modules\Payments\Drivers\Vandar\VandarDriver;
 use App\Modules\Payments\Drivers\Variza\VarizaDriver;
 use App\Modules\Payments\Drivers\Wallet\WalletDriver;
@@ -125,6 +133,7 @@ use App\Modules\Rates\Drivers\NobitexSource;
 use App\Modules\Rates\Drivers\SarfeSource;
 use App\Modules\Rates\Drivers\TgjuSource;
 use App\Modules\Rates\Drivers\WallexSource;
+use App\Modules\Rates\Services\ExchangeRates;
 use App\Modules\Rates\Services\RateSettings;
 use App\Modules\Rates\Services\RateUpdater;
 use App\Modules\Referrals\Services\ReferralSettings;
@@ -422,7 +431,36 @@ return [
     }),
 
     // The ways the shop takes money, by what payment_methods.driver holds (Payments\Drivers).
-    'payment.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(WalletDriver::class), $c->get(OutsideDriver::class), $c->get(ManualDriver::class), $c->get(CubePayDriver::class), $c->get(ZarinpalDriver::class), $c->get(AtlasPayDriver::class), $c->get(AbanDriver::class), $c->get(AqayePardakhtDriver::class), $c->get(VarizaDriver::class), $c->get(BluepalDriver::class), $c->get(RialitDriver::class), $c->get(RikhtamDriver::class), $c->get(NowPaymentsDriver::class), $c->get(NextPayDriver::class), $c->get(VandarDriver::class), $c->get(PayPingDriver::class), $c->get(BitPayIrDriver::class), $c->get(ZibalDriver::class)])),
+    'payment.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([
+        $c->get(WalletDriver::class),
+        $c->get(OutsideDriver::class),
+        $c->get(ManualDriver::class),
+        $c->get(CubePayDriver::class),
+        $c->get(ZarinpalDriver::class),
+        $c->get(AtlasPayDriver::class),
+        $c->get(AbanDriver::class),
+        $c->get(AqayePardakhtDriver::class),
+        $c->get(VarizaDriver::class),
+        $c->get(BluepalDriver::class),
+        $c->get(RialitDriver::class),
+        $c->get(RikhtamDriver::class),
+        $c->get(NowPaymentsDriver::class),
+        $c->get(NextPayDriver::class),
+        $c->get(VandarDriver::class),
+        $c->get(PayPingDriver::class),
+        $c->get(BitPayIrDriver::class),
+        $c->get(ZibalDriver::class),
+        $c->get(CryptoPayDriver::class),
+        $c->get(PayStarDriver::class),
+        $c->get(OxaPayDriver::class),
+        $c->get(CoinPaymentsDriver::class),
+        $c->get(StarsDriver::class),
+        $c->get(TronChainDriver::class),
+        $c->get(BscChainDriver::class),
+        $c->get(TonChainDriver::class),
+    ])),
+    // Its rate is the shop's dollar's: the exchange rates are made of the scheduler, whose reports are made of the gateways.
+    StarsDriver::class => autowire()->constructorParameter('rates', factory(static fn(ContainerInterface $c): \Closure => static fn(): ExchangeRates => $c->get(ExchangeRates::class))),
     GatewayRegistry::class => autowire()->constructorParameter('drivers', get('payment.drivers')),
     // Where «نرخ ارز» reads the exchange rates from, by what a currency's chain of sources names (Rates\Drivers); what is
     // told when a currency's prices may come to other Toman (Rates\Contracts\PricingRateListener): register them here;

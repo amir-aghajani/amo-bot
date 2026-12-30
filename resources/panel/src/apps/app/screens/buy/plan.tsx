@@ -190,7 +190,7 @@ function Checkout({ plan, fresh, reread }: CheckoutProps) {
   const topUpFirst = kept !== null && (
     <>
       {kept.words}{' '}
-      <Link to="/wallet/top-up" className="text-accent-text font-semibold">
+      <Link to="/wallet/top-up" className="font-semibold underline underline-offset-4">
         شارژ کیف پول
       </Link>
     </>

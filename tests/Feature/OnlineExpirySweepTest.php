@@ -209,12 +209,12 @@ final class OnlineExpirySweepTest extends HttpTestCase
     {
         $payment = $this->scenario('atlas-short', $lifetime, $phase);
 
-        self::assertSame([OrderStatus::Pending, true, 1, '0.00', 0], [
+        self::assertSame([OrderStatus::Pending, true, 1, '0.00', 1], [
             $payment->order->refresh()->status,
             OnlinePayments::awaitsSupport($payment),
             Payment::whereHeld(Payment::query())->count(),
             $this->ali->refresh()->balance(),
-            // Its order still waits: the customer hears of it as they ask or pay again, never unprompted.
+            // Held by the shop's own ask, its order paid no other way meanwhile: the customer is told, once.
             Notification::query()->where('type', NoticeType::PaymentHeld->value)->count(),
         ]);
     }

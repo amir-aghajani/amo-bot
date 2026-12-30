@@ -42,7 +42,8 @@ final class AdminRatesApiTest extends HttpTestCase
         self::assertSame(['تتر', 'USDT', 2, 'crypto', 'off', false, null], [$usdt['name'], $usdt['symbol'], $usdt['scale'], $usdt['kind'], $usdt['status'], $usdt['usable'], $usdt['live_rate']]);
         self::assertSame(['enabled' => false, 'sources' => ['nobitex', 'wallex', 'sarfe'], 'symbols' => [], 'side' => 'last', 'markup' => '0', 'manual_rate' => null], $usdt['settings'], 'by default the exchanges, then Sarfe');
         self::assertSame(['sarfe'], $this->currency($rates, 'USD')['settings']['sources'], 'money: Sarfe alone prices it');
-        self::assertSame(['sarfe'], $this->currency($rates, 'TON')['settings']['sources'], 'Nobitex has no Toncoin market, Wallex\'s have no price');
+        $ton = $this->currency($rates, 'TON');
+        self::assertSame(['گرام', 'GRAM', ['nobitex', 'wallex', 'sarfe']], [$ton['name'], $ton['symbol'], $ton['settings']['sources']], 'renamed; stored as TON for good');
         self::assertSame(['rounding_step' => 1000, 'threshold' => '1', 'max_age_hours' => 6, 'spike' => '20', 'agreement' => '3'], $rates['settings']);
         self::assertSame(['wallex', 'nobitex', 'tgju', 'sarfe', 'manual'], array_column(array_column($rates['sources'], 'driver'), 'key'));
         $tgju = $rates['sources'][2];

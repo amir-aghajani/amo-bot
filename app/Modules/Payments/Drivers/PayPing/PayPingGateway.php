@@ -14,7 +14,6 @@ use App\Modules\Payments\DTO\PaymentInitiation;
 use App\Modules\Payments\Enums\UnverifiedHold;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
-use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Tasks\OnlinePaymentsTask;
 use App\Support\Money;
 use GuzzleHttp\ClientInterface;
@@ -176,7 +175,7 @@ final class PayPingGateway implements NamingReturn
             $state === self::READY => self::whilePageOpen($payment),
             $state === self::FAILED => OnlineVerdict::closed(),
             in_array($state, self::REVERSED, true) => self::givenBack($payment, $code, (int) $state, $report),
-            $state === self::UNVERIFIED, in_array($state, self::VERIFIED, true) => $this->verify($payment, $code, $amount, $state, $report, $returned, null),
+            $state === self::UNVERIFIED, in_array($state, self::VERIFIED, true) => self::confirming(fn(): OnlineVerdict => $this->verify($payment, $code, $amount, $state, $report, $returned, null)),
             // No report to read — the token without the read permission, PayPing in trouble —: what a return named, verified all the same.
             $unread !== null && $returned !== [] => $this->verify($payment, $code, $amount, null, [], $returned, $unread),
             default => throw new GatewayUnavailableException($unread ?? self::refusal("did not say what came of payment code {$code}", $status, $report)),
@@ -189,10 +188,10 @@ final class PayPingGateway implements NamingReturn
      * paid try —, one it refuses giving way to the next. Confirmed now (200) or before (409 of code 110, a 4xx of code
      * 123), the amount and the order id the shop's (confirmed()); being confirmed still (202, 502, code 155) waits with
      * money in; another amount (137) is held. With no report read, its 121 (no successful payment), once every
-     * reference was refused, is not paid yet, its 502 no word (PayPing in trouble as likely); and a refusal of every reference is asked again, the log saying why the
-     * report was not read too. One the report calls verified that verify plainly refuses is held — the merchant has its
-     * money —; one only waiting for the shop's verify is asked again: PayPing gives its money back itself unless it is
-     * verified.
+     * reference was refused, is not paid yet, its 502 no word (PayPing in trouble as likely); and a refusal of every
+     * reference is asked again, the log saying why the report was not read too. One the report calls verified that
+     * verify plainly refuses is held — the merchant has its money —; one only waiting for the shop's verify is asked
+     * again, its money taken to be in (check()): PayPing gives it back itself unless it is verified.
      *
      * @param array<string, mixed> $report
      * @param list<string> $returned
@@ -303,22 +302,17 @@ final class PayPingGateway implements NamingReturn
     }
 
     /**
-     * Given back to the payer (20 being reversed, 30 reversed): closed — but one verify once said was being confirmed
-     * (money in, OnlinePayments::hasMoneyIn()) is held saying the money went back (UnverifiedHold::MoneyBack), never as
-     * money the gateway kept: support looks at PayPing before giving the customer anything, the money most likely theirs
-     * already.
+     * Given back to the payer (20 being reversed, 30 reversed): wentBack(), the reversal's own reference named for support
+     * to look for.
      *
      * @param array<string, mixed> $report
      */
     private static function givenBack(Payment $payment, string $code, int $state, array $report): OnlineVerdict
     {
-        if (!OnlinePayments::hasMoneyIn($payment)) {
-            return OnlineVerdict::closed();
-        }
         $reverse = is_array($report['reverse'] ?? null) ? $report['reverse'] : [];
         $rrn = GatewayHttp::said($reverse['rrn'] ?? null);
 
-        throw new GatewayUnavailableException(sprintf('PayPing %s payment code %s\'s money back to the payer (state %d) after its verify said the payment was being confirmed: none of it is the shop\'s — check the payment in PayPing\'s panel before giving the customer anything%s', $state === 20 ? 'is giving' : 'gave', $code, $state, $rrn === '' ? '' : " (its reversal's RRN {$rrn})"), held: true, unverified: UnverifiedHold::MoneyBack);
+        return self::wentBack($payment, sprintf('PayPing %s payment code %s\'s money back to the payer (state %d) after saying it was paid: none of it is the shop\'s — check the payment in PayPing\'s panel before giving the customer anything%s', $state === 20 ? 'is giving' : 'gave', $code, $state, $rrn === '' ? '' : " (its reversal's RRN {$rrn})"));
     }
 
     /**

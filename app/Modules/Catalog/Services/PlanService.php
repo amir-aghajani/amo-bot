@@ -691,7 +691,7 @@ final class PlanService
     {
         $currency = $existing?->currency() ?? Currency::IRT;
         if (($input['price_currency'] ?? null) !== null) {
-            $sent = is_string($input['price_currency']) ? Currency::tryFrom(strtoupper(trim($input['price_currency']))) : null;
+            $sent = is_string($input['price_currency']) ? Currency::listed(strtoupper(trim($input['price_currency']))) : null;
             if ($sent === null) {
                 $errors['price_currency'][] = CurrencyChoice::REFUSED;
             }
@@ -875,7 +875,7 @@ final class PlanService
         $fixed = [];
         foreach ($sent as $code => $amount) {
             $field = 'fixed_prices.' . $code;
-            $fixedIn = Currency::tryFrom(strtoupper((string) $code));
+            $fixedIn = Currency::listed(strtoupper((string) $code));
             if ($fixedIn === null || $fixedIn->isBase()) {
                 $errors[$field][] = 'قیمت ثابت فقط به ارزهای «نرخ ارز» نوشته می‌شود، نه به تومان.';
 

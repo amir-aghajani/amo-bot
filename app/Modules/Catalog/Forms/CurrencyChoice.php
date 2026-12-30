@@ -41,7 +41,7 @@ final class CurrencyChoice extends Field
         if ($sent === '') {
             return $was;
         }
-        $currency = Currency::tryFrom(strtoupper($sent)) ?? throw new FieldRefused(self::REFUSED);
+        $currency = Currency::listed(strtoupper($sent)) ?? throw new FieldRefused(self::REFUSED);
         if ($currency->value !== $was) {
             $why = ($this->unusable)($currency);
             if ($why !== null) {
@@ -54,7 +54,7 @@ final class CurrencyChoice extends Field
 
     public function cast(mixed $kept): string
     {
-        return is_string($kept) && Currency::tryFrom($kept) !== null ? $kept : $this->default;
+        return is_string($kept) && Currency::listed($kept) !== null ? $kept : $this->default;
     }
 
     /**
@@ -67,6 +67,6 @@ final class CurrencyChoice extends Field
     {
         $sent = $input[$this->name] ?? null;
 
-        return is_string($sent) ? Currency::tryFrom(strtoupper(trim($sent))) ?? $kept : $kept;
+        return is_string($sent) ? Currency::listed(strtoupper(trim($sent))) ?? $kept : $kept;
     }
 }

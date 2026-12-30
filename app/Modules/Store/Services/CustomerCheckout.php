@@ -683,7 +683,7 @@ final class CustomerCheckout
             CheckoutOutcome::Short => throw CheckoutRefusedException::short($result->shortfall()),
             CheckoutOutcome::Closed => throw CheckoutRefusedException::closed(),
             CheckoutOutcome::Cancelled => throw CheckoutRefusedException::cancelled(),
-            CheckoutOutcome::Refused => throw CheckoutRefusedException::refused($result->payment()->note),
+            CheckoutOutcome::Refused => throw CheckoutRefusedException::refused($this->presenter->note($result->payment())),
             default => $this->customerOrders->find($customer, $result->order()->id),
         };
 

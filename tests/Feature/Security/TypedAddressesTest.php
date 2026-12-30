@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Security;
 
+use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Rates\Services\RateSettings;
 use App\Modules\Settings\Models\Setting;
 use cebe\openapi\spec\Schema;
@@ -15,11 +16,12 @@ use GuzzleHttp\TransferStats;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\RequestInterface;
 use Tests\HttpTestCase;
+use Tests\Support\FakeBscNodes;
 use Tests\Support\FakePanel;
 
 /**
  * An address the owner types is one the shop's server then calls — a panel's, the tgju server's, IPPanel's, the Bot
- * API's. At each of those doors: only an http(s) address with a host is one, whatever dress another comes in, and
+ * API's, a BNB Smart Chain node's. At each of those doors: only an http(s) address with a host is one, whatever dress another comes in, and
  * nothing is called for a refused one; what answers there sends the shop nowhere else, the credentials with it; and a
  * kept secret goes to the very origin it was given for, a look-alike of it being another server. (A private address is
  * taken on purpose: a panel often lives on one; a link-local one never. Paths and values of a «پنل سفارشی» recipe: CustomPanelDetectTest,
@@ -28,6 +30,8 @@ use Tests\Support\FakePanel;
 final class TypedAddressesTest extends HttpTestCase
 {
     private const TOKEN = '123456789:AAF' . 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy';
+
+    private const QUERY = 'https://panel.example?to=x';
 
     private FakePanel $outside;
 
@@ -66,7 +70,7 @@ final class TypedAddressesTest extends HttpTestCase
         yield 'a zero byte' => ["https://panel.example\0.evil.example"];
         yield 'a tab' => ["https://panel\t.example"];
         yield 'a space' => ['https://panel .example'];
-        yield 'a query' => ['https://panel.example?to=x'];
+        yield 'a query' => [self::QUERY];
         yield 'a fragment' => ['https://panel.example#x'];
         yield 'a port no host has' => ['https://panel.example:99999'];
         yield 'two ports' => ['https://panel.example:2053:443'];
@@ -84,6 +88,7 @@ final class TypedAddressesTest extends HttpTestCase
     public function testWhatIsNoWebAddressIsRefusedAtEveryDoorAndNothingIsCalled(string $typed): void
     {
         $server = $this->panelServer();
+        $method = $this->decode($this->postJson('/api/admin/payment-methods', self::bscMethod()))['method']['id'];
         $doors = [
             'a new server' => ['base_url', $this->postJson('/api/admin/servers', ['base_url' => $typed] + self::server())],
             'a server tried' => ['base_url', $this->postJson('/api/admin/servers/test', ['base_url' => $typed] + self::server())],
@@ -99,6 +104,13 @@ final class TypedAddressesTest extends HttpTestCase
             'the shop\'s website' => ['url', $this->patchJson('/api/admin/website', ['url' => $typed])],
             'the site itself' => ['url', $this->putJson('/api/admin/settings/config/app', ['name' => 'AmoBot', 'url' => $typed, 'debug' => false, 'timezone' => 'UTC'])],
         ];
+        // A node of the owner's own on BNB Smart Chain: https alone, and a query is its provider's way to carry a key.
+        if ($typed !== self::QUERY) {
+            $doors += [
+                'a node of one\'s own' => ['node_url', $this->postJson('/api/admin/payment-methods', ['node_url' => $typed] + self::bscMethod())],
+                'a node of one\'s own, on a method kept' => ['node_url', $this->putJson("/api/admin/payment-methods/{$method}", ['node_url' => $typed] + array_diff_key(self::bscMethod(), ['driver' => 0]))],
+            ];
+        }
         foreach ($doors as $door => [$field, $response]) {
             self::assertSame(422, $response->getStatusCode(), "{$door}: " . $response->getBody());
             self::assertArrayHasKey($field, $this->decode($response)['errors'] ?? [], "{$door}: " . $response->getBody());
@@ -107,6 +119,8 @@ final class TypedAddressesTest extends HttpTestCase
         self::assertSame([[], []], [$this->outside->calls(), $this->telegram()->calls()], 'nothing called');
         self::assertSame('https://de-1.example:2053/base', $server->refresh()->base_url);
         self::assertSame(1, $server::query()->count(), 'no server made');
+        self::assertSame(1, PaymentMethod::query()->where('driver', 'bscchain')->count(), 'no method made');
+        self::assertSame('', PaymentMethod::query()->findOrFail($method)->config['node_url'] ?? '', 'no node kept');
         self::assertSame(0, Setting::query()->where('key', RateSettings::KEY)->count());
     }
 
@@ -131,7 +145,7 @@ final class TypedAddressesTest extends HttpTestCase
             // Tried above: `sources.tgju.base_url` and the rates' test are maps of a source's own fields.
             '/servers base_url', '/servers subscription_url', '/servers/test base_url', '/servers/test subscription_url', '/servers/{id} base_url', '/servers/{id} subscription_url',
             '/servers/custom/detect base_url', '/servers/custom/detect subscription_url', '/servers/custom/try base_url', '/servers/custom/try subscription_url', '/servers/custom/trial base_url', '/servers/custom/trial subscription_url',
-            '/settings/config/{group} url', '/settings/config/{group} api_url', '/website url',
+            '/settings/config/{group} url', '/settings/config/{group} api_url', '/website url', '/payment-methods node_url', '/payment-methods/{id} node_url',
             // Shown to a customer, who opens it themselves: held to its scheme by the tutorials' and the mini app's own tests.
             '/tutorials/guides links[].url', '/tutorials/guides import_url', '/tutorials/guides/{id} links[].url', '/tutorials/guides/{id} import_url', '/tutorials/guides/{id}/media url', '/tutorials/media/{id} url',
             '/mini-app announcement_url',
@@ -274,6 +288,12 @@ final class TypedAddressesTest extends HttpTestCase
         return ['driver' => '3x-ui', 'name' => 'DE-1', 'base_url' => 'https://panel.example/base', 'auth_mode' => 'token', 'api_token' => 'tok-1', 'verify_tls' => true, 'timeout' => 30, 'proxy_enabled' => false, 'is_active' => true];
     }
 
+    /** @return array<string, mixed> A BNB Smart Chain method's form with no node of the owner's own */
+    private static function bscMethod(): array
+    {
+        return ['driver' => 'bscchain', 'label' => 'تتر', 'enabled' => true, 'address' => FakeBscNodes::TYPED];
+    }
+
     /** @return array<string, mixed> A «پنل سفارشی» server's form, its recipe Marzban's */
     private static function custom(string $address): array
     {
@@ -293,7 +313,7 @@ final class TypedAddressesTest extends HttpTestCase
         }
         foreach ($schema->properties as $name => $property) {
             $field = ltrim("{$at}.{$name}", '.');
-            $found = [...$found, ...(preg_match('/(?:^|_)(?:url|uri|endpoint)\z/', (string) $name) === 1 ? [$field] : []), ...($name === 'recipe' || $name === 'opened' ? [] : self::addressesIn($property, $field))];
+            $found = [...$found, ...(preg_match('/(?:^|_)(?:url|uri|endpoint)\z/', (string) $name) === 1 && $property instanceof Schema && $property->type !== 'boolean' ? [$field] : []), ...($name === 'recipe' || $name === 'opened' ? [] : self::addressesIn($property, $field))];
         }
 
         return $found;

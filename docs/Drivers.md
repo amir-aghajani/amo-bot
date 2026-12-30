@@ -11,7 +11,7 @@ description, with no code of their own but where a family says so below.
 | Family | The interface | Registry (`bootstrap/container.php`) | Lives in | Today | Panel code for a new one |
 |---|---|---|---|---|---|
 | VPN panels | `Providers\Contracts\PanelDriver` (and its client, `ProviderInterface`) | `panel.drivers` | `app/Modules/Providers/Drivers/<Name>/` | `3x-ui`, `pasarguard`, `hmpanel`, `marzban`, `rebecca`, `remnawave`, `nxpanel`, `hiddify`, `s-ui`, `guard`, `zagros`, `f-ui`, `w-ui`, `vpn-ui`, `marzneshin`, `eylandoo`, `wgdashboard`, `wg-easy`, `x-panel`, `ibsng`, `custom` | none |
-| Payment gateways | `Payments\Contracts\GatewayDriver` (and its gateway, `GatewayInterface`) | `payment.drivers` | `app/Modules/Payments/Drivers/<Name>/` | `wallet`, `outside` (paid outside the shop), `manual` (card to card), `cubepay`, `zarinpal`, `atlaspay`, `abangateway`, `aqayepardakht`, `variza`, `bluepal`, `rialit`, `rikhtam`, `nowpayments`, `zibal`, `nextpay`, `bitpayir`, `vandar`, `payping` | an icon |
+| Payment gateways | `Payments\Contracts\GatewayDriver` (and its gateway, `GatewayInterface`) | `payment.drivers` | `app/Modules/Payments/Drivers/<Name>/` | `wallet`, `outside` (paid outside the shop), `manual` (card to card), `cubepay`, `zarinpal`, `atlaspay`, `abangateway`, `aqayepardakht`, `variza`, `bluepal`, `rialit`, `rikhtam`, `nowpayments`, `zibal`, `nextpay`, `bitpayir`, `vandar`, `payping`, `cryptopay`, `paystar`, `oxapay`, `coinpayments`, `stars`, `tronchain`, `bscchain`, `tonchain` | an icon |
 | Databases | `Core\Database\Drivers\DatabaseDriver` | `database.drivers` | `app/Core/Database/Drivers/` | `mysql`, `sqlite` | none |
 | Mail | `Core\Mail\MailDriver` | `mail.drivers` | `app/Core/Mail/Drivers/` | `smtp`, `native`, `resend` | none |
 | SMS | `Core\Sms\SmsDriver` | `sms.drivers` | `app/Core/Sms/Drivers/` | `ippanel` | none |
@@ -1701,18 +1701,25 @@ driver, the label the checkout's button shows, and the driver's settings in the 
      («حالت آزمایشی: پولی جابه‌جا نمی‌شود») — a payment opened so is closed unasked by the shop once its method is
      live ([below](#an-online-gateway));
    - `currency(settings)` — the currency its gateway is asked in (`Rates\Enums\Currency`): Toman for nearly every one —
-     `use Drivers\InToman;` says so —; a driver in another currency (NOWPayments' US dollars) has each order asked its
-     exact price there or its Toman converted (`PaymentMethods::asks()`), offered only while that currency's rate is
-     usable — or while the method has a rate of its own: such a driver also implements `Contracts\OwnRate`,
-     `ownRate(settings)` its Toman per unit or null for the shop's (NOWPayments' `usd_rate`, 0 for none). Neither reads
-     a secret. Its gateway receives what to ask in `OnlineRequest`'s `currency`, `currencyAmount` and `currencyRate`, the
-     payment's own columns, never worked out again ([Internals: commerce](Internals-Commerce.md#prices-in-another-currency));
+     `use Drivers\InToman;` says so —; a driver in another currency (the US dollars of NOWPayments, OxaPay, Crypto Pay
+     and CoinPayments, Telegram's Stars, the coin of a payment [straight on a
+     blockchain](#payments-straight-on-a-blockchain)) has each order asked its exact price there or its Toman converted
+     (`PaymentMethods::asks()`), offered only while that currency's rate is usable — or while the method has a rate of
+     its own: such a driver also implements `Contracts\OwnRate`, `ownRate(settings)` its Toman per unit or null for the
+     shop's — one the owner types (NOWPayments' `usd_rate`, 0 for none), or one worked out of another currency's
+     ([Stars](#telegram-stars), whose currency has no rate in the shop: null there leaves the method out). Neither reads
+     a secret. Its gateway receives what to ask in `OnlineRequest`'s `currency`, `currencyAmount` and `currencyRate`,
+     the payment's own columns, never worked out again ([Internals:
+     commerce](Internals-Commerce.md#prices-in-another-currency));
    - `gateway(settings)` — the gateway of one method row, implementing `GatewayInterface`: `initiate($payment)` says what
      the customer does next to pay that payment (`PaymentInitiation::instant()`, or `transfer()` with the card it was
      shown), and `settle()` is its part of a payment's settlement, inside the settlement's transaction — database work
      only: that transaction is tried again when MySQL aborts it for a deadlock, so `settle()` may run more than once for
      one payment. A method's bounds (`min_amount`, `max_amount`) are the shop's, not the driver's: every method has them.
-2. **Register it** in `bootstrap/container.php`: add `$c->get(<Name>Driver::class)` to `payment.drivers`.
+2. **Register it** in `bootstrap/container.php`: add `$c->get(<Name>Driver::class)` to `payment.drivers`. One whose
+   gateway has a webhook of its own (`SignedWebhook` or `NamingWebhook`, below) also gets its key in
+   `Updates\HeldRequests::WEBHOOKS`, in alphabetical order, so what the gateway sends while the shop is updating is kept;
+   `Updates\HeldRequestsTest` fails until it has.
 3. **Describe it** in `resources/api/openapi.yaml`: a `<Name>MethodRow` (with its `<Name>GatewayConfig`) in
    `PaymentMethodRow`'s `oneOf`, a `<Name>MethodRequest` in `PaymentMethodUpdateRequest`'s, and — unless it is built
    in — a `<Name>MethodCreateRequest` in `PaymentMethodCreateRequest`'s. A form whose fields are all optional on an
@@ -1722,11 +1729,15 @@ driver, the label the checkout's button shows, and the driver's settings in the 
 4. **The panels**: give it an entry in `GATEWAYS` (`resources/panel/src/components/payments/gateways/index.tsx`) — its
    icon and, if the list should say something beside its summary, a `Note`; the type checker asks for it once the row
    type exists. The picker and the method's form (`gateways/method-form.tsx`) are drawn from the description — a
-   required secret offers no «پاک کردن مقدار ذخیره‌شده».
+   required secret offers no «پاک کردن مقدار ذخیره‌شده». Add the names an owner may search it by to
+   `page:/payment-methods` in `resources/panel/src/lib/settings-search/keywords.ts`.
 5. **Tests**: a unit test like `tests/Unit/Payments/ManualDriverTest.php` — its description and traits, its form's
    refusals at once, a kept setting the form would refuse read back as its default, its summary, and its gateway's
    `initiate()` and `settle()`; `DriverFormsTest` holds the create and update requests and the row to its form by
-   itself; a case in `tests/Feature/AdminPaymentMethodsApiTest.php` for adding and editing one through the panels' API.
+   itself; its key in the list of `tests/Unit/Payments/GatewayRegistryTest.php`, in the order registered; a case in
+   `tests/Feature/AdminPaymentMethodsApiTest.php` for adding and editing one through the panels' API. An online one also
+   has a fake, a maker in `Tests\Support\Fixtures` and its lines in `GatewayAnswersLostTest`
+   ([Testing](Testing.md#a-payment-gateway)).
 
 A driver of one of the three kinds fits the checkout as it is: the bot and the website render "settled", "pay to this
 card" and "pay on this page" alike.
@@ -1734,20 +1745,26 @@ card" and "pay on this page" alike.
 ### An online gateway
 
 The customer pays on the gateway's page — CubePay's (`Drivers\CubePay`), Zarinpal's (`Drivers\Zarinpal`), AtlasPay's
-mini app in Telegram (`Drivers\AtlasPay`), AbanGateway's (`Drivers\Aban`), AqayePardakht's
-(`Drivers\AqayePardakht`), Variza's (`Drivers\Variza`), Bluepal's (`Drivers\Bluepal`), Rialit's (`Drivers\Rialit`),
-Rikhtam's crypto invoice (`Drivers\Rikhtam`), NOWPayments' (`Drivers\NowPayments`), Zibal's (`Drivers\Zibal`),
-NextPay's (`Drivers\NextPay`), BitPay.ir's (`Drivers\BitPayIr`), Vandar's (`Drivers\Vandar`), PayPing's
-(`Drivers\PayPing`), the fifteen in the box — and the gateway says what came of it. Its gateway implements
-`Contracts\OnlineGateway` (the kind `online`), and beside it what its own way calls for:
+mini app in Telegram (`Drivers\AtlasPay`), AbanGateway's (`Drivers\Aban`), AqayePardakht's (`Drivers\AqayePardakht`),
+Variza's (`Drivers\Variza`), Bluepal's (`Drivers\Bluepal`), Rialit's (`Drivers\Rialit`), Rikhtam's crypto invoice
+(`Drivers\Rikhtam`), NOWPayments' (`Drivers\NowPayments`), Zibal's (`Drivers\Zibal`), NextPay's (`Drivers\NextPay`),
+BitPay.ir's (`Drivers\BitPayIr`), Vandar's (`Drivers\Vandar`), PayPing's (`Drivers\PayPing`), PayStar's
+(`Drivers\PayStar`), OxaPay's (`Drivers\OxaPay`), CoinPayments' (`Drivers\CoinPayments`), an invoice of Crypto Pay's in
+@CryptoBot (`Drivers\CryptoPay`), Telegram's own payment sheet for [Telegram Stars](#telegram-stars) (`Drivers\Stars`),
+or, for a coin sent [straight to the owner's wallet](#payments-straight-on-a-blockchain) (`Drivers\Chain`: TRON, BNB
+Smart Chain, TON), the shop's own page — and the gateway, or the coin's network, says what came of it. Its gateway
+implements `Contracts\OnlineGateway` (the kind `online`), and beside it what its own way calls for:
 
 | The gateway | Its class implements too |
 |---|---|
-| signs its webhook (Variza, NOWPayments) | `SignedWebhook` ([below](#a-gateways-webhook)) |
+| signs its webhook (Variza, NOWPayments, Crypto Pay) | `SignedWebhook` ([below](#a-gateways-webhook)) |
 | sends a webhook nothing signs, naming a payment (Rialit) | `NamingWebhook`; `RegistersWebhook` when the shop sets its address through the gateway's API |
-| can be asked only with what the customer's return names (BitPay.ir), or is helped by it (PayPing) | `NamingReturn` ([below](#what-the-customers-return-names)); `NamingByHand` when support may give that id |
-| may be asked only with the credential the payment was opened under (Zarinpal, Zibal, BitPay.ir) | `CredentialBound` ([below](#a-method-changed-since-its-payment-was-opened)) |
-| has a page that opens once (Vandar) | `SingleUsePage` ([below](#the-customers-return-and-the-page)) |
+| can be asked only with what the customer's return names (BitPay.ir), can be verified only with it (PayStar), or is helped by it (PayPing) | `NamingReturn` ([below](#what-the-customers-return-names)); `NamingByHand` when support may give that id |
+| may be asked with an id its payer knows, not support alone: the hash of the transfer they made on a blockchain | `NamingByPayer`, a marker on `NamingByHand` ([below](#what-the-customers-return-names)) |
+| may learn of money for a payment the shop asks about no more (a blockchain's) | `FindsLateMoney` ([below](#money-that-comes-late)) |
+| may be asked only with the credential the payment was opened under (Zarinpal, Zibal, BitPay.ir, PayStar, OxaPay, Crypto Pay, CoinPayments, Telegram Stars) | `CredentialBound` ([below](#a-method-changed-since-its-payment-was-opened)) |
+| has a page that opens once (Vandar, PayStar) | `SingleUsePage` ([below](#the-customers-return-and-the-page)) |
+| has a page that takes a sum in parts (AbanGateway, AtlasPay, CoinPayments) | `TakesRest`, a marker ([below](#what-the-shop-does-for-every-gateway)) |
 | takes only a payer with a Telegram account (Rialit) | `TelegramPayer` |
 
 The two methods every online gateway writes, and the two it does not:
@@ -1767,57 +1784,114 @@ The two methods every online gateway writes, and the two it does not:
   has not settled yet (a receipt in review, a sum paid in part): the shop marks the payment (`invoice.money_in`) and
   asks about it past the usual two hours, up to 48 after its page closed — then it holds it for support (both the
   defaults of the owner's [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)). A payment so marked that the
-  gateway then answers `closed()` is held for support at once. `waiting(unasked: true)` and `closed(unasked: true)` say
-  the gateway was not asked at all — nothing to ask it with (below: a return that never came) —, never its word that
-  nothing was paid: a page so closed fails with its own note (`PaymentService::NOTE_UNASKED`), and every check says
-  `asked` false (`OnlinePayments::checkAsked()`) — `OnlinePayments::closedUnasked()`, that note with nothing a return
-  named kept since, is what the bot and the Store API's `unasked` read; an ask that later gets an answer notes it closed
-  as asked (`PaymentService::askedAfterAll()`, failed or cancelled since). A payment the shop gives up on while `check()`
-  threw is closed with a note that says so (`NOTE_UNANSWERED`, `OnlinePayments::close()`) and reported
-  (`ShopReports::unansweredPayment()`), so a state the driver does not know is thrown, naming it, never `waiting()`. A gateway that hands back money not verified
-  within minutes keeps `ask_until` (`Tasks\OnlinePaymentsTask::ASK_UNTIL`, a Unix time) among the invoice's details: the
-  task asks the payment at the open page's pace until then (NextPay and PayPing: the page's end and 12 minutes; Vandar:
-  42 minutes from the send — its page's 20, its verify's 20 and 2 to spare), each run taking those first and keeping
-  `LATE_SHARE` of its `BATCH` for the late ones, and the late hours, the review hours and an order's keeping
-  (`Payment::keepsOrder()`, `PayDeadline`) count from where that ends (`OnlinePaymentsTask::askedUntil()`);
+  gateway then answers `closed()` is held for support at once. A gateway that says money came in and, in the same ask,
+  cannot say the rest throws with `moneyIn: true` (`GatewayUnavailableException::$moneyIn`): the payment is marked the
+  same, and asked again. So it is where the gateway says "paid" and its verify is then refused or unanswered — the
+  trait's `confirming()` around the verify does it for AbanGateway, PayPing, PayStar, Vandar, Zarinpal and Zibal —, and
+  where Telegram told of a sale in Stars and its list cannot be read. One that says it gave the money back answers with
+  the trait's `wentBack()`: held as `MoneyBack` ([below](#a-payment-held-for-support)) where money was in, closed where
+  none was. `waiting(unasked: true)` and `closed(unasked: true)` say the gateway was
+  not asked at all — nothing to ask it with (below: a return that never came) —, never its word that nothing was paid: a
+  page so closed fails with its own note (`PaymentService::NOTE_UNASKED`), and every check says `asked` false
+  (`OnlinePayments::checkAsked()`) — `OnlinePayments::closedUnasked()`, that note with nothing a return named kept
+  since, is what the bot and the Store API's `unasked` read; an ask that later gets an answer notes it closed as asked
+  (`PaymentService::askedAfterAll()`, failed or cancelled since). A payment the shop gives up on while `check()` threw
+  is closed with a note that says so (`NOTE_UNANSWERED`, `OnlinePayments::close()`) and reported
+  (`ShopReports::unansweredPayment()`), so a state the driver does not know is thrown, naming it, never `waiting()`; an
+  ask that fails within five minutes of the payment's end is not taken for its last, whatever the owner's late hours
+  (`OnlinePaymentsTask::ONCE_MORE`). A gateway that hands back money not verified within minutes keeps `ask_until`
+  (`Tasks\OnlinePaymentsTask::ASK_UNTIL`, a Unix time) among the invoice's details: the task asks the payment at the
+  open page's pace until then (NextPay, PayPing and PayStar: the page's end and 12 minutes; Vandar: 42 minutes from the
+  send — its page's 20, its verify's 20 and 2 to spare; a payment straight on a blockchain: the page's hour and 30
+  minutes, since an exchange sends some time after it is asked to), each run taking those first and keeping `LATE_SHARE`
+  of its `BATCH` for the late ones, and the late hours, the review hours and an order's keeping
+  (`Payment::keepsOrder()`, `PayDeadline`) count from where that ends (`OnlinePaymentsTask::askedUntil()`). A gateway
+  that gives the page itself a later end once it is open — Rikhtam, whose coin's address outlives it; AbanGateway, for
+  the rest of a sum paid in part, 48 hours ahead at most (`AbanGateway::REST_MOST_HOURS`) — moves it from `check()` by
+  the trait's `openUntil($payment, $end)`: `link_expires_at` written alone, `updated_at` as it was, never to an earlier
+  moment, so the customer is led back to that page and everything above counts from its new end;
 - `initiate($payment)` and `settle()` are the same for every online gateway, so they come from one trait,
   `Drivers\OnlinePage`: `initiate()` reads what `open()` kept and calls nothing — `PaymentInitiation::link()` with a
   `PayLink`: the page, until when, the exact sum it asks (a gateway may add a few Toman of its own, through the trait's
-  `page()`) and, if the gateway gave one to show in the bot, a card —; `settle()` answers yes with the payment's
-  reference (the gateway said paid before it runs).
+  `page()`) and, if the gateway gave one to show in the bot, a card; for a payment straight on a blockchain, `coin`, a
+  `DTO\CoinTransfer`: the coin and its network as the customer reads them, the address, the exact amount, the comment
+  the transfer must carry and a link that opens a wallet with all of it (null for none) —; `settle()` answers yes with
+  the payment's reference (the gateway said paid before it runs).
 
 #### Asking the gateway
 
 `open()` and `check()` talk to the gateway through `Drivers\GatewayHttp::call()` — no redirect followed, JSON asked for,
-an answer past 1 MiB never read, its status and JSON object back. What it answers is read by these rules:
+an answer past 1 MiB (`ANSWER_MOST`) never read, its status and JSON object back. (Stars alone does not: it speaks to
+Telegram, through `BotApi`.) What it answers is read by these rules:
 
 - **An answer without the gateway's own fields is no verdict.** A bare 404 or `{"status": "ok"}` may be any site's, so an
   HTTP status alone never says paid, closed or waiting, and neither does a server's error (HTTP 5xx). Such an answer, a
-  refusal and a gateway out of reach are a `GatewayUnavailableException`: the shop asks again.
+  refusal, a gateway out of reach and an address no request can be made of are a `GatewayUnavailableException`: the shop
+  asks again. One thrown for an answer past the size has `oversized` true, for a caller that can ask for less at a time —
+  a list's shorter page — to do so; any other failure is asked the same way again.
 - **A "paid" is held to the payment**: another order or amount than asked, or no amount where the gateway's answers name
   one, throws it with `held: true`.
 - Its sums, codes, ids and page are read by `GatewayHttp::whole()`, `code()`, `id()` and `page()`, which take a number or
   its digits alike and nothing else.
 - What the gateway said goes into the exception's detail, for the log, through `said()`; the customer reads the
-  exception's own words. The key the request carried is masked in it: a key sent in a field of a new name joins
-  `SECRET_FIELDS`.
+  exception's own words: `UNAVAILABLE`, or the `words` given with a refusal to open they can do something about
+  (`ChainGateway::TOO_MANY`: pay one of those opened already). The credentials the request carried are masked in it, as
+  in what the HTTP client says of a failed call: the value of every header whose name holds `auth`, `key` or `token`
+  (`SECRET_HEADERS`), and of the body's fields named in `SECRET_FIELDS` — a key sent in a field of a new name joins
+  them. A key anywhere else, one that is part of the address, is named by the caller: `call()`'s last argument,
+  `$secrets`. One that only signs the request, as PayStar's sign key and CoinPayments' client secret do, is never sent,
+  so there is nothing to mask.
 
 #### A payment held for support
 
 A hold says whether the gateway confirmed the money, by the exception's `unverified` (`Enums\UnverifiedHold`):
 
-- none — the gateway confirmed it (`PaymentService::NOTE_HELD`);
-- `MoneyBack` — the gateway hands it back (`NOTE_HELD_MONEY_BACK`: Vandar's amount before its once-only verify, NextPay's
-  -24, PayPing's 137 before a verify, PayPing giving back what it had said was being confirmed). The customer of an order
-  closed meanwhile is told nothing, and the report group's line says to check the gateway and cancel it;
-- `Unknown` — the gateway would not say (`NOTE_HELD_UNCONFIRMED`: NextPay's -25 and -49, Zibal's amount before its verify,
-  Zarinpal's -50, AqayePardakht's -10).
+- none — the gateway confirmed it (`PaymentService::NOTE_HELD`): among them OxaPay's `underpaid`, and its
+  `manual_accept`, the merchant's own yes, which may follow a payment that came short; an invoice of Crypto Pay's paid
+  for another order or sum; other Stars than asked;
+- `MoneyBack` — the gateway hands it back (`NOTE_HELD_MONEY_BACK`: Vandar's amount before its once-only verify,
+  NextPay's -24, PayPing's 137 before a verify; what Zarinpal, Zibal, PayPing or Vandar gives back — at Vandar an expired
+  or failed payment too — after saying it was paid, or was being confirmed; PayStar's `UNVERIFIED`, its `REVERSED` or
+  `FAILED` after money came in, and a sum or an order that is not the payment's before its verify; OxaPay's `refunding`; CoinPayments' invoice timed out, cancelled or deleted with money on it, or completed
+  with every payment on it going back). The customer of an order closed meanwhile is told nothing — unless its return
+  had named something —, and the report group's line says to check the gateway and cancel it;
+- `Unknown` — the gateway would not say (`NOTE_HELD_UNCONFIRMED`: NextPay's -25 and -49, Zibal's amount before its
+  verify, Zarinpal's -50, AqayePardakht's -10; money on a NOWPayments payment in any state but `finished` and
+  `partially_paid`; an OxaPay invoice expired with money no longer being confirmed; a CoinPayments invoice completed but
+  refunded, paid partly in its test coin (LTCT) or in a coin it does not name; and at OxaPay and CoinPayments, money on
+  one in a state the shop does not know);
+- `Unclaimed` — a transfer named on a payment made straight on a blockchain is in the shop's wallet, final, and fits no
+  payment by its amount or its time (`NOTE_HELD_UNCLAIMED`): the money is real, and nothing says whose it is;
+- `CameLate` — the payment's own transfer on a blockchain, sent after its time and worth less by now than its sum, or the
+  shop has no rate to say what it is worth (`NOTE_HELD_CAME_LATE`; [below](#what-the-base-does-with-it)): support gives
+  the customer today's worth.
+
+NOWPayments', OxaPay's and CoinPayments' answers about another payment than asked, with money on it, are held the same
+way, as their state says; PayStar's about another `ref_num` only once it says `SUCCEED`.
 
 The shop then **holds the payment** (`OnlinePayments::isHeld()`): asked about no
 more, the report group's «خطاها» told once, and — while it still waits, pending or failed with its page — its order
-neither expiring nor paid another way (`Checkout::pay()` throws `PaymentHeldException`, whose words — `words()` — tell
-the customer of a `MoneyBack` hold that the money is on its way back: `MONEY_BACK`, the bot's
-`BotText::PayOnlineHeldMoneyBack`, the return page's own heading).
+neither expiring nor paid another way (`Checkout::pay()` throws `PaymentHeldException`).
+
+What its customer reads says where the money is, by `Enums\HeldMoney::of($payment)`: `WithSupport`, or, of a `MoneyBack`
+hold, `ToAccount` — a payment asked in Toman, paid with a bank card: it goes back to the account by itself — or `ByEmail`
+— one asked in another currency, paid in a coin: the payer may have to claim it from an email of the gateway's. The
+exception's `words()` (`MESSAGE`, `MONEY_BACK`, `MONEY_BACK_BY_EMAIL`), the return page's headings, the bot's
+`BotText::PayOnlineHeldMoneyBack` and `PayOnlineHeldMoneyBackEmail`, and the notice all ask it.
+
+Its customer is told once by a notice when nobody of theirs was waiting for the answer that held it ([who is told of a
+hold](Internals-Commerce.md#an-online-payment)).
+
+**What support reads of a payment is worded by where its money is seen**, since not every gateway is a company with a
+panel: `Enums\MoneyPlace` — `Panel`, `Network` (one whose payer names the transfer) or `Telegram` (Stars), as
+`MoneyPlace::of($driver, $registry)` says. The note kept is the same constant for every gateway, because code tells
+payments apart by it; `PaymentService::noteWords($note, $place)` words it where it is shown, and the reports and
+`PaymentActions`' refusals ask the same place. A gateway whose money is seen anywhere else needs a case there. A hold
+for a transfer on a blockchain carries it as the exception's `seen` (`DTO\SeenTransfer`: the coin, the amount, when, the
+transaction's id, as `heldFirst` the first payment the same transfer held, as `worthNow` what it is worth today — null
+without a rate to trust — and, of a `CameLate` one, as `worthThen` the payment's own sum), which the report says in
+Persian: `detail` is the log's, in English, and a report cuts it at 300 characters. The transfer is kept on the payment
+too (the invoice's `held_transfers`), for its dialog and the bot.
 
 #### What the shop does for every gateway
 
@@ -1828,10 +1902,20 @@ Everything else is the shop's (`Services\OnlinePayments`, `PaymentService::settl
 - **The callback address** `/payments/callback/{payment}/{secret}` has a secret of the payment's own. A call there only
   makes the shop ask the gateway, a few times a minute at most for one payment; one past that is answered from the payment
   as it stands.
-- **The scheduler** asks about every one not paid yet (`Tasks\OnlinePaymentsTask`) until two hours after its page closed by
-  default, since a gateway may take money late; the customer and support may ask at any time.
+- **The scheduler** asks about every one not paid yet (`Tasks\OnlinePaymentsTask`) until two hours after its page closed
+  by default, since a gateway may take money late; the customer and support may ask at any time. Two things bring back
+  one it gave up on: [a word named on it](#what-the-customers-return-names), and [money its network finds
+  late](#money-that-comes-late).
 - A paid one settles its order once and tells the customer once; money the gateway took after its order closed goes to the
-  customer's wallet.
+  customer's wallet. More money than that — what `OnlineVerdict::paid()` says in `besides`, or what a later word or find
+  brings — is told to the report group (`paidBesides()`, `ShopReports::paidBesides()`), the same news once however often
+  it is sent again (the invoice's `told_besides`), and settled nowhere.
+- **No second page beside money.** An order whose payment with the method has money in, not settled yet, gets no new
+  page of it (`PaymentService::withMoneyIn()`, under the order's lock), or its customer would pay twice. The same page
+  is shown again, however little time it has left, for the rest of a sum where the gateway takes one in parts
+  (`Contracts\TakesRest`, a marker: AbanGateway, AtlasPay, CoinPayments — `OnlinePayments::takesRest()`); where it
+  cannot be — it opens once, its method would not show it again, or it was a transfer on a blockchain — the checkout is
+  refused with a `PaymentConfirmingException`, a 422 on `status`.
 
 A test puts a fake of the gateway's API under the shop's outgoing client, as `Tests\Support\FakeCubePay` and its like do
 ([Testing](Testing.md#fakes)); `GatewayAnswersLostTest` fails until a new gateway has its line there, for an answer lost,
@@ -1839,37 +1923,62 @@ unreadable or another site's.
 
 #### The customer's return, and the page
 
-A gateway that sends the customer's browser back to that address (Zarinpal, AbanGateway,
-AqayePardakht, Variza, Bluepal, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar, PayPing; Rikhtam's on a shop whose
-address is `https://`, the only one it takes) gets the browser a page of what came of it (`Controllers\ReturnPage`, the
-one page PHP answers, with a policy that runs no script) — by a link or by a form the bank's page posts: any request
-that asks for HTML is a browser —; its server calls are answered JSON.
+A gateway that sends the customer's browser back to that address (Zarinpal, AbanGateway, AqayePardakht, Variza, Bluepal,
+NOWPayments, Zibal, NextPay, BitPay.ir, Vandar, PayPing, PayStar, OxaPay, CoinPayments, Crypto Pay by the button under a
+paid invoice; Rikhtam's on a shop whose address is `https://`, the only one it takes; CoinPayments opens no payment at
+all on another) gets the browser a page of what came of it (`Controllers\ReturnPage`, the one page PHP answers, with a
+policy that runs no script) — by a link or by a form the bank's page posts: any request that asks for HTML is a browser
+—; its server calls are answered JSON.
 
-One whose page opens only for a visitor from the
-shop's domain (AqayePardakht: Shaparak checks the referrer; Zibal and Vandar check it themselves) answers
-`$request->viaShop()` as its page and keeps its own in the invoice's details as `page`: the callback address with
-`?go=1` shows the customer a page leading on to it (`ReturnPage::go()`, whose button sends the shop's origin as the
-referrer) while it takes money, and what came of it after.
+One whose page opens only for a visitor from the shop's domain (AqayePardakht: Shaparak checks the referrer; Zibal and
+Vandar check it themselves), or opens once (PayStar), answers `$request->viaShop()` as its page and keeps its own in the
+invoice's details as `page`: the callback address with `?go=1` shows the customer a page leading on to it
+(`ReturnPage::go()`, whose button sends the shop's origin as the referrer) while it takes money, and what came of it
+after. It leads on only where the shop can ask what came of a payment made there (`CallbackController::gatewayPage()`):
+not to a payment held for support, nor to one whose driver is no longer installed or whose method has another credential
+or mode by now ([`offersAgain()`](#a-method-changed-since-its-payment-was-opened)). `go()`'s last argument, `$return`
+(`GatewayRegistry::namedByReturn()`: BitPay.ir, PayPing, PayStar), has the page ask the customer to come back from the
+gateway's after paying, since what their return names is what the shop asks with.
 
-One whose own page opens once (Vandar: its bank's address is
-used once) implements `Contracts\SingleUsePage`, a marker: serving the `?go=1` page marks the payment's invoice `led`,
-and the order's next payment with the method — a tap in the bot, a keyed checkout sent again — closes that one
+One whose own page opens once (Vandar: its bank's address is used once; PayStar: its token is) implements
+`Contracts\SingleUsePage`, a marker: serving the `?go=1` page marks the payment's invoice `led`, and the order's next
+payment with the method — a tap in the bot, a keyed checkout sent again — closes that one
 (`PaymentService::openOnline()`, `NOTE_REPLACED`) and opens a new page. The closed one is still asked of its gateway a
 while — at the open page's pace until its `ask_until` —, which settles money paid on it; a gateway of such pages gives
 back what it never confirmed, so the note, worded to hold once the asking ends, says that it is settled if the gateway
 confirms it and given back if not. The old `?go=1` then answers `ReturnPage::REPLACED`, a page saying a new one was
 opened, in the same words.
 
+Once money is in on such a page (`OnlinePayments::hasMoneyIn()`) nothing of this happens: the checkout opens no new one
+(`PaymentConfirmingException::atGateway()`), `?go=1` leads nobody on to it, and the address of one replaced already says
+what came of it (`ReturnPage::MONEY_IN`), never `REPLACED`. Nor does `?go=1` lead anybody on to the new page once money
+is found on the one it replaced, or while any payment of the order is held for support
+(`OnlinePayments::awaitedBeside()`): its message may still be in the chat, and it shows what became of that other one.
+The same goes for a payment straight on a blockchain, whose address is shown no more meanwhile — but for another one
+whose transfer came short, which keeps nobody from sending the whole sum.
+
 #### A method changed since its payment was opened
 
-A payment opened in its gateway's test mode (`GatewayRegistry::openedInTest()`: the invoice's
-`sandbox` or `test`) is closed unasked once its method is live (`OnlinePayments::askNow()`,
-`PaymentService::NOTE_OPENED_IN_TEST`).
+A gateway with a test mode does two things: its driver's `summary()` says `GatewayDriver::TEST_MODE` while the method is
+in it, and its `open()` keeps the mode on the invoice as a boolean, `sandbox` (Zarinpal, AqayePardakht, Zibal,
+BitPay.ir, OxaPay) or `test` (AbanGateway, Crypto Pay), which `GatewayRegistry::openedInTest()` reads — null for a
+gateway that keeps none. A payment opened in test mode is closed unasked once its method is live
+(`OnlinePayments::askNow()`, `PaymentService::NOTE_OPENED_IN_TEST`): no money moved on it. Where the two modes are two
+services, `check()` refuses to ask one about the other's payment too (Crypto Pay, whose two networks number their
+invoices alike). CoinPayments has no such mode but a free test coin, LTCT, that completes a live account's invoice: one
+paid in it alone is taken as nothing paid — closed once the invoice completes, with a warning in the log
+(`CoinPaymentsGateway::paidInTestCoin()`) —, and one paid in it beside a real coin is held.
 
-A gateway that may be asked only with the credential a payment was opened under implements `Contracts\CredentialBound` (Zarinpal, Zibal, BitPay.ir): its `open()` keeps a fingerprint of the credential
-(`GatewayHttp::fingerprint()`, keyed from `APP_KEY`, the invoice's `credential_print`; `credentialPrint()` makes the one
-the method has now, which `GatewayRegistry::credentialPrint()` reads) and `check()` leaves a payment of another
-credential unasked, throwing `GatewayUnavailableException`.
+A gateway that may be asked only with the credential a payment was opened under implements `Contracts\CredentialBound`
+(Zarinpal, Zibal, BitPay.ir, PayStar, OxaPay, Crypto Pay, CoinPayments, Telegram Stars): its `open()` keeps a fingerprint
+of the credential (`GatewayHttp::fingerprint()`, keyed from `APP_KEY`, the invoice's `credential_print`, the contract's
+`PRINT`; `credentialPrint()` makes the one the method has now, which `GatewayRegistry::credentialPrint()` reads) and
+`check()` leaves a payment of another credential unasked (`GatewayHttp::otherCredential()`), throwing
+`GatewayUnavailableException`. The fingerprint is of what names the account, so what may change without changing the
+account stays out of it where the two can be told apart: PayStar's gateway id, not its sign key; CoinPayments' instance
+and client id, not its secret; Crypto Pay's network and the part of its token before the `:`; the bot's Telegram id for
+Stars, whatever its token. An OxaPay key names no merchant, so any other key counts as another's. A payment opened on
+Crypto Pay's test network or in OxaPay's sandbox keeps none: it is closed, never held.
 
 An ask that finds so while the shop's asks of the payment
 still run (`OnlinePayments::stillAsked()`: its late hours not past) marks its invoice `credential_moved`
@@ -1889,9 +1998,10 @@ given up on longer ago stays so) —, and `OnlinePayments::close()` holds it for
 nothing a return named on it, or a failed or cancelled one so marked (its order paid on a new page meanwhile); one given
 up on before the change, one closed knowing nothing was paid, and one whose old credential is back, are left alone. The
 report says it was opened under another credential and may have been paid with the old code or key, whatever its order's
-state (`ShopReports::heldPayment()`, `OLD_CREDENTIAL`); its customer is told nothing unprompted — `hold()`'s `$money` is
-false for a failed or cancelled one, and a pending one still waits (`awaitsSupport()`), which brings no notice. A
-BitPay.ir payment still pending with ids its returns named is held as below.
+state (`ShopReports::heldPayment()`, `OLD_CREDENTIAL`); the customer of a failed or cancelled one is told nothing, since
+most never paid that page; of a pending one, whose order waits, that the shop could not confirm the payment by itself
+(`BotText::PaymentUnconfirmed`: `holdMoved()` says no money is known, `hold()`'s `$money`). A BitPay.ir payment still
+pending with ids its returns named is held as below.
 
 Meanwhile the customer reads that the shop
 does not get its result by itself: the return page's `ReturnPage::MOVED`, the bot's `BotText::PayOnlineCredentialMoved`
@@ -1915,11 +2025,18 @@ answers:
 - **400** («امضای این درخواست با هیچ روش پرداختی جور نیست.») — no method signs it: nothing changes, and the log says so;
 - **200** — signed, whatever it came to (a payment it names not found, held for support, or paid already), so the
   gateway stops sending it;
-- **503** («این وب‌هوک الان ثبت نشد؛ کمی بعد دوباره بفرستید.») — signed, but not kept now (`OnlinePayments::hear()`
-  answered `null`), said in the log, for the gateway to send it again (NOWPayments does after an error, as many times
-  as its dashboard's recurrent notifications say).
+- **503** («این وب‌هوک الان ثبت نشد؛ کمی بعد دوباره بفرستید.») — signed, but not kept now, or about a payment settled or
+  decided by support while its gateway cannot be asked (`OnlinePayments::hear()` answered `null`), said in the log, for
+  the gateway to send it again (NOWPayments does after an error, as many times as its dashboard's recurrent
+  notifications say).
 
 `FakeVariza::webhook()` writes and signs one for a test.
+
+`WebhookWord` has a third field, `each`: false, the first word heard is kept and stays the only one; true, the word
+names a thing of the gateway's own that it answers about by itself, so each different one is kept, in a list, and
+[followed](#what-the-customers-return-names) whatever the payment's status is by then, and a payment that has one is
+asked about once more before the shop gives up on it. Three use it: [Telegram Stars](#telegram-stars), whose word is
+Telegram's own update, and the two that follow.
 
 A gateway that signs its word but answers questions too (NOWPayments) implements `Contracts\SignedWebhook` the same
 way, its word only what it takes to ask: its API key asks about a payment only by an id the gateway makes once the
@@ -1937,9 +2054,19 @@ invoice (`OnlineVerdict::paid($reference, besides: …)`), which `OnlinePayments
 invoice finds it by `invoice.invoice_id`, and `OnlinePayments::hear()` asks the gateway about that word alone — paid or
 held, told the same way, never settled nor held. `OnlinePayments::close()` asks once more about a payment with such
 words heard before closing it (`check()`: settled there, the customer is told); one the gateway still cannot answer about
-stays pending, asked again at each late check, and is held once its page closed `ScheduleSettings::reviewHours()` ago.
+stays pending, asked again at each late check, and is held (`PaymentService::NOTE_UNFOLLOWED`) once its page closed
+`ScheduleSettings::reviewHours()` ago and no word named since is still followed.
 A payment of the invoice the gateway could not answer about is no money known: `besides` leaves it out. `FakeNowPayments::ipn()` writes
 and signs one for a test, as the gateway's documentation's PHP or Node.js example signs it.
+
+One that can be asked about its payment with no webhook at all (Crypto Pay: `getInvoices` by the invoice's id) signs a
+word that only makes the shop ask sooner. `CryptoPayGateway::hear()` holds the body to its signature
+(`crypto-pay-api-signature`: HMAC-SHA256 of the body as it came, keyed with the token's own SHA-256; no token believes
+nothing) and answers the invoice's id for an `invoice_paid` event, a word of no payment for any other. An invoice has one
+such word, yet it is given with `each`, so a payment Crypto Pay said was paid and then never answers about is held for
+support, not closed as unpaid. `check()` never reads the word. The address is the owner's to set once in @CryptoBot — the
+form's note shows it —; without it the scheduler and «بررسی پرداخت» find the payment a little later.
+`FakeCryptoPay::webhook()` writes and signs one for a test.
 
 One whose webhook nothing signs and only names a payment (Rialit, which takes no callback address at all) implements
 `Contracts\NamingWebhook`, an `OnlineGateway` with one more method: `reference($body, $headers)` answers the gateway's
@@ -1958,29 +2085,47 @@ headers for a test.
 #### What the customer's return names
 
 One whose own question about a payment needs what the customer's return names (BitPay.ir: its verify takes the
-transaction's id, which only the address it sends the customer back to carries, and it has no lookup by the shop's id),
-or is helped by it (PayPing: verify's `paymentRefId`, which its report may name too), implements
-`Contracts\NamingReturn`, an `OnlineGateway` with one more method: `named($payment, $params)` reads the return's query
-and posted form and answers the word to keep — its first field the gateway's id to ask about —, `null` for a return that
-names nothing of the payment's (another payment's id at the gateway). The callback keeps that word on the payment, each
-different one apart (`OnlinePayments::heardReturn()`, through `keep()` with `returned`), before it asks, so the shop's
-later asks — its task, «بررسی پرداخت», support's — have it too; the newest `OnlinePayments::RETURNS_MOST` (5) are kept,
-a newer one taking the oldest one's place — the one dropped asked about once more beside them (`checkBeside()`), counted
-in the invoice's `heard_dropped` —, a return to a payment already paid answers paid, and one that comes while the
-payment's asks are throttled is kept unasked (`keepReturn()`), the one it drops not asked again. An id nothing will ask
-about again — dropped while throttled, not kept (other calls keeping theirs each time), or its gateway out of reach as
-it was asked beside the others — is said in the log and to the report group's «خطاها» (`OnlinePayments::unaskedReturn()`,
-`ShopReports::unaskedReturn()`: its id at the gateway, the transaction id named, why and where it came from — a return,
-support, or kept and dropped for a newer one), three times a payment a day at most on the rate limiter, for support to
-give by hand where the gateway takes it.
+transaction's id, which only the address it sends the customer back to carries, and it has no lookup by the shop's id;
+PayStar: its inquiry says money is in, but its verify is signed with the tracking code and the masked card the return
+carries, and PayStar gives back what is not verified in 10 minutes), or is helped by it (PayPing: verify's
+`paymentRefId`, which its report may name too), implements `Contracts\NamingReturn`, an `OnlineGateway` with one more
+method: `named($payment, $params)` reads the return's query and posted form and answers the word to keep — its first
+field the gateway's id to ask about —, `null` for a return that names nothing of the payment's (another payment's id at
+the gateway). The callback keeps that word on the payment, each different one apart (`OnlinePayments::heardReturn()`,
+through `keep()` with `returned`), before it asks, so the shop's later asks — its task, «بررسی پرداخت», support's — have
+it too; the newest `OnlinePayments::RETURNS_MOST` (5) are kept, a newer one taking the oldest one's place — the one
+dropped asked about once more beside them (`checkBeside()`), counted in the invoice's `heard_dropped` —, a return to a
+payment already paid answers paid, and one that comes while the payment's asks are throttled is kept unasked
+(`keepReturn()`), the one it drops not asked again. An id nothing will ask about again — dropped while throttled, not
+kept (other calls keeping theirs each time), or its gateway out of reach as it was asked beside the others — is said in
+the log and to the report group's «خطاها» (`OnlinePayments::unaskedReturn()`, `ShopReports::unaskedReturn()`: its id at
+the gateway, the transaction id named, why and where it came from — a return, support, or kept and dropped for a newer
+one), three times a payment a day at most on the rate limiter, for support to give by hand where the gateway takes it.
 
-The return is the customer's browser and anyone may write its address, so the word is never believed: `check()` only asks
-the gateway with each word kept and takes an answer only when it names this payment. With none kept, BitPay.ir answers
-`waiting(unasked: true)` while the page is open and `closed(unasked: true)` after; PayPing asks its report instead.
-Words kept that the gateway still cannot answer about once the review hours have passed hold the payment
-(`NOTE_UNFOLLOWED_RETURNS`, `OnlinePayments::close()`) — BitPay.ir's pending payments opened under another key than the
-method's now, which its key's fingerprint (`credential_print`) keeps unasked; a failed or cancelled one so is held once
-its late hours pass, within `MOVED_HOURS` of that, as above.
+**A word named is followed until the gateway answers, for a day at most**, whatever the payment's status and the owner's
+late hours: `OnlinePayments::NAMED_HOURS` (24) from when it was named, begun anew by each word after it, the same one
+given again too. A return's word is followed so, support's, a payer's, and a signed webhook's kept with `each`. The
+invoice's `named_until` is the moment those hours end, a Unix time; it is no `ask_until`, and keeps no order from
+expiring. The task asks about such a payment at its late pace meanwhile, and one whose word came after its asks at the
+open pace had ended is neither given up on nor held as unsettled (`stillFollowed()`).
+
+`endNamed()` ends those asks, once the owner's late hours are over too: as soon as the gateway has answered at all since
+the last word (`named_answered`), and nothing more happens then — "no such transaction" is an answer, so a gateway that
+knows of none says `waiting()` or `closed()` and never throws. A payment whose payer named a transfer on a blockchain
+(`NamingByPayer`) is asked about to the end of the day all the same, since a network may list it some time after. One
+whose gateway never answered in that day is held for support: as `NOTE_UNFOLLOWED_RETURNS`, pending or not, or, of a
+signed webhook's word, as `NOTE_UNFOLLOWED` (a pending one at the end of the review hours); one with money in is held as
+unsettled instead, once the review hours have passed. Money found so goes where late money goes: to the order while it is
+open, else to the wallet.
+
+The return is the customer's browser and anyone may write its address, so the word is never believed: `check()` only
+asks the gateway with each word kept and takes an answer only when it names this payment. With none kept, BitPay.ir
+answers `waiting(unasked: true)` while the page is open and `closed(unasked: true)` after; PayPing asks its report
+instead, and PayStar its inquiry: money in with no return kept is `waiting(moneyIn: true)`, and with one the verify's
+yes only makes it ask the inquiry again, whose `SUCCEED` alone is paid. A payment whose words the gateway never answers
+about is held as the day above ends — BitPay.ir's opened under another key than the method's now among them, which its
+key's fingerprint (`credential_print`) keeps unasked; the review hours hold a pending one all the same
+(`OnlinePayments::close()`), should they pass first with no word still followed.
 
 One whose return's word support may give by hand implements `Contracts\NamingByHand`, a `NamingReturn` with
 `typed($payment, $id)`: the word a return naming `$id` would have kept, `null` for what is no such id (BitPay.ir: the
@@ -1990,8 +2135,55 @@ transaction id its panel shows, «شماره تراکنش»). `GatewayRegistry::
 kept (`PaymentsController::GATEWAY_DOWN_KEPT`, or `GATEWAY_DOWN_UNKEPT` when it could not be:
 `GatewayUnavailableException::$lost`; for a payment opened under a credential its method no longer has,
 `GatewayRegistry::credentialMoved()`, `GATEWAY_MOVED_KEPT` or `GATEWAY_MOVED_UNKEPT`, as `POST …/check` answers
-`GATEWAY_MOVED` in place of `GATEWAY_DOWN`), a payment it settles naming who gave it (`settleOnline()`'s reviewer,
-logged) —, the panels' «ثبت شماره تراکنش» and the bot's «🔢 ثبت شماره تراکنش».
+`GATEWAY_MOVED` in place of `GATEWAY_DOWN`, or `BOT_MOVED` for Stars another bot opened), a payment it settles naming
+who gave it (`settleOnline()`'s reviewer, logged) —, the panels' «ثبت شماره تراکنش» and the bot's «🔢 ثبت شماره تراکنش».
+
+One whose word the payer may give as well implements `Contracts\NamingByPayer`, a marker with no method of its own on
+`NamingByHand`: the hash of the transfer they made straight on a blockchain, bare or in an explorer's link.
+`GatewayRegistry::namedByPayer()` tells such a driver, and it changes three things:
+
+- **The payer's field.** `Services\CoinTransfers::name()` is the one rule of the bot's, the Store API's and the mini
+  app's: a hash is taken while the payment is opened, unpaid and not held (`takesHash()`), its page and its order closed
+  or not; at most `TRIES` (5) in ten minutes a payment; kept and asked with as a return's word is, and believed no more.
+- **It is asked with nothing named, too.** `GatewayRegistry::asksOnlyNamed()` is false for it, where it is true of
+  BitPay.ir: with no word kept it reads its network all the same, so its payments are never "not asked".
+- **Support reads the network's words**: «استعلام از شبکه», «ثبت هش تراکنش», and the 503s
+  `PaymentsController::NETWORK_DOWN`, `NETWORK_DOWN_KEPT` and `NETWORK_DOWN_UNKEPT` in place of `GATEWAY_DOWN` and its
+  two.
+
+#### Money that comes late
+
+A payment made straight on a blockchain keeps its amount its own for two days, long after the shop has stopped asking
+about it. A gateway that may learn of money in that time implements `Contracts\FindsLateMoney`:
+
+- `arrived()` answers the ids of the payments money may have come for since — of any shop's, the caller keeps to its own
+  —, and may read its network to find out. It says only where to look. An id must go on being answered until its money
+  was dealt with, and no longer: settled, held, or told of. So a payment whose transfer was taken for it, the process
+  dying before it settled, is answered too.
+- `cameFor($payment)` answers what came for one held for support, on which the shop settles nothing: the transfers that
+  are its own, each once — marked told as it is answered, never taken for the payment —, ten an answer at most and the
+  rest at the next, from what `arrived()` read, with no call of its own: it is the list's word, which `find()` has not
+  borne out.
+
+`Tasks\OnlinePaymentsTask::findLate()` looks before the run's usual round, or a busy round would leave it no time: it
+asks the methods whose turn has come, the longest unlooked first, at the owner's pace for closed pages but due no further
+apart than `FindsLateMoney::PACE_MOST_MINUTES` (15) — a network lists only so far back, and what came between two looks
+too far apart is seen by nobody —, beginning no look but the first once half of the run's time is gone; a look that ran
+past that half leaves the whole of the next run to the round. So a turn is due after 15 minutes at the most, and is taken
+later where many methods look slowly: by reckoning, about every 24 minutes with twelve. Of the ids it keeps the shop's own online payments, ten a
+method at most, the longest unasked first, and hands each to `OnlinePayments::moneyCame()`:
+
+- an unpaid one is asked about as any is, `check()` deciding what the money is;
+- a settled one is asked with nothing named on it, and what is found is told to the report group (`paidBesides()`),
+  never settled twice;
+- of one held, decided by support or not, support is told what came (`cameFor()`, `ShopReports::heldMoneyCame()`), and
+  it is kept on the payment beside what it was held for (`held_transfers`): nothing is settled, the hold stands, the
+  customer hears nothing more, and one support had cancelled waits for their word again (`held_anew`), its card saying
+  why (`PaymentDirectory::HELD_AGAIN`).
+
+Each transfer is told once. One of the whole sum always is; of those that are less, which anybody who sees a comment on
+the chain may send by the thousand, four a payment (the invoice's `told_small`), the last saying there will be no more.
+A method whose network fails is logged, and stops neither the others nor the round.
 
 #### Rialit's payer and address, and Rikhtam
 
@@ -1999,7 +2191,8 @@ A gateway that takes only a payer with a Telegram account (Rialit, which knows i
 implements `Contracts\TelegramPayer`, a marker with no methods: `GatewayRegistry::lacksPayer()` reads it, the
 checkout's method list leaves such a method out for a customer with no Telegram account (one signed in to a website by
 SMS), and paying with it anyway is refused before an order is made (**422** on `method_id`). The gateway refuses such a
-payment itself too, should one reach it.
+payment itself too, should one reach it. Telegram Stars are paid inside Telegram and yet do not have it: any Telegram
+account may pay a link, not only the customer's, so the shop needs to know none.
 
 One whose webhook address the shop sets itself, through the gateway's own API (Rialit), implements
 `Contracts\RegistersWebhook` too: `webhook()` says where the gateway sends its webhooks now (`null` for nowhere), and
@@ -2020,6 +2213,234 @@ with. Rikhtam's word that an invoice was paid comes to the shop's Rikhtam addres
 `Controllers\RikhtamWebhookController`, beside its deposits): the key in its body must be the deposits' or a crypto
 method's (`RikhtamGateway::accepts()`, in constant time), and it only makes the shop check the payment whose reference
 the invoice is, among the methods that key opens.
+
+#### Telegram Stars
+
+`Drivers\Stars` is an online gateway with no company, key or page of its own: the current shop's bot asks for the Stars,
+and they are its owner's — an agent's bot earns for the agent. What the bot does with Telegram's updates is
+[its own page's](Internals-Telegram-Bot.md#a-payment-made-in-telegram), and who may pay
+[commerce's](Internals-Commerce.md#a-payment-in-telegram-stars). What it shows a driver's author:
+
+- **A currency with no rate, and a rate worked out.** `currency()` is `Currency::XTR`, which the owner never switches on
+  nor prices in ([Internals: exchange rates](Internals-Rates.md#the-telegram-star)). `StarsDriver::ownRate()` is the shop's
+  payment rate for the dollar times `star_usd`, the method's one setting (what Telegram pays a bot's owner for a Star,
+  0.013 dollars by default, 0.001 to 0.1); null while the dollar is not usable, so the method is not offered. The driver
+  is given the rates as a closure (`bootstrap/container.php`): `ExchangeRates` is made of services that are made of the
+  gateways.
+- **`open()`** first makes sure the shop hears the bot's payment updates (`BotLifecycle::hearEverything()`; false: no
+  link is made — nothing brings them, neither a webhook of this shop's at Telegram nor a poller seen within the hour:
+  [Internals: the Telegram bot](Internals-Telegram-Bot.md#a-payment-made-in-telegram)), notes where the bot's list of
+  transactions ends (`since`), then makes the link (`BotApi::createInvoiceLink()`), the shop's id of the payment its payload. Telegram ends no such link and lets anyone
+  pay it, any number of times; the shop keeps it for `PAGE_MINUTES` (60).
+- **`check()`** believes one thing, the bot's own list (`getStarTransactions`), which takes no filter: it reads what came
+  after `since`, up to 100 pages, to the first **empty** page, since Telegram may leave an entry out of a page. A sale of
+  the payload for the Stars asked, not given back, is paid, any other of it said in `besides`; one for other Stars is
+  held; one Telegram told of that the list lacks is money in. On a payment settled already it answers about the sale
+  heard alone: a second sale is told to support with who paid it, since anybody may pay a link, and one given back is
+  nothing.
+- **Its invoice** keeps `payload`, `stars`, `since`, `credential_print` (of the bot's Telegram id), and two keys written
+  alone, with no news of the payment: `approved_at`, when a payer was last let through, for which `check()` does not close
+  the page for a minute, and `given_back`, how many of the sales heard the list has shown refunded.
+
+### Payments straight on a blockchain
+
+The customer sends a coin to the shop owner's own address, and the shop finds the transfer by itself: no gateway, no
+page but the shop's, nobody to ask but the network. `app/Modules/Payments/Drivers/Chain/` has one base for every such
+method and a folder a network — `Tron` (USDT and TRX), `Bsc` (USDT) and `Ton` (USDT and GRAM):
+
+- `ChainGateway`, the one `OnlineGateway` of them all, decides everything about payments: what each asks, which transfer
+  pays it, what is held, when one is closed.
+- `ChainBook` keeps what it knows in three tables of the installation's
+  ([Database](Database.md#payments-straight-on-a-blockchain)), and `WalletReader` reads a wallet once for all its
+  payments.
+- A `Network` knows a chain and nothing of payments: how it writes an address, what came to a wallet, what one
+  transaction did.
+
+So a fourth network is two classes, and most of what can go wrong is in the first. The three were written from their
+services' documents and answers read off the live services; none has been tried with real money.
+
+#### Adding a network
+
+1. **`Chain/<Name>/<Name>Network.php`**, implementing `Network` ([below](#what-a-network-answers));
+   `Tron/TronNetwork.php` is the model.
+2. **`Chain/<Name>/<Name>ChainDriver.php`**, a `GatewayDriver` with `use ChainDriver;`, which gives it `summary()`,
+   `currency()`, `gateway()`, the address's field (`addressField()`), the coin's (`coinField()`, for more than one) and
+   the notes every such form carries (`TRY_FIRST`, the first on each: a small payment of the owner's own, `ONE_SHOP`,
+   `timesNote()`, `lateNote()`). It brings `key()`, `describe()`, the constant `COINS` (the default first), the
+   properties `$book` and `$container` — the shop's rates are asked of the container as they are needed, since they are
+   made of services that are made of the gateways — and `network($settings)`, which is called with no settings too, so a
+   network's constructor neither throws nor calls anything.
+3. **The rest is [any online gateway's](#a-payment-gateway)**: registered, described in `openapi.yaml`, drawn in
+   `GATEWAYS`, with a fake, a maker and its lines in `GatewayAnswersLostTest` ([Testing](Testing.md#a-payment-gateway)).
+   There is no webhook, and no line in `HeldRequests`.
+
+A coin is a case of `Rates\Enums\Currency` that the owner switches on in «نرخ ارز». Its base unit on the network must
+have more decimals than the shop asks it in (`Currency::scale()`): what tells two payments apart is written below that.
+
+#### What a network answers
+
+Only `account()`, `start()`, `read()` and `find()` call the network, through `GatewayHttp`. Each throws a
+`GatewayUnavailableException` for anything but an answer it can read whole — never an empty list, never "nothing came"
+—, and never sets `held`: holds are the gateway's.
+
+| Method | What it says |
+|---|---|
+| `key()` | what `chain_wallets.network` holds, 16 characters at most; never changed |
+| `title($coin)` | the network by the name wallets and exchanges have for it: «TRON (TRC20)» |
+| `decimals($coin)` | the decimals of the coin's base unit there, a constant of the code; null for a coin it does not take |
+| `address($typed)` | the owner's text in the one form the address is kept, compared and shown in, 128 characters at most, its checksum verified; null for none. The coin's own contract is refused: people copy it, and money sent there is lost |
+| `transaction($pasted)` | the transaction's id in a pasted text, an explorer's link among them, which is never opened; null for none, or for more than one. 128 printable ASCII characters at most, no space. Given its own answer it answers the same |
+| `hasMemo()` | whether a transfer may carry a comment: each payment is then given one of its own, 8 digits |
+| `link($wallet, $units, $memo)` | a link that opens a wallet with the transfer filled in; null where there is none every wallet reads rightly |
+| `account($coin, $address)` | where the network keeps the coin's transfers to the address: the address itself, or, for USDT on TON, the owner's jetton wallet. Asked once a wallet, then kept |
+| `start($wallet)` | where the network is now: its clock (`at`) and the cursor a wallet watched from this moment begins at |
+| `read($wallet, $cursor, $time)` | what came to the wallet past the cursor ([a reading](#a-reading)) |
+| `find($wallet, $id)` | what one transaction moved to this wallet, by the source that decides: a `Look` |
+
+- **`start()` is asked at every opening**, so no customer is shown an address the shop cannot read just then: it really
+  asks the list the reads ask, and refuses an answer without its fields. `at` is the network's own time, never the
+  server's, because a payment takes only transfers made after it. Where the only clock is the newest block's, a block
+  more than two minutes old is refused, or a payment opened by it would be paid by a transfer somebody made before.
+  Every transfer made after this call must be past the cursor: TRON's and BNB Smart Chain's begin ten minutes back.
+- **A `Look` is `Unknown`** (the network answers that it knows no such id), **`Pending`** (in a block that may still be
+  undone, given with its transfers), **`Final`** (done, with every sum of the coin it moved to the wallet; none is an
+  answer too) or **`Failed`** (it moved nothing). `find()` runs for every transfer just before it pays, and for each id
+  a payer gives, which may be another than the transfer's own: on TON any transaction of its trace leads to it.
+  **`Final` with no transfers is for good**, since such an id is never asked about again: it is said only when nothing
+  can come any more — on TON, once the wallet's own transaction is final, an hour after another of its trace, or once a
+  signed message's trace is complete —, and `Unknown` until then. Nor is it said where a row that may be what came could
+  not be read: that is thrown.
+- **A `Transfer`** has the id of the transaction on the wallet's side in one spelling, 80 characters at most; the amount
+  in base units, as digits (`Units`, never a PHP number); the block's time; and the comment as it was written, which the
+  base reads. `read()` and `find()` must name and count the same transfer alike: that is how it is known again.
+
+#### A reading
+
+`Reading` is what one `read()` found: `transfers`, final and done, oldest first; `cursor`, where the next begins, the
+network's own text of 64 characters at most; and three words on how far they can be trusted.
+
+- **`upTo` — the list is complete up to this moment.** A payment is closed as unpaid on this word alone, once it is two
+  minutes past the payment's own end. It is a Unix time on the network's clock: how far the source had come, asked
+  **before** the list, so that whatever was made by then is in it. Never "now": an index that stands still goes on
+  answering, with an old list and no error, and "now" would close paid payments. TRON's lists have no such sign of their
+  own, so the newest event of USDT's contract, which has one in nearly every block, stands for it. **It is null for a
+  list not read to its end**, whatever the reason, and for one of a source that is behind the cursor; the next read goes
+  on, and nothing is closed meanwhile.
+- **`cursor` moves past what was read and nothing else.** It is kept with the transfers in one transaction. At a list's
+  end it goes back a little (TRON ten minutes, BNB Smart Chain 200 blocks) for rows the index takes in late: a transfer
+  given again is kept once, so an overlap is free, and a cursor too far on loses money silently. A list cut short goes
+  on from the first thing not read whole. Where a page may end inside a block, as TRON's may, that is the last block
+  read, not the one after it — so a read must come past the block it began at, or it would begin there for ever: TRON
+  spends more calls on that, then steps over the block and tells the gap.
+- **`gapUntil` — transfers before this moment may be missing**: the network lists them no more, or a block or row there
+  could not be read. The cursor then moves on. A payment opened at or before it is never closed as unpaid: it is "could
+  not ask" until its transaction's id settles it. A gap not told is a customer who paid and is told they did not.
+  Neither this nor `upTo` ever goes back: of what is kept and what a reading says, the base keeps the later.
+- **What strangers send never stops a wallet.** Anybody may send worthless transfers by the thousand, or one transaction
+  larger than the shop reads. What is too much is asked for in smaller pieces, down to one block or row; what still
+  cannot be read, or is not written as the shop knows it, is stepped past, told as a gap and logged; from ten such rows
+  in one read (`Reading::ODD_MANY`) as an error, since the service's answers may have changed. It is not thrown: a throw
+  would shut the wallet for the price of one transaction. (A row without its time is, since nobody could say where the
+  gap ends; and so is a log on BNB Smart Chain that is not as the chain writes one, since only the token's contract
+  writes them.)
+- **A failure never loses what was read.** With nothing read it is thrown; after that it only cuts the reading there.
+  Where a wallet has several lists and one fails where it began while another gave something, the failure goes along as
+  `failed`: what was read is kept, and the read still counts as one that failed.
+- **No call begins once `$time` is over** (`ReadTime::isOver()`, a minute): the reading is cut short there. One that
+  outlives its hold of the wallet is thrown away whole.
+- **Every transfer of one transaction is in the same reading.** Two equal ones are told apart by their place among
+  equals, so half of them read now and half later would be one.
+
+#### What a network must never do
+
+- **Take a transfer for the coin's by its name.** Anyone may issue a token called USDT: only the contract's address
+  counts, wherever the answer names one, and a sum of another token in the same transaction is not the coin's.
+- **Take an intention for a transfer.** A failed transaction still names whom it was to pay and how much; an approval
+  names an amount and an address, and moves nothing; an inner call may have been undone. What pays says it was done, and
+  moved the coin **to** this wallet, from another, more than nothing.
+- **Believe a source further than it goes.** A list is what finds a transfer; `find()` asks what decides — a node's
+  final state, its receipt, on BNB Smart Chain another operator than the one that listed it. A source that decides is
+  one every shop trusts: a wallet's reading is shared by shops, so an address only one owner chose must not move it
+  unasked.
+- **Read silence as an answer.** An empty answer without the service's own fields is another site's. "No such
+  transaction" is only what the service says for exactly that (TronGrid's `{}`), and an id not asked about, a limit
+  reached say, is thrown, never `Unknown`.
+- **Follow an address an answer gives**, for its next page say: it would choose where the key is sent.
+- **Wait long.** A customer may be waiting for the ask. A call to TronGrid or toncenter waits 15 seconds at most, 5 of
+  them to connect; one to a node of BNB Smart Chain 10 and 5. Without a key a network paces its calls (`KeylessPace`) and
+  makes few; the next ask goes on.
+
+A refusal that is the method's own says so in the exception's `refusal` — `Key`, `Blocked` or `Limited` —: it goes to
+that method and never counts against the wallet, which other shops may share. A public node's limit on the server's
+address, which no key of the method's would lift, is everybody's: `Trouble`. A key that is part of an address is passed
+as `GatewayHttp::call()`'s `$secrets`.
+
+#### What the base does with it
+
+- **An amount of its own.** `open()` asks `start()`, then reserves the payment an amount no other of the wallet asks
+  (`ChainBook::reserve()`): the shop's ask and 1 to 9,999 of the fourth decimal below the coin's scale, two digits first
+  — 10.00 USDT is asked as 10.0023 —, each unlike every other in those digits, so an amount a round fee was taken off is
+  nobody else's. One that came to the wallet already is not given while another is free, and then the one that came
+  longest ago is: whoever sends last month's amount again pays nobody's order. It is the payment's for 48 hours after its
+  page's hour, and freed an hour later. A customer has 20
+  unpaid ones at most at a wallet and a shop 3,000; past that nothing is opened, in the exception's own `words`.
+- **What pays.** A transfer of exactly that amount and no other eight-digit comment, or with the payment's own comment and
+  no less than the shop's ask, made between the payment's opening (15 seconds of grace) and the end of its 48 hours
+  (`Ask::isPaidBy()`), which `find()` says is final as it is about to pay. It is then taken in one conditional update
+  (`claim()`). More than was asked, but for a surplus of 1 % or less, or a second transfer, is told to support
+  (`besides`). Parts are not added up.
+- **What comes late.** One made more than 30 minutes after the page's end (`Ask::isLate()`) pays only while it is worth
+  the payment's Toman at the shop's rate then, up to 3 % less taken (`FELL_MOST_PERCENT`), or whoever opens a payment and
+  sends the coin only once it has fallen would pay the old price. The rate is `ExchangeRates::trustedRate()`
+  ([Internals: exchange rates](Internals-Rates.md)), given as a closure. Worth less, or no rate to go by, it is held as
+  `CameLate` — once the wallet was read whole past the payment's end, since one sent in time may lie there and pays
+  whatever the coin fell since.
+- **What waits as money in**: its own transfer not final yet, or listed and not borne out just now; one with its comment
+  and less than the ask, until `ask_until`, since a small trial is often sent first; one named that is not final. The
+  short one is `waiting(moneyIn: true, short: true)`, so its customer reads that it is less than the sum, not that the
+  network is still at it — but only when the whole sum can be in nothing the shop did not see: the wallet read just
+  then, no gap in the payment's time, every id named answered about and none still to be final. Told so wrongly, they
+  might send it all again. `short: false` is said only of a transfer seen on its way and not final. Where something could
+  not be read it is no answer: a `GatewayUnavailableException` with `moneyIn`, and what the shop said before stands. The payment's page then shows the address again while it is open
+  (`OnlinePayments::sendsWhole()`): the whole sum sent anew is what settles it. Its own money on its way comes before any hold, because a held payment is asked about no
+  more.
+- **What is held**: a short one with its comment once its time is over and its wallet was read past it, confirmed; one
+  named that is nobody's by its amount or its time, `Unclaimed` — only when the wallet was read just then, to its end or
+  as far as it can be read, or its own money might lie unread: until then it is "could not ask", money in. The same
+  transfer named on a second payment says which it held first.
+- **What is closed**: a payment whose time is over, whose wallet was read whole two minutes past its end, with no gap
+  since its opening. Anything less is thrown, and the shop asks again. An id named that the network does not know keeps
+  it waiting.
+- **Named ids** are asked about ten seconds an ask, the longest unasked first; one that is final and moved nothing here
+  never again, and one the network does not know rests 20 minutes — the one named last a minute, in the first five
+  minutes after it — (`chain_asks.looked`). Nothing is closed while one was not reached.
+- **Reading.** A wallet read in the last ten seconds is not read again, one ask reads it at a time under a lease of two
+  minutes, and the others go by what it kept. A list that stands where it began, with no word of how far it is whole, may
+  only have come to a transaction not final yet: it counts as read once it stands there again, ten seconds later at the
+  least. After two failures in a row it rests half a minute. One that came no
+  further in ten reads over three hours, while `start()` answers, is watched from now on, with a gap up to then: a
+  network must therefore let `start()` fail when it is out of reach, or an outage would be taken for a wallet that is
+  stuck. `start()` is asked from the second failure on; when it fails, or the last failure is over an hour old
+  (`failed_at`), the run of failures begins anew.
+- **Late money.** `arrived()` reads each wallet the shop's payments still have an amount at, the address of an earlier
+  day among them, unless it was read in the last ten minutes, and answers the payments a transfer came for that nobody
+  was told of, or was taken for and never settled (`ChainBook::owed()`).
+
+A payment keeps its network, coin, address and amounts in its invoice (`Ask`), so one opened before the owner changed
+the address is followed at the old one.
+
+#### The three networks
+
+| | TRON | BNB Smart Chain | TON |
+|---|---|---|---|
+| Read from | TronGrid, with a key or slowly without | public nodes over JSON-RPC; before them, where the main shop's owner has one, their own node, asked first which chain it is of | toncenter's index, with a key or slowly without |
+| Coins (decimals) | USDT, TRX (6) | USDT (18) | USDT (6), GRAM (9: `Currency::TON`) |
+| Cursor | the block's time in milliseconds, one a list: TRX has two, for what contracts send is in a list of its own | the number of the next block | the logical time of the account's last transaction, each of which names the one before it: a list that passes one over is told |
+| `upTo` | the newest confirmed event of USDT's contract; that TRX's two lists keep pace with it is assumed | the time of a finalized block that one of BNB Chain's own nodes bears out — a block or a log dated as the chain cannot have dated it is refused —; that the list up to it is empty is the word of the one node that gave it | the last block's time, asked before the list |
+| `find()` | the solidified node, by what the transaction did; then the head, for one not final | its receipt and the finalized block from BNB Chain's own nodes: a transaction is unknown on the word of two, or of the only one that answered. The owner's node decides alone only when neither of the first two answers, and the log says so | the transaction itself, or, from another of its trace or the signed message's hash, what the trace brought the wallet, looked for among its rows up to an hour before and after |
+| A gap comes from | a block with more rows than a read takes, a row too large or not understood | a block with more logs than the shop reads of an answer, blocks older than some 70 minutes, which the public nodes list no more, and a cursor ahead of the chain, left by a node's false word | a transaction not understood, and one too large to read, once another after it can be read: until then the wallet waits before it |
+| Nothing is opened when | the index is 15 minutes behind TronGrid's clock | the finalized block is over 2 minutes behind the server's clock, or over 90 seconds ahead of it; where the owner has a node, it alone is asked then | the last block is over 2 minutes behind the server's clock |
+| Comment | none | none | yes: the comment says whose it is, before the amount does |
 
 ## A database driver
 

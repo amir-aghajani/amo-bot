@@ -20,6 +20,10 @@ update, so nothing has to keep running on the host. Register them in the panel: 
   a time.
 - A new token of the same bot, saved in the panel, is used from the bot's next update. Another bot's token, or a new
   webhook secret, needs «ثبت دوباره Webhook»; the panel says so.
+- A webhook brings only the kinds of update it was registered for, and Telegram Stars need one more than versions before
+  0.15.0 registered. You have nothing to press for it: the shop registers the bot's webhook again, where it is, as the
+  first payment in Stars is opened. After the shop moves to another domain, press «ثبت دوباره Webhook» yourself: until
+  then Telegram goes on calling the old address.
 - An agent's bot that Telegram refuses (its token revoked), or that another program polls, keeps the reason on its row,
   where its agent and the owner see it.
 
@@ -48,6 +52,14 @@ too. Look, then, at the host's *Cron Jobs*: is the line still there, every minut
 (a new «توکن Cron» makes the old address refused)? Meanwhile nothing timed is done — renewals, reminders, reports,
 queued broadcasts, payments whose gateway never called back. Each task runs once at the first run after; what is not
 made up is the draws and daily reports of the days missed, and reports that waited over a day.
+
+**Payments made straight on a blockchain need it most**, since no gateway calls the shop about them: the scheduler
+reads the wallet, and looks for money that came late about every quarter of an hour ([Payment
+methods](Payment-Methods.md#straight-to-your-own-wallet)), however long «فاصله پرسیدن، صفحه بسته» is set. A shop with
+many wallet methods whose networks answer slowly is later than that — by reckoning, some 24 minutes with twelve of them,
+still within what a network lists. A network
+lists only so far back: on BNB Smart Chain the shop reads the last hour or so, and a transfer made while the scheduler
+stood still for longer is not found by itself — its payment stays unanswered until the transfer's hash is given on it.
 
 Every task, and how often it runs — yours to set: [the task schedule](#the-task-schedule).
 
@@ -123,9 +135,9 @@ The times the tasks decide by, each under its task:
 | Task | Setting | Default | From – to |
 |---|---|---|---|
 | «کنار گذاشتن سفارش‌های رهاشده» | «مهلت سفارش پرداخت‌نشده» — an unpaid order nobody touched for this long is cancelled at the task's next run, so up to its interval later; never one whose money is with support, nor one with money in at its online gateway, not settled yet, nor one whose online page is open or still asked about once it closed (below: «پرسیدن پس از بسته شدن صفحه»), so an online order may stay that much longer. In minutes: 30 gives a card's daily room back sooner, and is safe for card to card ([Orders and payments](Orders-And-Payments.md#what-runs-by-itself)) | 2880 minutes (48 hours) | 10 – 43200 minutes (30 days) |
-| «بررسی پرداخت‌های آنلاین» | «فاصله پرسیدن، صفحه پرداخت باز» — while a gateway's page is open, its payment is asked about this often; for a gateway that gives back money not verified within minutes (NextPay, PayPing, Vandar), until that window is over after the page closed too — so keep it at a few minutes ([Payment methods](Payment-Methods.md#every-online-gateway)) | 3 minutes | 1 – 60 minutes |
-| «بررسی پرداخت‌های آنلاین» | «پرسیدن پس از بسته شدن صفحه» — still asked about this long after its page closed: a gateway may take the money late. Its order is kept meanwhile, so money that comes late pays it | 2 hours | 0 – 72 hours |
-| «بررسی پرداخت‌های آنلاین» | «فاصله پرسیدن، صفحه بسته» — after its page closed (and the window of a gateway that gives back unverified money ended), asked about this often | 15 minutes | 1 – 1440 minutes |
+| «بررسی پرداخت‌های آنلاین» | «فاصله پرسیدن، صفحه پرداخت باز» — while a gateway's page is open, its payment is asked about this often; for a gateway that gives back money not verified within minutes (NextPay, PayPing, PayStar, Vandar), until that window is over after the page closed too — so keep it at a few minutes ([Payment methods](Payment-Methods.md#every-online-gateway)) | 3 minutes | 1 – 60 minutes |
+| «بررسی پرداخت‌های آنلاین» | «پرسیدن پس از بسته شدن صفحه» — still asked about this long after its page closed: a gateway may take the money late. Its order is kept meanwhile, so money that comes late pays it. Set above 24 hours, it also puts off the hold of a payment on which a transaction was named that nobody gave an answer about: that waits until these hours end | 2 hours | 0 – 72 hours |
+| «بررسی پرداخت‌های آنلاین» | «فاصله پرسیدن، صفحه بسته» — after its page closed (and the window of a gateway that gives back unverified money ended), a payment is asked about this often. Transfers that arrive late at [your own wallet](Payment-Methods.md#straight-to-your-own-wallet) are looked for at this pace too, but about every 15 minutes if more is set here | 15 minutes | 1 – 1440 minutes |
 | «بررسی پرداخت‌های آنلاین» | «مهلت پول تسویه‌نشده» — one on which the gateway has money it has not settled is asked about until this long after its page closed, then held for support | 48 hours | 1 – 720 hours, never less than «پرسیدن پس از بسته شدن صفحه» |
 | «پاک‌سازی حساب‌های وب‌سایت» | «نگه‌داری اعلان‌های وب‌سایت» — a customer's notices on the website kept this long | 180 days | 1 – 3650 days |
 | «پاک‌سازی تیکت‌ها» | «نگه‌داری تصویرهای تیکت بسته» — the pictures uploaded to a ticket kept this long after it closed | 30 days | 1 – 3650 days |
@@ -189,6 +201,10 @@ on by itself.
   ([the web server](#the-web-server) has the check).
 - **The time zone**: times are kept in UTC; «منطقه زمانی» («تنظیمات پنل › برنامه») sets how they read and when a day
   begins — the schedule's starts, the draw, the daily report, the daily caps —, and may change at any time.
+- **The server's clock is right.** A payment in USDT on BNB Smart Chain, or on TON, is not opened while the network's
+  newest block seems more than two minutes old to the server — or, on BNB Smart Chain, dated more than a minute and a
+  half ahead of it —, so a clock that is off shuts the method; CoinPayments refuses a request signed over a minute off.
+  The shop's log names the clock then. On shared hosting the clock is the host's to set.
 - **The scheduler runs every minute and the bot gets its updates**: the dashboard's «وضعیت سیستم» card says both.
 - **PHP is current**: the newest release of its branch. While the host runs one with known security holes, a strip over
   every page of the owner's panel says so ([what you need](Installation.md#what-you-need)).

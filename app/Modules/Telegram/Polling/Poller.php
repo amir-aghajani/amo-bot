@@ -324,7 +324,8 @@ final class Poller
     /**
      * One bot's batch in its shop, then its queued reports; it answered, so what kept it from running is over. The offset
      * moves past each update before it is served, so one that kills the process is not served again; other failures are
-     * logged and the other bots go on.
+     * logged and the other bots go on. The questions before a payment come first (Telegram drops the payment of one not
+     * answered in ten seconds), the offset passing each in its place.
      *
      * @param list<array<string, mixed>> $updates
      */
@@ -333,8 +334,13 @@ final class Poller
         try {
             CurrentBot::run($bot->bot, function () use ($bot, $updates, $output): void {
                 $this->health->running($bot->bot);
-                foreach ($updates as $raw) {
-                    $update = new Update($raw);
+                $updates = array_map(static fn(array $raw): Update => new Update($raw), $updates);
+                foreach ($updates as $update) {
+                    if ($update->preCheckout() !== null) {
+                        $this->dispatcher->dispatch($update);
+                    }
+                }
+                foreach ($updates as $update) {
                     $bot->offset = $update->id() + 1;
                     if ($output->isVerbose()) {
                         // A command is shown with what follows it ("/start ref_…", a deep link's code) — but the owner's one-time
@@ -342,7 +348,9 @@ final class Poller
                         $command = $update->isCommand() ? ' ' . self::shown($update) : '';
                         $output->writeln(sprintf('[%s] %s: update %d (%s%s) from %s', self::now(), self::name($bot->bot), $update->id(), $update->type(), $command, $update->fromId() ?? '-'));
                     }
-                    $this->dispatcher->dispatch($update);
+                    if ($update->preCheckout() === null) {
+                        $this->dispatcher->dispatch($update);
+                    }
                 }
 
                 $this->reports->flush();

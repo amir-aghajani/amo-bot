@@ -22,7 +22,8 @@ use Illuminate\Support\Carbon;
  * currency's state (state()) is judged against the clock at every read — a rate grows too old between two runs —, from
  * the settings and the rows read once a request (a long-lived process, the poller, reads them again after KEEP_SECONDS;
  * RateUpdater forgets them as it writes). A currency is usable while it is switched on and its accepted rate is fresh
- * (or held back from a spike: the accepted one stands); Toman always is, at one.
+ * (or held back from a spike: the accepted one stands); Toman always is, at one, and one outside the catalog (the Telegram
+ * Star) never.
  */
 final class ExchangeRates
 {
@@ -31,6 +32,9 @@ final class ExchangeRates
 
     /** What a currency switched off is, in the owner's words. */
     private const OFF = 'این ارز در «نرخ ارز» روشن نیست.';
+
+    /** What one outside the catalog is: only its payment method knows its rate. */
+    private const UNLISTED = 'این واحد در «نرخ ارز» نیست؛ نرخ آن را روش پرداختش از ارز دیگری حساب می‌کند.';
 
     private ?RateConfig $config = null;
 
@@ -47,7 +51,7 @@ final class ExchangeRates
      */
     public function usable(Currency $currency): bool
     {
-        return $currency->isBase() || ($this->config()->currency($currency)->enabled && $this->state($currency)->usable());
+        return $currency->isBase() || ($currency->isListed() && $this->config()->currency($currency)->enabled && $this->state($currency)->usable());
     }
 
     /**
@@ -78,11 +82,33 @@ final class ExchangeRates
         return $pricing === null ? null : Decimal::canonical($pricing);
     }
 
+    /**
+     * paymentRate(), as what an amount of `$currency` already sent is worth today; null too while a lower rate is held back
+     * from a spike: the accepted one still sells until the owner says, by their own bound, but nobody knows which of the two
+     * the currency is worth. (A price in Tether is crossed within its source's own answer, so no other row has a say.)
+     *
+     * @return numeric-string|null
+     */
+    public function trustedRate(Currency $currency): ?string
+    {
+        $rate = $this->paymentRate($currency);
+        $state = $this->state($currency);
+        if ($rate === null || $state->status !== RateStatus::Held || $state->heldRate === null) {
+            return $rate;
+        }
+        $held = Decimal::canonical($state->heldRate);
+
+        return bccomp($held, $rate, max(Decimal::places($held), Decimal::places($rate))) < 0 ? null : $rate;
+    }
+
     /** Where `$currency`'s rate stands now, why in the owner's words when it is not fresh. */
     public function state(Currency $currency): RateState
     {
         if ($currency->isBase()) {
             return new RateState($currency, RateStatus::Base, null, '1', '1');
+        }
+        if (!$currency->isListed()) {
+            return new RateState($currency, RateStatus::Off, self::UNLISTED);
         }
         $config = $this->config();
         $mine = $config->currency($currency);

@@ -32,6 +32,17 @@ abstract class DomainRuleException extends \RuntimeException
         return $field === null ? [] : [$field => [$this->getMessage()]];
     }
 
+    /**
+     * What else its answer says for a program to read, beside the message (Core\Http\Json::error()): each a field of the
+     * error shape of its own, described in the API's description; none for most.
+     *
+     * @return array<string, mixed>
+     */
+    public function facts(): array
+    {
+        return [];
+    }
+
     /** The one request field it concerns, if any: the message is repeated under errors[field]. */
     protected function field(): ?string
     {

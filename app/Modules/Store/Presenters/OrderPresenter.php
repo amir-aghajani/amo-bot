@@ -9,12 +9,15 @@ use App\Modules\Orders\DTO\Quote;
 use App\Modules\Orders\Enums\OrderFailure;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderDirectory;
+use App\Modules\Payments\DTO\CoinTransfer;
 use App\Modules\Payments\DTO\PayLink;
 use App\Modules\Payments\Enums\GatewayKind;
+use App\Modules\Payments\Enums\MoneyPlace;
 use App\Modules\Payments\Exceptions\PaymentHeldException;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Payments\Services\CoinTransfers;
 use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PayDeadline;
 use App\Modules\Payments\Services\PaymentMethods;
@@ -26,6 +29,7 @@ use App\Modules\Subscriptions\Exceptions\RenewalAheadUnseenException;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Support\Money;
 use App\Support\Prices\CustomerPriceStyle;
+use App\Support\QrSvg;
 use Illuminate\Support\Carbon;
 
 /**
@@ -39,7 +43,8 @@ use Illuminate\Support\Carbon;
  * came to in them (`priced`), and a payment asked of its gateway in another currency (NOWPayments' dollars) says what it
  * was asked in it (`currency`, `currency_amount`: the payment's own columns, never worked out again).
  *
- * @phpstan-type OpenPage array{payment_id: int, url: string, expires_at: string|null, amount: string, amount_rial: string, fee: string|null, card: array{number: string, holder: string|null, bank: string|null}|null, currency: string|null, currency_amount: string|null}
+ * @phpstan-type CoinToSend array{currency: string, network: string, address: string, amount: string, memo: string|null, uri: string|null, qr: string}
+ * @phpstan-type OpenPage array{payment_id: int, url: string, expires_at: string|null, amount: string, amount_rial: string, fee: string|null, card: array{number: string, holder: string|null, bank: string|null}|null, coin: CoinToSend|null, currency: string|null, currency_amount: string|null}
  * @phpstan-type WayToPay array{id: int, label: string, kind: string|null, min_amount: string|null, max_amount: string|null, currency: string, currency_amount: string|null}
  */
 final class OrderPresenter
@@ -49,8 +54,10 @@ final class OrderPresenter
 
     public function __construct(
         private readonly GatewayRegistry $gateways,
+        private readonly CoinTransfers $coins,
         private readonly PayDeadline $deadline,
         private readonly PaymentMethods $methods,
+        private readonly OnlinePayments $online,
     ) {}
 
     /**
@@ -216,11 +223,13 @@ final class OrderPresenter
      * One attempt to pay an order: its way to pay, how it stands, whether a receipt was sent, its verdict's note, an
      * online payment's page while it waits on it (openLink()), its gateway's tracking code (`reference`), and whether
      * it is held for support, support's word on it not given yet (Payments\Services\OnlinePayments::awaitsDecision()),
-     * or closed with its gateway never asked (OnlinePayments::closedUnasked()); whether its money went to the wallet
+     * whether its gateway has money on it that is not settled yet, unheld (OnlinePayments::awaitsMoney(): not to be paid
+     * again) — for one made straight on a blockchain, whether that is less than it asked (cameShort()) — and whether its
+     * payer may give the hash of the transfer they made (Payments\Services\CoinTransfers::takesHash()), or closed with its gateway never asked (OnlinePayments::closedUnasked()); whether its money went to the wallet
      * instead (Payment::wentToWallet()) — a renewal not delivered among them (Payment::notRenewed()); and, asked of its
      * gateway in another currency than Toman, what it was asked in it (asked()).
      *
-     * @return array{id: int, method: WayToPay, status: string, amount: string, created_at: string|null, paid_at: string|null, receipt: array{sent_at: string}|null, note: string|null, reference: string|null, held: bool, unasked: bool, to_wallet: bool, not_renewed: bool, link: OpenPage|null, currency: string|null, currency_amount: string|null}
+     * @return array{id: int, method: WayToPay, status: string, amount: string, created_at: string|null, paid_at: string|null, receipt: array{sent_at: string}|null, note: string|null, reference: string|null, held: bool, money_in: bool, money_short: bool, takes_transaction: bool, unasked: bool, to_wallet: bool, not_renewed: bool, link: OpenPage|null, currency: string|null, currency_amount: string|null}
      */
     public function payment(Payment $payment): array
     {
@@ -232,11 +241,15 @@ final class OrderPresenter
             'created_at' => $payment->created_at?->toIso8601String(),
             'paid_at' => $payment->paid_at?->toIso8601String(),
             'receipt' => $payment->receipt_at === null ? null : ['sent_at' => $payment->receipt_at->toIso8601String()],
-            'note' => self::note($payment),
+            'note' => $this->note($payment),
             // The gateway's own — a removed gateway's too (GatewayRegistry::isOnline()): the shop's references of other payments
             // (a wallet line's) are no tracking code to quote.
             'reference' => $this->gateways->isOnline($payment) ? $payment->reference : null,
             'held' => OnlinePayments::awaitsDecision($payment),
+            'money_in' => OnlinePayments::awaitsMoney($payment),
+            // Final and less than the sum, so nothing to wait for: only the whole sum sent at once completes it, or support.
+            'money_short' => OnlinePayments::awaitsMoney($payment) && OnlinePayments::cameShort($payment),
+            'takes_transaction' => $this->coins->takesHash($payment),
             // Closed with its gateway never asked (OnlineVerdict::$unasked): no word that nothing was paid — as the bot says it.
             'unasked' => OnlinePayments::closedUnasked($payment),
             'to_wallet' => $payment->wentToWallet(),
@@ -261,21 +274,22 @@ final class OrderPresenter
     }
 
     /**
-     * The payment's note as its customer reads it. A hold's note is support's: the customer reads that it is with support,
-     * not to be paid again — or that its gateway hands the money back. A renewal not delivered carries the core's reason,
-     * written for support (RenewalAheadUnseenException::REASON): the customer reads why in their own words, and where its
-     * money is (CheckoutRefusedException::notRenewedWords()); so does a payment that reached the order after it closed
-     * (PaymentService::NOTE_TO_WALLET, worded for support too), and one whose order the shop's own rule refused at its
-     * delivery (CheckoutRefusedException::notDeliveredWords()). Support's own word (a cancellation's note) replaces any of
-     * them once they settle it.
+     * The payment's note as its customer reads it, a closed page's in the words of where it was paid (PaymentService::
+     * noteWords()). A hold's note is support's: the customer reads that it is with support, not to be paid again — or that
+     * its gateway hands the money back —, and nothing of it once support decided it and left no word of their own. A
+     * renewal not delivered carries the core's reason, written for support (RenewalAheadUnseenException::REASON): the
+     * customer reads why in their own words, and where its money is (CheckoutRefusedException::notRenewedWords()); so does
+     * a payment that reached the order after it closed (PaymentService::NOTE_TO_WALLET, worded for support too), and one
+     * whose order the shop's own rule refused at its delivery (CheckoutRefusedException::notDeliveredWords()). Support's
+     * own word (a cancellation's note) replaces any of them once they settle it.
      */
-    private static function note(Payment $payment): ?string
+    public function note(Payment $payment): ?string
     {
         return match (true) {
-            in_array($payment->note, PaymentService::HELD_NOTES, true) => PaymentHeldException::words($payment),
+            in_array($payment->note, PaymentService::HELD_NOTES, true) => OnlinePayments::isHeld($payment) && !OnlinePayments::awaitsDecision($payment) ? null : PaymentHeldException::words($payment),
             $payment->note === RenewalAheadUnseenException::REASON => CheckoutRefusedException::notRenewedWords($payment),
             $payment->note === PaymentService::NOTE_TO_WALLET => self::LATE_TO_WALLET,
-            default => CheckoutRefusedException::notDeliveredWords($payment->note, $payment) ?? $payment->note,
+            default => CheckoutRefusedException::notDeliveredWords($payment->note, $payment) ?? PaymentService::noteWords($payment->note, MoneyPlace::of($payment->method->driver, $this->gateways)),
         };
     }
 
@@ -285,7 +299,9 @@ final class OrderPresenter
      * — a gateway may add a few Toman to the payment's, and its fee when the customer pays it —, the same in Rial as a
      * banking app takes it (Money::rials(): the digits to copy for the card), and the card that sum goes to, when the
      * gateway gave one to show (its holder and bank when it named them); of that sum the gateway's fee; and — a gateway
-     * asked in another currency (NOWPayments' dollars) — what its page asks in it, as the payment keeps it (asked()).
+     * asked in another currency (NOWPayments' dollars) — what its page asks in it, as the payment keeps it (asked()). A
+     * payment made straight on a blockchain has no gateway's page: what to send, and where (coin()), its address being the
+     * shop's own page of the same.
      *
      * @return OpenPage
      */
@@ -301,22 +317,39 @@ final class OrderPresenter
             'amount_rial' => Money::rials($link->amount),
             'fee' => $link->fee,
             'card' => $card === '' ? null : ['number' => $card, 'holder' => self::words($link->card?->holder), 'bank' => self::words($link->card?->bank)],
+            'coin' => $link->coin === null ? null : self::coin($link->coin),
         ] + self::asked($payment);
+    }
+
+    /**
+     * What a payment made straight on a blockchain asks (CoinTransfers::present()), with the link that opens a wallet with
+     * it (null for none) and the QR code of the address alone, as a `data:` picture.
+     *
+     * @return CoinToSend
+     */
+    private static function coin(CoinTransfer $coin): array
+    {
+        return CoinTransfers::present($coin) + ['uri' => $coin->uri, 'qr' => QrSvg::dataUri($coin->address)];
     }
 
     /**
      * The page of an online payment still waiting on it — its page open on its gateway, still taking money
      * (Payment::hasOpenPage()) —, as its gateway reads it off the payment (initiate() calls nothing); null for any other,
-     * for one held for support (its order is paid no more meanwhile), and for one its checkout would not show again —
+     * for one held for support (its order is paid no more meanwhile), for one its checkout would not show again —
      * opened in the other mode, test or live, or under another credential than its method has now (Payments\
-     * GatewayRegistry::offersAgain()).
+     * GatewayRegistry::offersAgain()) —, and for one with money in — a transfer found on a blockchain, whose address and
+     * amount are never offered to be sent to twice, among them — or, its page opening once, while its order waits for
+     * another of its payments, held for support or with money in (OnlinePayments::awaitedBeside()): there is nothing more
+     * to pay. With money in, a page stays only where it takes the rest of a sum paid in part (OnlinePayments::
+     * takesRest()), or where a transfer of less has the whole sum still to be sent (sendsWhole()).
      *
      * @return OpenPage|null
      */
     private function openLink(Payment $payment): ?array
     {
         if (!$payment->hasOpenPage() || OnlinePayments::isHeld($payment) || $this->gateways->kind($payment->method->driver) !== GatewayKind::Online
-            || !$this->gateways->offersAgain($payment)) {
+            || (OnlinePayments::hasMoneyIn($payment) && !$this->online->takesRest($payment) && !OnlinePayments::sendsWhole($payment))
+            || !$this->gateways->offersAgain($payment) || $this->online->awaitedBeside($payment) !== null) {
             return null;
         }
         $link = $this->gateways->forPayment($payment)->initiate($payment)->link;

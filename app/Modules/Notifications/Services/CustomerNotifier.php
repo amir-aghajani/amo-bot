@@ -15,6 +15,7 @@ use App\Modules\Notifications\Enums\NoticeType;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Payments\Enums\HeldMoney;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
@@ -183,17 +184,27 @@ final class CustomerNotifier
     }
 
     /**
-     * An online payment held for support after its order had closed — its gateway's answer, or one opened under a code or
-     * key changed since that could not be asked (Payments\Services\OnlinePayments): not to pay again, support is checking
-     * it — with the way to support's chat when there is one.
+     * An online payment held for support while its customer was not asking about it (Payments\Services\OnlinePayments::
+     * hold()): its money reached the gateway (`$money`), support is checking it — or nobody can say it did, and the shop
+     * could not confirm it by itself: whoever paid writes to support, with the transfer's hash where it was made straight
+     * on a blockchain (`$onChain`). One its gateway hands the money back of says that, and how it comes back
+     * (HeldMoney). Each names its order, and has the way to support's chat when there is one.
      */
-    public function paymentHeld(Payment $payment): void
+    public function paymentHeld(Payment $payment, bool $money = true, bool $onChain = false): void
     {
-        $this->tell($payment, NoticeType::PaymentHeld, function () use ($payment): array {
+        $held = HeldMoney::of($payment);
+        $text = match (true) {
+            $held === HeldMoney::ToAccount => BotText::PaymentMoneyBack,
+            $held === HeldMoney::ByEmail => BotText::PaymentMoneyBackEmail,
+            $money => BotText::PaymentHeld,
+            $onChain => BotText::PaymentUnconfirmedCoin,
+            default => BotText::PaymentUnconfirmed,
+        };
+        $this->tell($payment, NoticeType::PaymentHeld, function () use ($payment, $text): array {
             $chat = $this->buttons->supportChat();
 
             return $this->message(
-                $this->texts->render(BotText::PaymentHeld, ['order' => $payment->order_id]),
+                $this->texts->render($text, ['order' => $payment->order_id]),
                 $chat === [] ? [] : ['reply_markup' => InlineKeyboard::make()->row(...$chat)->build()],
             );
         });

@@ -11,8 +11,10 @@ use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Drivers\BitPayIr\BitPayIrGateway;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
+use App\Modules\Payments\Drivers\PayStar\PayStarGateway;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
+use App\Modules\Payments\Exceptions\PaymentConfirmingException;
 use App\Modules\Payments\Exceptions\PaymentHeldException;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
@@ -25,11 +27,13 @@ use App\Modules\Store\Models\Website;
 use App\Modules\Store\Presenters\OrderPresenter;
 use App\Modules\Store\Services\CustomerOnlinePayments;
 use App\Modules\Users\Models\User;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
 use Tests\Support\FakeAban;
 use Tests\Support\FakeCubePay;
+use Tests\Support\FakePayStar;
 use Tests\Support\Pixel;
 
 /**
@@ -83,7 +87,7 @@ final class StoreOnlinePaymentTest extends HttpTestCase
         $topUp = $this->checkout($this->placeTopUp($this->website, 50000, $this->online));
         $payment = Payment::query()->sole();
         self::assertSame(['link', null], [$topUp['outcome'], $topUp['transfer']]);
-        self::assertSame(['payment_id' => $payment->id, 'url' => $payment->link, 'amount' => '50037.00', 'amount_rial' => '500370', 'fee' => null, 'card' => null, 'currency' => null, 'currency_amount' => null], array_diff_key($topUp['link'], ['expires_at' => true]), 'a gateway asked in Toman: no other currency');
+        self::assertSame(['payment_id' => $payment->id, 'url' => $payment->link, 'amount' => '50037.00', 'amount_rial' => '500370', 'fee' => null, 'card' => null, 'coin' => null, 'currency' => null, 'currency_amount' => null], array_diff_key($topUp['link'], ['expires_at' => true]), 'a gateway asked in Toman: no other currency');
         self::assertStringStartsWith('https://cubevps.ir/', $topUp['link']['url']);
         self::assertStringEndsWith('+00:00', (string) $topUp['link']['expires_at'], 'in UTC, as every moment of the API');
         self::assertTrue(Carbon::parse($topUp['link']['expires_at'])->between(now()->addMinutes(29), now()->addMinutes(31)), 'until the page closes');
@@ -249,6 +253,30 @@ final class StoreOnlinePaymentTest extends HttpTestCase
 
         self::assertSame([503, CheckoutRefusedException::UNREACHABLE], [$response->getStatusCode(), $this->decode($response)['message'] ?? null], 'not the checkout\'s «another way to pay»: they may have paid');
         self::assertSame(PaymentStatus::Pending, Payment::query()->sole()->status);
+    }
+
+    /**
+     * PayStar's page opens once: paid on it and not verified yet, the order gets no second page, and a check that PayStar
+     * leaves unanswered says the money is there — neither lets the customer pay twice.
+     */
+    public function testAnOrderPaidOnAPageThatOpensOnceIsNotPaidAgainWhileItWaits(): void
+    {
+        $paystar = $this->outgoingFake(FakePayStar::class);
+        $method = $this->payStarMethod();
+        $this->checkout($this->placeOrder($this->website, $this->plan, $this->server, $method, key: 'online-1'));
+        $payment = Payment::query()->sole();
+        $payment->forceFill(['invoice' => ['led' => true] + ($payment->invoice ?? [])])->save();
+        $word = $paystar->pay($paystar->onlyPayment());
+
+        $words = sprintf(PaymentConfirmingException::MESSAGE, $payment->order_id);
+        $this->assertRefusedUnder('status', $words, $this->placeOrder($this->website, $this->plan, $this->server, $method, key: 'online-1'));
+        $this->assertRefusedUnder('status', $words, $this->placeOrder($this->website, $this->plan, $this->server, $method, key: 'online-2'));
+        self::assertSame(1, Payment::query()->count());
+
+        $this->service(OnlinePayments::class)->keepReturn($payment->refresh(), $word);
+        $this->answerLost(PayStarGateway::VERIFY, new Response(503));
+        $answer = $this->check($payment->id);
+        self::assertSame([503, CheckoutRefusedException::MONEY_IN_UNREACHABLE], [$answer->getStatusCode(), $this->decode($answer)['message'] ?? null]);
     }
 
     /**

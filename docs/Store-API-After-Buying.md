@@ -459,7 +459,7 @@ service's own, `null` for the rest (an agent's `traffic` order says its traffic 
 
 | Payment `status` | |
 |---|---|
-| `pending` | a card transfer waiting for its receipt, or an online payment waiting for its gateway's word (`link`: its page, while it takes money — [paying online](Store-API-Buying.md#paying-online)) |
+| `pending` | a card transfer waiting for its receipt, or an online payment waiting for its gateway's word (`link`: its page, or the coin to send, while it takes money — [paying online](Store-API-Buying.md#paying-online)) |
 | `awaiting_review` | its receipt is with support (`receipt.sent_at`) |
 | `paid` | accepted (`paid_at`) |
 | `failed` | its receipt was refused, the payment was turned down, or an online payment's page closed unpaid |
@@ -468,7 +468,9 @@ service's own, `null` for the rest (an agent's `traffic` order says its traffic 
 
 A payment's `note` is the word on its latest verdict, for the customer: support's reason for a refusal, their note on a
 cancellation or a refund, or the shop's own (`سفارش با روش دیگری پرداخت شد`, `پرداخت در مهلت کامل نشد`,
-`سرویس این سفارش به حساب دیگری منتقل شد`, `مهلت پرداخت در درگاه تمام شد`, and — in place of the shop's words to support
+`سرویس این سفارش به حساب دیگری منتقل شد`, `مهلت پرداخت در درگاه تمام شد` — for a payment made straight on a
+blockchain `مهلت پرداخت تمام شد و واریزی برای آن پیدا نشد`, for one in Telegram Stars `مهلت پرداخت تمام شد و ستاره‌ای برای
+آن پرداخت نشد` —, and — in place of the shop's words to support
 on why — for a payment that reached its order after it closed `سفارش پیش از رسیدن این پرداخت بسته شده بود؛ مبلغ به کیف
 پول شما واریز شد.`, for a renewal not delivered the words of its checkout's `409` (`این تمدید انجام نشد: …`, saying
 where its money is: [a renewal overtaken](Store-API-Buying.md#a-renewal)), and for an online payment
@@ -487,16 +489,28 @@ payment.
 A payment's `held` is `true` while it is an online payment held for support and still waiting — its order paid no
 other way meanwhile: send the customer to support ([a payment held for support](Store-API-Buying.md#a-payment-held-for-support)) —,
 else `false`. Its `reference` is an online payment's tracking code at its gateway, from when its page opened — the
-customer quotes it to the gateway or to support ([paying online](Store-API-Buying.md#paying-online)) —, `null` where
-there is none.
+customer quotes it to the gateway or to support ([paying online](Store-API-Buying.md#paying-online)); for a payment made
+straight on a blockchain its transfer's hash, once paid —, `null` where there is none.
+
+A payment's `money_in` is `true` while money came in on an online payment and is not settled yet — a receipt in the
+gateway's review, a part of the sum, a transfer on a blockchain that is not final yet, or is less than the sum —, whatever became of its order, a
+`cancelled` one included: tell the customer to wait and not to pay again, and offer no way to pay
+([money in, not settled yet](Store-API-Buying.md#money-in-not-settled-yet)). Its `money_short` is `true` with it when a
+transfer on a blockchain is final and less than the sum: while the payment has its `link` the customer does pay again, the
+whole sum, and without it they write to support. Its
+`takes_transaction` is `true` for a
+payment made straight on a blockchain that is not paid nor held: the customer may give the hash of the transfer they made
+(`POST /payments/{id}/transaction`: [the hash of a transfer](Store-API-Buying.md#the-hash-of-a-transfer)), also once its
+page closed or its order was cancelled. Which of an order's payments to show, and what, is told
+[there](Store-API-Buying.md#what-to-show-for-an-online-payment).
 
 An order's `priced` is what it came to in the currencies its price was written in exactly — its plan's «ارز قیمت» and
 «قیمت ثابت ارزی», the extras' or the builder's currency —, by code, after its discounts (`{}` for none); its `amount`
 is the Toman it was sold at ([prices in another currency](Store-API-Buying.md#prices-in-another-currency)). A
 payment's `currency` and `currency_amount` say what its gateway was asked in another currency than Toman (NOWPayments'
-`USD` and `"5.60"`) — the order's `priced` amount in it, or its Toman converted as the payment was made —, `null` for
+`USD` and `"5.60"`, Telegram Stars' `XTR` and `"93"`, a coin's `USDT` and `"1.20"`) — the order's `priced` amount in it, or its Toman converted as the payment was made —, `null` for
 Toman; its `amount` stays the order's Toman. Show both on the order, the foreign sum as the API writes it with its code
-(«۴۰۰٬۰۰۰ تومان (5.60 USD)», as the mini app's invoice does). Money such a payment brings back — a refund, a payment paid after its
+(«۴۰۰٬۰۰۰ تومان (5.60 USD)», as the mini app's invoice does; `XTR` is written «Stars» and `TON` «GRAM»). Money such a payment brings back — a refund, a payment paid after its
 order closed, a renewal not delivered — is what it was worth at the rate it was asked at, never more than its `amount`:
 the wallet's line says the Toman.
 

@@ -310,7 +310,7 @@ One of:
 
 ### CurrencyCode
 
-A currency of the shop's catalog by its code: IRT is the Toman, the shop's own; the others are priced from the rates (`GET /rates`). USD is the cash market's dollar, USDT Tether — two currencies.
+A currency of the shop's catalog by its code: IRT is the Toman, the shop's own; the others are priced from the rates (`GET /rates`). USD is the cash market's dollar, USDT Tether — two currencies. What a price may be written in; a payment's is a `PaymentCurrencyCode`.
 
 String: `IRT`, `USD`, `EUR`, `GBP`, `AED`, `TRY`, `USDT`, `USDC`, `BTC`, `ETH`, `TRX`, `TON`, `LTC`, `DOGE`.
 
@@ -508,6 +508,7 @@ The shape of every refusal and failure, whatever produced it. A 429 also sends t
 | `message` | string | yes | A message for the reader: the admin on the panels, the customer on the Store API. |
 | `errors` | map of list of string | no | Field errors, keyed by the field they are about |
 | `now` | object | no | Only when settings changed since their form was opened (OpenedSettings): what each changed one holds now, by the name its field is refused by. |
+| `kept` | boolean | no | Only in the 503 of `POST /payments/{id}/transaction` whose network could not be asked: whether the hash was kept on the payment. True: the shop goes on asking with it by itself, so it is no failure and nothing is to be sent again. False: it is to be given again (`errors.transaction` says so too). A 503 without it says nothing of the hash. |
 | `request_id` | string | yes | The request's id, the same as the `X-Request-Id` header and the id on every log line of the request. The panel shows it on a server failure («کد پیگیری») so the request can be found in the log. |
 | `debug` | object | no | Debug details. Only on a server failure (a 500, or the 503 of a database out of reach; never a refusal), with APP_DEBUG on, and only for a request made directly from the server's own machine (never one forwarded by a proxy or tunnel). Paths are relative to the app's folder; call arguments are never included. |
 | `debug.exception` | string | yes |  |
@@ -593,6 +594,18 @@ String: `days`, `traffic`, `devices`, `wallet`, `service`, `code`.
 How an offer's gifts go to an order: `all` of them; one the customer picks (`choice`; the first when nobody picks); or one drawn by weight as the order is delivered (`random`, «جعبه شانس»).
 
 String: `all`, `choice`, `random`.
+
+### HeldTransfer
+
+A transfer to the shop's wallet on a blockchain that a payment held for support is about, as its network has it.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `transaction` | string | yes | Its hash, to look it up by. |
+| `amount` | string | yes | What came, as the network counts it. Decimal text in Latin digits, no separators. |
+| `currency` | [CurrencyCode](#currencycode) | yes | The coin. |
+| `at` | string (date-time) | yes | When it was made, by the network's clock. |
+| `held_first` | integer or null | yes | Another payment the very same transfer was held for before this one, by its number — of another shop with the same wallet, maybe: its money is to be given once. Null for none. |
 
 ### InboundPackage
 
@@ -799,7 +812,7 @@ String or null.
 | `id` | integer | yes |  |
 | `status` | [PaymentStatus](#paymentstatus) | yes |  |
 | `amount` | string | yes |  |
-| `gateway` | string | yes | Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", "zibal", "nextpay", "bitpayir", "vandar", "payping", or "outside": money support took outside the shop for an order it made). |
+| `gateway` | string | yes | Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", "oxapay", "coinpayments", "cryptopay", "zibal", "nextpay", "bitpayir", "vandar", "payping", "paystar", "stars", "tronchain", "tonchain", "bscchain", or "outside": money support took outside the shop for an order it made). |
 | `method` | string | yes | The payment method's label. A method with payments is never deleted. |
 | `paid_at` | string (date-time) or null | yes |  |
 | `to_wallet` | boolean | yes | Paid on its online gateway after the order had closed: its money went to the customer's wallet, and it paid nothing of the order (`PaymentRow.to_wallet`). |
@@ -920,6 +933,24 @@ A paged list's position: its page, the rows a page holds (25), how many rows the
 | `state` | [OnlineState](#onlinestate) | yes |  |
 | `asked` | boolean | yes | Whether the gateway was asked at all: false when the shop had nothing to ask it with (no customer's return named anything on the payment, for a gateway that answers only with that) — `state` then is no word of the gateway's. |
 
+### PaymentCoin
+
+What a payment made straight on a blockchain asked its customer to send.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `currency` | [CurrencyCode](#currencycode) | yes | The coin. |
+| `network` | string | yes | The network it is sent on, by name («TRON (TRC20)»): the same coin sent on another network is lost to the shop. |
+| `address` | string | yes | The shop's address there. |
+| `amount` | string | yes | The exact amount of the coin, every decimal of it: the shop tells the transfer apart by it. Decimal text in Latin digits, no separators. |
+| `memo` | string or null | yes | The comment (memo) the transfer must carry; null for none. |
+
+### PaymentCurrencyCode
+
+A currency a payment may be asked in, by its code: those of the catalog (`CurrencyCode`), and XTR, the Telegram Star, outside it — whole Stars, shown as «250 Stars»; nothing is priced in it and it has no rate in `GET /rates`.
+
+String: `IRT`, `USD`, `EUR`, `GBP`, `AED`, `TRY`, `USDT`, `USDC`, `BTC`, `ETH`, `TRX`, `TON`, `LTC`, `DOGE`, `XTR`.
+
 ### PaymentGift
 
 | Field | Type | Required | What it is |
@@ -971,12 +1002,13 @@ A payment, as a row of the payments screen.
 | `id` | integer | yes |  |
 | `status` | [PaymentStatus](#paymentstatus) | yes |  |
 | `amount` | string | yes |  |
-| `gateway` | string | yes | Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", "zibal", "nextpay", "bitpayir", "vandar", "payping", or "outside": money support took outside the shop for an order it made). |
+| `gateway` | string | yes | Driver key ("manual", "wallet", "cubepay", "zarinpal", "atlaspay", "abangateway", "aqayepardakht", "variza", "bluepal", "rialit", "rikhtam", "nowpayments", "oxapay", "coinpayments", "cryptopay", "zibal", "nextpay", "bitpayir", "vandar", "payping", "paystar", "stars", "tronchain", "tonchain", "bscchain", or "outside": money support took outside the shop for an order it made). |
 | `gateway_label` | string or null | yes | The driver's name («کارت به کارت», «کیف پول», «CubePay»); null when the driver is no longer installed. |
 | `kind` | [GatewayKind](#gatewaykind) or null | yes | How the driver settles; null when the driver is no longer installed. |
 | `method` | string | yes | The payment method's label ("کارت به کارت (ملت)"). A method with payments is never deleted. |
-| `summary` | string or null | yes | What the customer was told to pay to: a card transfer's card, the one of its method's cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support's private chat (`BotSettingsData.card_to_support`); for any other, its method's one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Variza's card, Rikhtam's coin, NOWPayments' dollar rate and coin); null when its method has none (the wallet, an online method with none of these). |
-| `reference` | string or null | yes | The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid; Zibal: its track id, then the bank's reference (`refNumber`) once paid; NextPay: its transaction's id (`trans_id`), then Shaparak's reference (`Shaparak_Ref_Id`) once paid; BitPay.ir: its payment's id (`id_get`), then its transaction's (`trans_id`) once paid; Vandar: its token, then its `transId` once paid; PayPing: its payment code, then the paid try's reference once paid. Null when it has none (a card transfer, an online payment its gateway would not open). |
+| `summary` | string or null | yes | What the customer was told to pay to: a card transfer's card, the one of its method's cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support's private chat (`BotSettingsData.card_to_support`); for any other, its method's one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Variza's card, Rikhtam's coin, NOWPayments' dollar rate and coin, a blockchain method's coin and wallet, what a Star is counted as); null when its method has none (the wallet, an online method with none of these). |
+| `coin` | [PaymentCoin](#paymentcoin) or null | yes | What a payment made straight on a blockchain asked its customer to send, to look the transfer up by; its `amount`, not `currency_amount`, is what had to arrive. The transaction id its gateway takes (`actions.transaction`) is the transfer's hash. Null for any other. |
+| `reference` | string or null | yes | The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid; OxaPay: its invoice's track id; CoinPayments: its invoice's id; Zibal: its track id, then the bank's reference (`refNumber`) once paid; NextPay: its transaction's id (`trans_id`), then Shaparak's reference (`Shaparak_Ref_Id`) once paid; BitPay.ir: its payment's id (`id_get`), then its transaction's (`trans_id`) once paid; Vandar: its token, then its `transId` once paid; PayPing: its payment code, then the paid try's reference once paid; PayStar: its `ref_num`, then the bank's tracking code once paid; Telegram Stars: the shop's id of the payment, then Telegram's id of the transaction once paid. Null when it has none (a card transfer, an online payment its gateway would not open). |
 | `description` | string or null | yes | The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, or closed without its gateway ever asked, or with its gateway not answering whether it was paid — «مهلت پرداخت در درگاه تمام شد و درگاه جواب نداد؛ معلوم نیست پرداخت انجام شده است یا نه. …» —, one opened in its gateway's test mode closed once its method is live — «در حالت آزمایشی باز شده بود» —, a page that opens once replaced by a new one for the order — «صفحه تازه‌ای برای این سفارش باز شد؛ …»: asked of its gateway a while yet, settled should it confirm money paid on it, and given back by its gateway if not —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet. |
 | `user` | [UserRef](#userref) | yes |  |
 | `order` | object | yes |  |
@@ -1011,7 +1043,13 @@ A payment, as a row of the payments screen.
 | `checked_at` | string (date-time) or null | yes | An online payment: when the shop last looked at it — asked its gateway what came of it, or found it had nothing to ask with — on its callback, the customer's question, «استعلام از درگاه» (`POST …/check`), or the scheduler every few minutes by default while it is open. Null until then. |
 | `to_wallet` | boolean | yes | Paid after its order had closed (paid another way, cancelled or expired): the online gateway took the money when the order no longer waited for it, so it went to the customer's wallet («پرداخت آنلاین #12 پس از بسته شدن سفارش #7») and `description` says so. Or its order was refused at its delivery by the shop's own rule — a renewal overtaken (`not_renewed`), no longer a first purchase, its service handed to another customer —, whatever paid it, `description` saying which. It paid nothing of the order: it is neither retried nor refunded here. |
 | `not_renewed` | boolean | yes | A renewal's payment whose money went to the customer's wallet (`to_wallet` too) because another renewal of the service was delivered after its checkout was drawn and the checkout had not shown it: its order is cancelled and nothing was delivered for it — no delivery to retry, no refund to give. |
-| `held` | boolean | yes | An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, would not verify it for another amount or would not say whether it had (the shop never verified it: its money may go back to the payer), kept money on it unsettled for two days (by default) after its page closed, closed it or gave its money back after saying money had come in on it (held at once), named payments in its webhooks or in the customer's returns it could not say what came of by then, or its driver is no longer installed. `description` says why, and whether the gateway confirmed it. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves. |
+| `held` | boolean | yes | An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, would not verify it for another amount or would not say whether it had (the shop never verified it: its money may go back to the payer), kept money on it unsettled for two days (by default) after its page closed, closed it or gave its money back after saying money had come in on it (held at once), named payments in its webhooks or in the customer's returns it could not say what came of by then, or its driver is no longer installed; made straight on a blockchain, what came is not the sum it asked, may be anyone's, or was sent after its time and is worth less by now (`held_transfers`). `description` says why, and whether the gateway confirmed it. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves. |
+| `money_place` | string or null | yes | Where support sees an online payment's money with their own eyes, in words to put after «در»: the gateway's panel, the network it was sent on, or the bot's Star transactions in Telegram. Null for a payment that is not online. |
+| `money_teller` | string or null | yes | Who says what came of an online payment, in a word to put into a sentence or a button («استعلام از …»): «درگاه», «شبکه» for one made straight on a blockchain, or «تلگرام» for one in Telegram Stars. Null for a payment that is not online. |
+| `money_in` | boolean | yes | An unpaid online payment whose gateway has money on it that it has not settled yet, or — made straight on a blockchain — whose transfer was found and has not settled it (not final yet, or less than the sum: `money_short`): a check's `waiting` is no word that nothing was paid, and it is not to be cancelled as unpaid. False once held for support (`held`). |
+| `money_short` | boolean | yes | With `money_in`, for a payment made straight on a blockchain: what came is final and less than the sum, so waiting completes nothing. Transfers are not added up: the whole sum sent at once before its page ends still settles it by itself, and without that it is held for support. |
+| `held_transfers` | list of [HeldTransfer](#heldtransfer) | yes | What came on the blockchain that a payment held for support (`held`) is held for, and what came for it while it was held, the oldest first: what support looks up before anything is given. A few of those that are less than its sum at the most, as the report group is told of them. Still there once support has settled it. Empty for a payment held for anything else, and for any other. |
+| `named_transactions` | list of string | yes | The transactions named on an online payment, the oldest kept first: their numbers at its gateway, or the hashes of transfers made straight on a blockchain — by its customer's return from the gateway's page, by its payer, or by support (`POST …/transaction`). Named only: whether one paid it is its gateway's or its network's word. The newest few are kept. Empty for none, and for a gateway that names nothing so. |
 | `created_at` | string (date-time) or null | yes |  |
 | `actions` | object | yes | Which operations its current state allows (the server decides). |
 | `actions.approve` | boolean | yes |  |
@@ -1021,9 +1059,9 @@ A payment, as a row of the payments screen.
 | `actions.retry` | boolean | yes |  |
 | `actions.refund` | boolean | yes | Refund it (`POST …/refund`): a paid payment whose order's delivery is not under way and not counted by a prorated refund — one delivered while what it gave can be taken back. False for a delivered renewal or extra of a service on a server that sells fixed packages (a package panel's), whose take-back is refused: a refund there is a 422 «این سرور پکیجی است؛ تمدید یا افزودنی روی آن پس گرفته نمی‌شود و چیزی بازپرداخت نشد. …» — delete the service and refund its purchase, or credit the wallet by hand. False too for a delivered renewal that ended its service's traffic limit, on a server whose panel holds none (`no_quota`). |
 | `actions.check` | boolean | yes | Ask its online gateway what came of it (`POST …/check`): an online payment opened on its gateway and not paid — pending, its page closed, or cancelled. |
-| `actions.transaction` | boolean | yes | Give its gateway the transaction id its panel shows (`POST …/transaction`): one `check` is offered for, of a gateway that takes such an id (BitPay.ir). |
+| `actions.transaction` | boolean | yes | Give its gateway the transaction id its panel shows (`POST …/transaction`): one `check` is offered for, of a gateway that takes such an id (BitPay.ir) — or the hash of a transfer made straight on a blockchain (`coin`). |
 | `actions.rikhtam` | boolean | yes | Attach a deposit Rikhtam holds to it (`GET`/`POST …/rikhtam`): a payment that may be approved, in a shop whose Rikhtam is connected. Refused as an approval is (on the website, a receipt in review first). |
-| `currency` | [CurrencyCode](#currencycode) or null | yes | The currency its gateway was asked in when it is not Toman (NOWPayments' USD); null for Toman. `amount` is always the order's Toman. |
+| `currency` | [PaymentCurrencyCode](#paymentcurrencycode) or null | yes | The currency its gateway was asked in when it is not Toman; null for Toman. `amount` is always the order's Toman. |
 | `currency_amount` | string or null | yes | What the gateway was asked in `currency` (decimal text at its scale): the order's exact price in it, or its Toman at `currency_rate`; null for Toman. |
 | `currency_rate` | string or null | yes | The Toman per unit of `currency` (without the owner's markup) the payment was converted at — or, for the order's exact price in it, what that price was worth: money it brings back (a late payment or a renewal not delivered credited to the wallet, a refund) is never more than `currency_amount` at this rate, nor more than `amount`. Null for Toman. |
 | `worth` | string | yes | What the payment was worth in Toman: its `amount` for Toman, or `currency_amount` at `currency_rate` (never above `amount`) — what a refund, a credit to the wallet, cashback and commission are counted from, and what the shop's takings count. |

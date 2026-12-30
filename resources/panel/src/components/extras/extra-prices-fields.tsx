@@ -17,7 +17,7 @@ import { MoneyField } from '@/components/money-field'
 import { PricedRowsEditor } from '@/components/priced-rows-editor'
 import { Input } from '@/components/ui/input'
 import { useMainShop } from '@/lib/auth'
-import { amountIn, timesIn, TOMAN } from '@/lib/currencies'
+import { amountIn, currencyUnit, timesIn, TOMAN } from '@/lib/currencies'
 import { isolate } from '@/lib/direction'
 import { formatDays, formatDevices, formatGb, formatNumber, wholeNumberOf } from '@/lib/format'
 import { EXTRA_OFFER, EXTRA_OPTIONS, EXTRAS_SETTINGS, PACKAGE } from '@/lib/limits'
@@ -161,8 +161,8 @@ function ExtraBlock({ kind, prices, change, error, held, pricing }: ExtraBlockPr
   const rows = prices[field.options]
   const { currency } = pricing
   const toman = currency.code === TOMAN
-  // Prices in another currency are written in its code: «قیمت (USDT)».
-  const unitName = toman ? 'تومان' : isolate(currency.code)
+  // Prices in another currency are written in its unit: «قیمت (USDT)».
+  const unitName = toman ? 'تومان' : isolate(currencyUnit(currency.code))
   const unit = amountIn(prices[field.price], currency)
   const optionsRefused = error(field.options)
   const unitHint = `خالی: فقط ${words.options} با قیمت خودشان فروخته می‌شوند و مشتری ${words.typed} نمی‌نویسد.`

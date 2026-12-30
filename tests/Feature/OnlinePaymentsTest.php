@@ -47,6 +47,7 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\RequestInterface;
 use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
@@ -709,6 +710,71 @@ final class OnlinePaymentsTest extends HttpTestCase
         self::assertCount(1, $this->cubePay->callsTo(CubePayGateway::CREATE), 'no second page');
     }
 
+    /** The same request again finds its order: with its online payment held, no other method pays it beside that money. */
+    public function testARequestRepeatedPaysNoOrderWhoseOnlinePaymentIsHeld(): void
+    {
+        $orders = $this->service(OrderService::class);
+        $card = $this->cardMethod();
+        $ask = fn(): CheckoutResult => $this->service(Checkout::class)->pay($this->customer, $card, OrderType::WalletTopUp, '50000', fn(?OrderKey $key): Order => $orders->openTopUp($this->customer, 50000, $key), 'one-request');
+        $order = $ask()->payment()->order;
+        $online = $this->service(PaymentService::class)->createForOrder($order, $this->method)['payment']->refresh();
+        $online->forceFill(['invoice' => ['held' => 'why'] + ($online->invoice ?? []), 'note' => PaymentService::NOTE_HELD])->save();
+
+        $this->expectException(PaymentHeldException::class);
+        $ask();
+    }
+
+    /** Three pages of an order about to close or closed: out of reach for one, its gateway is for all, and a customer waits for each. */
+    public function testACheckoutAsksAGatewayOutOfReachOnce(): void
+    {
+        for ($page = 0; $page < 3; $page++) {
+            $pages[] = $this->topUp('50000')->payment()->id;
+            Carbon::setTestNow(now()->addMinutes(28));
+        }
+        self::assertCount(3, array_unique($pages));
+        $asked = count($this->cubePay->callsTo(CubePayGateway::VERIFY));
+
+        $this->cubePay->down();
+        self::assertSame(CheckoutOutcome::Refused, $this->topUp('50000')->outcome);
+
+        self::assertCount($asked + 1, $this->cubePay->callsTo(CubePayGateway::VERIFY));
+    }
+
+    /** One it answers nothing the shop knows of keeps no other from being asked about: that one may be paid. */
+    public function testACheckoutAsksOnAfterAPageItsGatewayCannotSayOf(): void
+    {
+        for ($page = 0; $page < 2; $page++) {
+            $payment = $this->topUp('50000')->payment()->refresh();
+            // Asked about by its order's id, whose state the shop does not know.
+            $payment->forceFill(['invoice' => ['authority' => null] + $payment->invoice])->save();
+            $this->cubePay->say((string) $payment->invoice['order_id'], 'frozen');
+            Carbon::setTestNow(now()->addMinutes(28));
+        }
+        $asked = count($this->cubePay->callsTo(CubePayGateway::STATUS));
+
+        self::assertSame(CheckoutOutcome::Link, $this->topUp('50000')->outcome);
+
+        self::assertCount($asked + 2, $this->cubePay->callsTo(CubePayGateway::STATUS));
+    }
+
+    /** Only a gateway out of reach ends the asking: one page that cannot be asked about hides no other that was paid. */
+    public function testAPagePaidBesideOneThatCannotBeAskedAboutIsFound(): void
+    {
+        $pages = [];
+        for ($page = 0; $page < 2; $page++) {
+            $pages[] = $this->topUp('50000')->payment()->refresh();
+            Carbon::setTestNow(now()->addMinutes(28));
+        }
+        [$paid, $unasked] = $pages;
+        self::assertNotSame($paid->id, $unasked->id);
+        // Its row cannot be asked with: no answer, and not for want of a gateway in reach.
+        $unasked->forceFill(['invoice' => ['order_id' => null] + ($unasked->invoice ?? [])])->save();
+        $this->cubePay->pay((string) $paid->reference);
+
+        self::assertSame(CheckoutOutcome::Settled, $this->topUp('50000')->outcome);
+        self::assertSame([PaymentStatus::Paid, '50000.00'], [$paid->refresh()->status, $this->customer->refresh()->balance()]);
+    }
+
     public function testAFailedPaymentALateAnswerHeldKeepsItsOrderWaitingForSupport(): void
     {
         $payment = $this->topUp('50000')->payment();
@@ -906,6 +972,38 @@ final class OnlinePaymentsTest extends HttpTestCase
         Carbon::setTestNow(now()->addMinutes(ScheduleSettings::ORDER_MINUTES));
         $this->service(ExpireOrdersTask::class)->run();
         self::assertSame([PaymentStatus::Pending, OrderStatus::Pending], [$payment->refresh()->status, $payment->order->refresh()->status]);
+    }
+
+    /** @param int $minutes After it was opened: its page 30 long */
+    #[DataProvider('momentsOfAPageWithMoneyIn')]
+    public function testAPaymentWithMoneyInIsShownAgainNeverANewPageBesideIt(int $minutes, PaymentStatus $status): void
+    {
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $payment->forceFill(['invoice' => ['money_in' => true] + $payment->invoice, 'status' => $status])->save();
+        Carbon::setTestNow(now()->addMinutes($minutes));
+
+        $again = $this->topUp('50000');
+
+        self::assertSame([CheckoutOutcome::Link, $payment->id, $payment->link], [$again->outcome, $again->payment()->id, $again->payLink()->url]);
+        self::assertCount(1, $this->cubePay->callsTo(CubePayGateway::CREATE), 'no second page to pay on');
+        self::assertSame($status, $payment->refresh()->status);
+    }
+
+    /** @return iterable<string, array{int, PaymentStatus}> */
+    public static function momentsOfAPageWithMoneyIn(): iterable
+    {
+        yield 'with time left' => [5, PaymentStatus::Pending];
+        yield 'a minute before its page closes' => [29, PaymentStatus::Pending];
+        yield 'after its page closed' => [40, PaymentStatus::Pending];
+        yield 'closed, its money found late' => [40, PaymentStatus::Failed];
+    }
+
+    public function testAPaymentWithMoneyInThatSupportCancelledKeepsNoNewPageBack(): void
+    {
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $payment->forceFill(['invoice' => ['money_in' => true] + $payment->invoice, 'status' => PaymentStatus::Cancelled, 'reviewer' => 'support'])->save();
+
+        self::assertNotSame($payment->id, $this->topUp('50000')->payment()->id);
     }
 
     public function testMoneyInThatTheGatewayThenClosesIsHeldForSupportAtOnce(): void

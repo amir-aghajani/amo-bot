@@ -38,13 +38,21 @@ use App\Modules\Payments\Drivers\AqayePardakht\AqayePardakhtGateway;
 use App\Modules\Payments\Drivers\AtlasPay\AtlasPayGateway;
 use App\Modules\Payments\Drivers\BitPayIr\BitPayIrGateway;
 use App\Modules\Payments\Drivers\Bluepal\BluepalGateway;
+use App\Modules\Payments\Drivers\Chain\Bsc\BscChainDriver;
+use App\Modules\Payments\Drivers\Chain\Ton\TonChainDriver;
+use App\Modules\Payments\Drivers\Chain\Tron\TronChainDriver;
+use App\Modules\Payments\Drivers\CoinPayments\CoinPaymentsGateway;
+use App\Modules\Payments\Drivers\CryptoPay\CryptoPayGateway;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
 use App\Modules\Payments\Drivers\NextPay\NextPayGateway;
 use App\Modules\Payments\Drivers\NowPayments\NowPaymentsGateway;
+use App\Modules\Payments\Drivers\OxaPay\OxaPayGateway;
 use App\Modules\Payments\Drivers\PayPing\PayPingGateway;
+use App\Modules\Payments\Drivers\PayStar\PayStarGateway;
 use App\Modules\Payments\Drivers\Rialit\RialitGateway;
 use App\Modules\Payments\Drivers\Rikhtam\RikhtamDriver;
 use App\Modules\Payments\Drivers\Rikhtam\RikhtamGateway;
+use App\Modules\Payments\Drivers\Stars\StarsGateway;
 use App\Modules\Payments\Drivers\Vandar\VandarGateway;
 use App\Modules\Payments\Drivers\Variza\VarizaGateway;
 use App\Modules\Payments\Drivers\Zarinpal\ZarinpalGateway;
@@ -61,6 +69,7 @@ use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
+use App\Modules\Rates\Services\RateUpdater;
 use App\Modules\Referrals\Enums\AlertReason;
 use App\Modules\Referrals\Models\ReferralAlert;
 use App\Modules\Reviews\Models\Review;
@@ -83,6 +92,7 @@ use App\Modules\Support\Enums\TicketChannel;
 use App\Modules\Support\Models\Ticket;
 use App\Modules\Support\Models\TicketMessage;
 use App\Modules\Telegram\Admin\OwnerLinks;
+use App\Modules\Telegram\BotState;
 use App\Modules\Telegram\Keyboard\KeyboardLayouts;
 use App\Modules\Telegram\Models\BotChannel;
 use App\Modules\Telegram\Models\ReportTopic;
@@ -527,6 +537,45 @@ trait Fixtures
     }
 
     /**
+     * A Crypto Pay method (an online gateway for crypto, asked in dollars at the shop's rate), switched on, with the token
+     * FakeCryptoPay knows kept as its form keeps it — encrypted (MethodSettings) —, on the test network when `$testnet`,
+     * its invoices taking every coin unless `$assets`.
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function cryptoPayMethod(string $label = 'کریپتوبات', string $token = FakeCryptoPay::TOKEN, bool $testnet = false, string $assets = '', array $overrides = []): PaymentMethod
+    {
+        return $this->gatewayMethod(CryptoPayGateway::key(), $label, ['testnet' => $testnet, 'token' => $token, 'assets' => $assets], $overrides);
+    }
+
+    /**
+     * An OxaPay method (an online gateway for crypto), switched on, with the merchant's key FakeOxaPay knows kept as its
+     * form keeps it — encrypted (MethodSettings) —, opening test invoices when `$sandbox`. It has no rate of its own: the
+     * shop's dollar is switched on in «نرخ ارز» at `$dollar` Toman (null leaves the rates as they are).
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function oxaPayMethod(string $label = 'OxaPay', string $key = FakeOxaPay::KEY, bool $sandbox = false, ?string $dollar = '100000', array $overrides = []): PaymentMethod
+    {
+        if ($dollar !== null) {
+            $this->service(RateUpdater::class)->configure(['currencies' => ['USD' => ['enabled' => true, 'sources' => ['manual'], 'manual_rate' => $dollar]]]);
+        }
+
+        return $this->gatewayMethod(OxaPayGateway::key(), $label, ['api_key' => $key, 'sandbox' => $sandbox], $overrides);
+    }
+
+    /**
+     * A CoinPayments method (an online gateway for crypto, asked in dollars at the shop's rate), switched on, with the
+     * account FakeCoinPayments knows, its secret kept as its form keeps it — encrypted (MethodSettings).
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function coinPaymentsMethod(string $label = 'CoinPayments', string $clientId = FakeCoinPayments::CLIENT, string $secret = FakeCoinPayments::SECRET, string $instance = 'a', array $overrides = []): PaymentMethod
+    {
+        return $this->gatewayMethod(CoinPaymentsGateway::key(), $label, ['instance' => $instance, 'client_id' => $clientId, 'client_secret' => $secret], $overrides);
+    }
+
+    /**
      * A PayPing method (an online gateway), switched on, with the token FakePayPing knows kept as its form keeps it —
      * encrypted (MethodSettings) —, calling PayPing's server abroad when `$abroad`.
      *
@@ -535,6 +584,75 @@ trait Fixtures
     protected function payPingMethod(string $label = 'پی‌پینگ', string $token = FakePayPing::TOKEN, bool $abroad = false, array $overrides = []): PaymentMethod
     {
         return $this->gatewayMethod(PayPingGateway::key(), $label, ['token' => $token, 'foreign_server' => $abroad], $overrides);
+    }
+
+    /**
+     * A PayStar method (an online gateway), switched on, with the gateway id and the sign key FakePayStar knows kept as its
+     * form keeps them — encrypted (MethodSettings).
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function payStarMethod(string $label = 'پی‌استار', string $gatewayId = FakePayStar::GATEWAY, string $signKey = FakePayStar::SIGN_KEY, array $overrides = []): PaymentMethod
+    {
+        return $this->gatewayMethod(PayStarGateway::key(), $label, ['gateway_id' => $gatewayId, 'sign_key' => $signKey], $overrides);
+    }
+
+    /**
+     * A method paid straight on TRON, switched on: `$coin` sent to the wallet FakeTronGrid knows, read with its key kept as
+     * its form keeps it — encrypted (MethodSettings); '' for none. It has no rate of its own: the coin is switched on in
+     * «نرخ ارز» at `$rate` Toman (null leaves the rates as they are).
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function tronChainMethod(string $label = 'تتر روی ترون', string $address = FakeTronGrid::WALLET, string $coin = 'USDT', string $key = FakeTronGrid::KEY, ?string $rate = '100000', array $overrides = []): PaymentMethod
+    {
+        if ($rate !== null) {
+            $this->service(RateUpdater::class)->configure(['currencies' => [$coin => ['enabled' => true, 'sources' => ['manual'], 'manual_rate' => $rate]]]);
+        }
+
+        return $this->gatewayMethod(TronChainDriver::KEY, $label, ['address' => $address, 'coin' => $coin, 'api_key' => $key], $overrides);
+    }
+
+    /**
+     * A method paid straight on TON, switched on, as tronChainMethod() makes one: `$coin` (USDT, or TON: GRAM) sent to the
+     * wallet FakeToncenter knows.
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function tonChainMethod(string $label = 'تتر روی TON', string $address = FakeToncenter::WALLET, string $coin = 'USDT', string $key = FakeToncenter::KEY, ?string $rate = '100000', array $overrides = []): PaymentMethod
+    {
+        if ($rate !== null) {
+            $this->service(RateUpdater::class)->configure(['currencies' => [$coin => ['enabled' => true, 'sources' => ['manual'], 'manual_rate' => $rate]]]);
+        }
+
+        return $this->gatewayMethod(TonChainDriver::KEY, $label, ['address' => $address, 'coin' => $coin, 'api_key' => $key], $overrides);
+    }
+
+    /**
+     * A method paid straight on BNB Smart Chain, switched on: USDT sent to the wallet FakeBscNodes knows, read from the
+     * owner's own node, its address kept as its form keeps it — encrypted (MethodSettings) —, or from the public ones with
+     * '' for it. It has no rate of its own: USDT is switched on in «نرخ ارز» at 100,000 Toman.
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function bscChainMethod(string $label = 'تتر روی BSC', string $address = FakeBscNodes::WALLET, string $node = FakeBscNodes::NODE, array $overrides = []): PaymentMethod
+    {
+        $this->service(RateUpdater::class)->configure(['currencies' => ['USDT' => ['enabled' => true, 'sources' => ['manual'], 'manual_rate' => '100000']]]);
+
+        return $this->gatewayMethod(BscChainDriver::KEY, $label, ['address' => $address, 'node_url' => $node], $overrides);
+    }
+
+    /**
+     * A Telegram Stars method (an online gateway, the shop's own bot), switched on, a Star counted as `$starUsd` dollars —
+     * at the shop's dollar rate, which the test sets —, the bot being polled: no Stars are asked by one nobody hears.
+     *
+     * @param array<string, mixed> $overrides
+     */
+    protected function starsMethod(string $label = 'ستاره تلگرام', string $starUsd = '0.013', array $overrides = []): PaymentMethod
+    {
+        $this->service(BotState::class)->heartbeat();
+
+        return $this->gatewayMethod(StarsGateway::key(), $label, ['star_usd' => $starUsd], $overrides);
     }
 
     /**

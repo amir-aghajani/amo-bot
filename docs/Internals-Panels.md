@@ -172,6 +172,7 @@ it is sent. A rule changed on one side is changed on the other in the same chang
 | `lib/bot-texts` (a wording's problems, the emoji map) | `TelegramHtml`, `EmojiMap` | `tests/Fixtures/bot-texts.json` |
 | `lib/config-links` (`configFile()`: a config that is a file, its name and its text) | `Providers\Support\ConfigFile` | `lib/config-links.test.ts`, which reads the names of `ConfigFileTest` |
 | `lib/quota` (why a server without a traffic limit is refused one) | The `NO_QUOTA…` texts of `ServerSelector`, `CustomServices`, `SubscriptionActions` and `TestServers` | `lib/quota.test.ts`, against the PHP source |
+| `lib/online-payments` (what is said of an online payment by where its money is) | The bot's payment card (`Telegram\Admin\Sections\Sales\PaymentScreen`), `MoneyPlace`, `ShopReports::HELD_FIRST` | `lib/online-payments.test.ts`, against the PHP source |
 | `lib/settings-search` | The bot's copy, `Panel\Search\PanelSettings` | `pnpm settings:index`, `SettingsParityTest` |
 
 `lib/discount-window`, `lib/purchase-gifts`, `lib/packages`, `lib/subscriptions` and `lib/custom-panel` hold their area's
@@ -324,8 +325,18 @@ What is particular to an area is below; the rest is in the components' own comme
 
 - **The dashboard's attention card counts only what waits on the admin**; «در انتظار مشتری» is listed under it uncounted. A
   server switched off is no one's to see to.
-- **The payments dialog** (`ReviewModal`) words each operation by what the payment paid for, and «بعدی» walks the queue.
-  The figures of a refund are the server's (`refund_amount`, `commission_back`), never worked out here.
+- **The payments dialog** (`ReviewModal`) words each operation by what the payment paid for, and «بعدی» walks the
+  queue. The figures of a refund are the server's (`refund_amount`, `commission_back`), never worked out here. A
+  payment made straight on a blockchain (`coin` not null) has no gateway to name: the dialog says the exact amount, the
+  network, the address and the comment support looks the transfer up by, its `reference` is a hash, and its operations
+  are «استعلام از شبکه» and «ثبت هش تراکنش». `money_in` stands beside the status as «پول رسیده و هنوز نهایی نشده است», or, with
+  `money_short`, «واریزی کمتر از مبلغ پرداخت رسیده است», and an ask then never says the payment is unpaid. `description`
+  comes already worded for where the money is seen; `money_place` names that place, and `money_teller` who answers about
+  it: «درگاه», «شبکه» or «تلگرام» ([Internals: commerce](Internals-Commerce.md#an-online-payment)). `held_transfers` are
+  the transfers a payment on a blockchain is held for — `transaction`, `amount`, `currency`, `at`, and `held_first`, the
+  payment the same transfer held before —, and `named_transactions` the ids named on a payment, shown until it is paid,
+  but for those already shown as such a transfer. These words are in `lib/online-payments`, and the bot's payment card
+  (`PaymentScreen`) has them too: change both.
 - **The subscription dialog** is one component, which the customer page opens too. A service paid as it is used
   (`SubscriptionRow.meter`) shows what it used and spent in place of its quota and end.
 - **A batch move** (`useMoveBatch`) is one request per service, so each one's outcome shows; an old panel that does not

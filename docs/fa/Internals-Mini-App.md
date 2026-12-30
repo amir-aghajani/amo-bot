@@ -37,7 +37,7 @@ resources/panel/
     app.tsx          the routes (APP_ROUTES), the sign-in gate, the shop's look
     app.css          the design tokens, from the user's Telegram theme
     lib/             the Store API client, the query client, the session, the recent sign-in, the checkout's hand-over,
-                     an attempt at an order, and the words of gifts, usage, renewals and prices
+                     an attempt at an order, and the words of gifts, usage, renewals, coins and prices
     telegram/        the typed bridge to Telegram.WebApp: buttons, haptics, theme, fingerprint
     ui/              the app's own kit: Screen, Section and Row, Button, MainAction, Sheet, fields, states, the tab bar,
                      the preview's mark
@@ -101,10 +101,12 @@ resources/panel/
 
 فقط پوشه <code dir="ltr">telegram/</code> به <code dir="ltr">window.Telegram.WebApp</code> دست می‌زند.
 
-- فایل `webapp.ts`: تابع <code dir="ltr">telegram()</code> (خود شیء، تا وقتی صفحه از تلگرام باز شده؛ وگرنه `null`)،
-  <code dir="ltr">supports(version)</code> و <code dir="ltr">when(version, call)</code> که خطای کلاینت را هم می‌گیرد.
-  <code dir="ltr">openLink()</code>، <code dir="ltr">shareToChat()</code>، <code dir="ltr">downloadFile()</code> و
-  <code dir="ltr">confirmBox()</code> روی کلاینت قدیمی از امکان خود مرورگر استفاده می‌کنند.
+- فایل `webapp.ts`: تابع <code dir="ltr">telegram()</code> (خود شیء، تا وقتی صفحه از تلگرام باز شده؛ وگرنه `null`)، <code dir="ltr">supports(version)</code> و
+  <code dir="ltr">when(version, call)</code> که خطای کلاینت را هم می‌گیرد. <code dir="ltr">openLink()</code>، <code dir="ltr">shareToChat()</code>، <code dir="ltr">downloadFile()</code> و <code dir="ltr">confirmBox()</code> روی کلاینت قدیمی از
+  امکان خود مرورگر استفاده می‌کنند. <code dir="ltr">openPayment(url, closed)</code> صفحه درگاه را باز می‌کند: صورتحساب تلگرام (پرداخت با ستاره) را در
+  صفحه پرداخت خود تلگرام روی مینی‌اپ (`openInvoice`، از 6.1)، و هر آدرس دیگر، یا صورتحسابی را که کلاینت چنین صفحه‌ای برایش ندارد،
+  مثل <code dir="ltr">openLink()</code>. با بسته شدن آن صفحه `closed` صدا زده می‌شود و همان وقت از فروشگاه پرسیده می‌شود: نتیجه‌ای که آن صفحه می‌گوید فقط
+  حرف دستگاه است.
 - فایل `buttons.ts`: هوک <code dir="ltr">useBackButton(onBack)</code> دکمه بازگشت تلگرام را در یک پشته نگه می‌دارد و handler
   آخرین نفر را صدا می‌زند، پس `Sheet` روی یک `Screen` پیش از خود صفحه بسته می‌شود. <code dir="ltr">useMainButton()</code> تا وقتی
   sheetی باز است کنار می‌رود.
@@ -139,6 +141,8 @@ resources/panel/
 - فایل `checkout.ts`: جواب درخواست سفارش (کارت یا صفحه درگاه) در حافظه همان تب می‌ماند و به <code dir="ltr">/pay/:orderId</code>
   می‌رسد، تا با برگشتن یا بارگذاری دوباره باز هم دیده شود.
 - فایل `hold.ts`: دکمه‌ای که `429` گرفته تا تمام شدن `Retry-After` بسته می‌ماند. فایل `back.ts`: دکمه بازگشت به کجا می‌رود.
+- فایل `coin.ts`: پرداخت مستقیم روی بلاکچین چه می‌گوید، و سفارش منتظر کدام پرداخت است. فایل `terms.ts`: جمله‌ای که کنار دکمه
+  پرداخت با ستاره می‌آید، همان جمله `StarsGateway::TERMS` در PHP.
 
 ## یک تلاش و کلیدش
 
@@ -210,8 +214,29 @@ resources/panel/
 - **فاکتوری که به شکل تصویر نگه داشته می‌شود** روی canvas کشیده و به شکل PNG نشان داده می‌شود تا کاربر نگهش دارد و ذخیره کند؛
   دانلود خود تلگرام فقط آدرس https را می‌پذیرد.
 
-دو صفحه هم تله خودشان را دارند:
+سه صفحه هم تله خودشان را دارند:
 
+- **پرداخت** (<code dir="ltr">/pay/:orderId</code>) پرداختی را نشان می‌دهد که سفارش منتظرش است، که همیشه تازه‌ترینش نیست (<code dir="ltr">awaitedOn()</code> در `lib/coin.ts`):
+  روی سفارش باز، اول آن که برای پشتیبانی نگه داشته شده، بعد آن که پولی برایش رسیده، و بعد تازه‌ترین؛ روی سفارش لغوشده، پرداختی که
+  نگه داشته شده یا پولی برایش رسیده، و آن‌قدر دوباره خوانده می‌شود تا تسویه شود یا پولش به کیف پول برود. با `money_in` چیزی برای
+  پرداخت دوباره پیشنهاد نمی‌شود: صفحه درگاه تا وقتی پاسخ هنوز `link` آن را می‌دهد، یعنی جایی که بقیه مبلغ را می‌شود همان‌جا پرداخت
+  کرد، با یک دکمه در دسترس می‌ماند، بدون کارت و مبلغ کاملش. متنش را <code dir="ltr">moneyInWords()</code> می‌دهد:
+  واریزی که روی بلاکچین هنوز نهایی نیست، یا با `money_short` نهایی و کمتر از مبلغ است: هشداری با دکمه پشتیبانی، بالای آنچه باید دوباره فرستاده شود، تا
+  وقتی پاسخ `link` را می‌دهد (کل مبلغ، نه باقی آن). بررسی ناموفق هیچ‌کدام را عوض نمی‌کند و همین را می‌گوید (<code dir="ltr">checkFailed()</code>)؛
+  صفحه‌ای هم که واریز کمتر را دیده، واریز بعدی را واریز تازه می‌نامد (`seenShort`). در پرداخت با ستاره از تلگرام حرف می‌زند، نه درگاه (<code dir="ltr">payPlace()</code>). پیش از صفحه درگاه به
+  کاربر می‌گوید اگر آن صفحه او را برمی‌گرداند، آن را نبندد (<code dir="ltr">comeBack()</code>)؛ API نمی‌گوید کدام درگاه‌ها برمی‌گردانند. پرداخت مستقیم روی بلاکچین (`link.coin`) به جای صفحه نشان می‌دهد چه
+  باید فرستاد (`parts/coin.tsx`)، و تا وقتی `takes_transaction` برقرار است هش واریز را می‌گیرد، بعد از پایان وقت خودش و سفارشش هم:
+  <code dir="ltr">lateHashOf()</code> پرداختی از سفارش لغوشده است که هنوز هش می‌گیرد، برای صفحه پرداخت (`Closed`) و فاکتورش.
+  برگشتن به مینی‌اپ نتیجه را می‌پرسد، برای رمزارز بی‌صدا، چون کاربر برای کپی هر مقدار به کیف پول می‌رود و برمی‌گردد؛ و نتیجه هر
+  پرسش تا وقتی گفته می‌شود که پرداخت همان جایی باشد که آن موقع بود (<code dir="ltr">stillSaid()</code>).
+  - **آنچه درباره هش گفته شده** (`Said.hash`) می‌گوید آن هش کجاست: `on` یعنی روی پرداخت، `kept` یعنی روی پرداخت تا وقتی شبکه جواب
+    نمی‌دهد، `unsure` یعنی معلوم نیست، و `dropped` یعنی حتما روی آن نیست. رد شدن هش از facts خود خطا خوانده می‌شود، نه از متنش
+    (<code dir="ltr">hashFailed()</code>): `kept` در پاسخ یعنی خبر است و فرم بسته می‌شود؛ `unsent` (در `lib/api.ts`: مرورگر وقت فرستادن
+    درخواست آفلاین بود) یعنی چیزی از دستگاه بیرون نرفته.
+  - **آخرین حرف درباره هشی که روی پرداخت است، یا شاید باشد،** `given` است: هر چه رویش گفته شود، مثل بررسی‌ای که چیزی پیدا نکرد
+    (<code dir="ltr">afterCheck()</code>) یا ناموفق شد، و بسته شدن پرداخت بدون هیچ پولی (<code dir="ltr">carried()</code>)، آن را پاک نمی‌کند. «انصراف» تلاشی را که چیزی
+    نگه نداشته فراموش می‌کند و آنچه را پیش از آن `given` بود برمی‌گرداند (<code dir="ltr">givenUp()</code>). به کسی که هش داده، و تا وقتی فرم هش باز است،
+    پرداخت دوباره پیشنهاد نمی‌شود (<code dir="ltr">mayPayAgain()</code>).
 - **کانفیگ‌های داخل لینک** (`LinkConfigs`) فقط با زدن کاربر خوانده می‌شوند و query آن‌ها از قاعده `query.ts` بیرون است: هر
   خواندن از پنل می‌پرسد و از ۱۰ بار در دقیقه کاربر کم می‌کند. پس خودش دوباره امتحان نمی‌شود، با برگشتن به مینی‌اپ دوباره خوانده
   نمی‌شود و با بسته شدن صفحه فراموش می‌شود. فهرست با هر «تغییر لینک» که تمام شود بسته می‌شود، حتی ناموفق (شاید انجام شده باشد)، و

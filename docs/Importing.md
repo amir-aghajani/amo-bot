@@ -587,10 +587,15 @@ Only with «روش‌های پرداخت», in three stages after the cards: the
   review names the IPN secret as missing, and you add the method in «روش‌های پرداخت». It comes without a rate of its own
   (`0`: the dollar's rate in «نرخ ارز», [NOWPayments](Payment-Methods.md#nowpayments)): switch «دلار آمریکا» on before
   the method.
-- **A gateway the shop has no driver for** is named under what stays behind: either bot's Plisio; MirzaBot's Tetra98, its
-  rial gateway (melorinabeauty), direct TRX payments and Telegram Stars; Faoxima's Tronado, TonPay, Tetraminator, BluPal
-  (`blupal.net`, another service than the shop's Bluepal), TRX deposits and Telegram Stars; either bot's «ریالی بدون
-  تایید», a rial gateway nothing verifies.
+- **A gateway the shop has no driver for** is named under what stays behind: either bot's Plisio; MirzaBot's Tetra98,
+  its rial gateway (melorinabeauty) and direct TRX payments; Faoxima's Tronado, TonPay, Tetraminator, BluPal
+  (`blupal.net`, another service than the shop's Bluepal), and TRX deposits; either bot's «ریالی بدون تایید», a rial
+  gateway nothing verifies.
+- **Telegram Stars** are named there too: the shop has the method, but its settings do not come. Add it yourself in
+  «روش‌های پرداخت» ([Telegram Stars](Payment-Methods.md#telegram-stars)).
+- **TRX sent straight to a wallet** (MirzaBot's direct TRX payments, Faoxima's TRX deposits) does not come either. The
+  shop has a method of its own for it, with other rules: add it yourself, with your address
+  ([TRON](Payment-Methods.md#tron)).
 - **Card to card**: the method the cards stage made ([bank cards](#bank-cards)) takes the other bot's least and most
   amounts and its help in words («توضیحات برای مشتری»), each where it has none; the shop's own card method is left as it
   is. A help in a picture or video, or longer than 1000 characters, stays behind, and so does an automatic approval of

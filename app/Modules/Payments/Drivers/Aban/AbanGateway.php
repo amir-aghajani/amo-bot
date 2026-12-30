@@ -4,32 +4,35 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Drivers\Aban;
 
-use App\Modules\Payments\Contracts\OnlineGateway;
+use App\Modules\Payments\Contracts\TakesRest;
 use App\Modules\Payments\Drivers\GatewayHttp;
 use App\Modules\Payments\Drivers\OnlinePage;
 use App\Modules\Payments\DTO\OnlineInvoice;
 use App\Modules\Payments\DTO\OnlineRequest;
 use App\Modules\Payments\DTO\OnlineVerdict;
 use App\Modules\Payments\DTO\PaymentInitiation;
+use App\Modules\Payments\Enums\UnverifiedHold;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
 use App\Support\Money;
 use GuzzleHttp\ClientInterface;
 
 /**
- * An AbanGateway method's gateway, on its API (v1, the merchant's key as a Bearer token): an invoice is opened in Rial for
- * 30 minutes, and the customer pays its page — a sum of its own, a few Rial more than asked (`payable_rial`), by which
- * the bank's text is matched to it; the order is paid and credited at its own price. Aban calls the shop back at the
- * invoice's `callback_url` and sends the customer's browser to its `return_url` — the shop's callback address, both,
- * when it is https: only a reason to ask, so its webhook's signature is not needed. What came of it is asked of the
- * invoice (paid, pending — or paid in part, money in: a sum above a card's daily ceiling being split —, expired,
- * cancelled), and a paid one is claimed by verify, which says yes once (409 after: paid all the same) — held for support
- * when its order or amount is not the payment's. Its details kept on the payment (`payments.invoice`): the invoice's id,
- * the shop's reference for it, the Rial asked and to pay, whether it is Aban's test mode (an invoice the other mode's key
- * cannot see), and the card to show in the bot when the merchant wants it and the sum is one transfer's. The invoice's
- * id is the payment's reference.
+ * An AbanGateway method's gateway, on its API (v1, the merchant's key as a Bearer token): an invoice is opened in Rial
+ * for 30 minutes, and the customer pays its page — a sum of its own, a few Rial more than asked (`payable_rial`), by
+ * which the bank's text is matched to it; the order is paid and credited at its own price. Aban calls the shop back at
+ * the invoice's `callback_url` and sends the customer's browser to its `return_url` — the shop's callback address,
+ * both, when it is https: only a reason to ask, so its webhook's signature is not needed. What came of it is asked of
+ * the invoice (paid, pending — or paid in part, money in: a sum above a card's daily ceiling being split, the later end
+ * Aban gives it for the rest its page's too (awaitingRest()) —, expired, cancelled), and a paid one is claimed by
+ * verify, which says yes once (409 after: paid all the same) — held for support when its order or amount is not the
+ * payment's, or when verify calls it expired; one it does not verify has money in all the same
+ * (OnlinePage::confirming()). Its details kept on the payment (`payments.invoice`): the invoice's id, the shop's
+ * reference for it, the Rial asked and to pay, whether it is Aban's test mode (an invoice the other mode's key cannot
+ * see), and the card to show in the bot when the merchant wants it and the sum is one transfer's. The invoice's id is
+ * the payment's reference.
  */
-final class AbanGateway implements OnlineGateway
+final class AbanGateway implements TakesRest
 {
     use OnlinePage;
 
@@ -40,6 +43,12 @@ final class AbanGateway implements OnlineGateway
 
     /** Minutes an invoice takes money: Aban's own default is the merchant's setting there, maybe a day's. */
     public const PAGE_MINUTES = 30;
+
+    /**
+     * The most hours ahead the end of an invoice paid in part may lie — a card's ceiling is a day's, so the rest may wait
+     * for the next —: one further is a misread moment, by which the payment would never be left to support.
+     */
+    public const REST_MOST_HOURS = 48;
 
     /**
      * The most Toman the card is shown in the bot for: the shop's own bound, well below a card's daily ceiling (about 15
@@ -129,18 +138,52 @@ final class AbanGateway implements OnlineGateway
         }
 
         return match ($answer['status'] ?? null) {
-            'paid' => $this->claim($payment, $id, $answer),
+            'paid' => self::confirming(fn(): OnlineVerdict => $this->claim($payment, $id, $answer)),
             'pending' => OnlineVerdict::waiting(),
             // Paid in part: a sum above a card's ceiling, in parts, whose time Aban lengthens for the rest.
-            'partially_paid' => OnlineVerdict::waiting(moneyIn: true),
+            'partially_paid' => self::awaitingRest($payment, self::end($answer['expires_at'] ?? null)),
             'expired', 'cancelled' => OnlineVerdict::closed(),
             default => throw new GatewayUnavailableException(self::refusal("said invoice {$id} is in a state the shop does not know", $status, $answer)),
         };
     }
 
     /**
+     * Paid in part: money in, the rest to be paid on the same page. The end Aban gives the invoice (`$end`), when later
+     * than the page's, becomes the page's (openUntil()), so the customer is led back to that page, and the shop asks at its
+     * pace, as long as Aban takes the rest on it; null leaves it as it is.
+     */
+    private static function awaitingRest(Payment $payment, ?\DateTimeImmutable $end): OnlineVerdict
+    {
+        if ($end !== null) {
+            self::openUntil($payment, $end);
+        }
+
+        return OnlineVerdict::waiting(moneyIn: true);
+    }
+
+    /**
+     * The end Aban says an invoice has (`expires_at`) while it lies ahead within REST_MOST_HOURS; null for none, one past
+     * or too far ahead, or one not to be read.
+     */
+    private static function end(mixed $expires): ?\DateTimeImmutable
+    {
+        if (!is_string($expires) || $expires === '') {
+            return null;
+        }
+        try {
+            $at = (new \DateTimeImmutable($expires))->setTimezone(new \DateTimeZone('UTC'));
+        } catch (\Exception) {
+            // Not a moment it can be read as: none.
+            return null;
+        }
+
+        return $at > now()->toDateTimeImmutable() && $at <= now()->addHours(self::REST_MOST_HOURS)->toDateTimeImmutable() ? $at : null;
+    }
+
+    /**
      * A paid invoice claimed by verify, once its order and amount are the payment's: yes now (200), or claimed before
-     * (409 already_verified) — both paid. Not paid after all (402) waits; expired (410) is closed.
+     * (409 already_verified) — both paid. Not paid yet, says verify (402), waits with the money the invoice says is in;
+     * expired, says verify (410), is held: the money went to the merchant's own card, which nothing brings back.
      *
      * @param array<string, mixed> $invoice What Aban said of it
      */
@@ -157,9 +200,9 @@ final class AbanGateway implements OnlineGateway
 
         return match (true) {
             $status === 409 && self::errorCode($answer) === 'already_verified' => OnlineVerdict::paid($id),
-            $status === 402 && self::errorCode($answer) === 'not_yet_paid' => OnlineVerdict::waiting(),
+            $status === 402 && self::errorCode($answer) === 'not_yet_paid' => OnlineVerdict::waiting(moneyIn: true),
             // Only in Aban's own words: the invoice was just said to be paid.
-            $status === 410 && self::errorCode($answer) !== null => OnlineVerdict::closed(),
+            $status === 410 && self::errorCode($answer) !== null => throw new GatewayUnavailableException(self::refusal("said invoice {$id} was paid, and would not verify it", $status, $answer), held: true, unverified: UnverifiedHold::Unknown),
             default => throw new GatewayUnavailableException(self::refusal("would not verify invoice {$id} it said was paid", $status, $answer)),
         };
     }

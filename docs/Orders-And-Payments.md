@@ -71,7 +71,19 @@ shows:
   reference of the paid transaction, where it gives one;
 - while it waits, until when its page takes money («مهلت پرداخت در درگاه»);
 - when the gateway was last asked («آخرین استعلام»);
-- when it is [held for support](#a-payment-held-for-support), that it is and why.
+- while money is in on it that is not settled yet, «پول رسیده و هنوز نهایی نشده است» beside its status: nothing is yours
+  to do, the shop goes on asking. «واریزی کمتر از مبلغ پرداخت رسیده است» there, for a transfer to your own wallet on
+  TON, is not one to wait for: it completes nothing, and only the whole sum sent again does;
+- until it is paid, the transactions named on it by its customer's return, by the customer or by you («شماره تراکنش
+  ثبت‌شده»; «هش ثبت‌شده» for a payment to your own wallet);
+- when it is [held for support](#a-payment-held-for-support), that it is and why — and, to your own wallet, each transfer
+  it is held for («آنچه رسیده است»): how much came, when, its hash, and whether another payment was held for the same one
+  first.
+
+A payment made [straight to your own wallet](Payment-Methods.md#straight-to-your-own-wallet) has no gateway, so it shows
+what the customer was asked to send in place of an id there: «مقدار دقیق», «شبکه», «آدرس» and, on TON, «کامنت»; its
+deadline is «مهلت پرداخت», and once paid «هش تراکنش» is the transfer's hash. Look a transfer up by these in your wallet
+or in the network's explorer.
 
 Then what may be done with it now:
 
@@ -80,10 +92,11 @@ Then what may be done with it now:
 | «تایید و تحویل» («… شارژ کیف پول», «… افزودن حجم», «… افزودن زمان», «… افزودن کاربر») | A card payment not paid yet, its order still open — with a receipt, or without one («تایید دستی و …») | **At one press.** The order is paid and delivered at once: the service made or renewed, its extra traffic, time or devices added, the wallet charged, or the agent's traffic added. The order's other attempts to pay are cancelled — but not a receipt waiting for review, which stays yours to reject. A referrer's commission is paid, and the customer gets their service or word of it |
 | «پیوست واریز ریختم» | What «تایید و تحویل» is offered for, while the shop's Rikhtam is connected ([Payment methods](Payment-Methods.md#through-rikhtam)) — the shop's admins: a receipt waiting for review | Lists the deposits Rikhtam holds that no payment took (the last 20 days, closest sum first; one short of the order's own price marked «کمتر از مبلغ سفارش», never picked); the one picked («پیوست و تایید») is attached to this payment at Rikhtam, which sends it back, and the payment is approved as by «تایید و تحویل» — when the deposit covers the order's own price. The toast gives Rikhtam's word and its fee. Asks for a recent sign-in, as an approval does |
 | «رد کردن» | A receipt waiting for review | Asks for a reason the customer reads («دلیل رد کردن»). The payment fails; the order stays open for them to pay again |
-| «لغو پرداخت» | Any payment not paid — and an online payment [held after its order closed](#a-payment-held-for-support), nobody's word on it yet | Asks for an optional note. Cancels this payment and — unless something else paid it — its order, with every other attempt to pay it; the customer is told when the order was cancelled. **But while another payment of the order may be the money** — a receipt waiting for review, or a card payment taken in [support's private chat](Bot-Settings.md#card-to-card-payments) —, this payment is cancelled alone: the order and that payment stay for you to decide, and the customer is told nothing. On an online payment [held after its order closed](#a-payment-held-for-support), it cancels nothing: it records that you settled it |
+| «لغو پرداخت» | Any payment not paid — and an online payment [held after its order closed](#a-payment-held-for-support), nobody's word on it yet | Asks for an optional note. Cancels this payment and — unless something else paid it — its order, with every other attempt to pay it; the customer is told when the order was cancelled. **But while another payment of the order may be the money** — a receipt waiting for review, or a card payment taken in [support's private chat](Bot-Settings.md#card-to-card-payments) —, this payment is cancelled alone: the order and that payment stay for you to decide, and the customer is told nothing. Of a payment [held for support](#a-payment-held-for-support) it first says to look it up, and to give the customer their due by hand before you cancel, if the money is with you and theirs. On one held after its order closed, it cancels nothing: it records that you settled it |
 | «یادآوری به مشتری» | A card payment waiting for its receipt, or rejected, its order open | At one press: a reminder with «ارسال رسید» and «پرداخت دوباره» (a rejected one: «پرداخت دوباره» alone; one taken in support's private chat, shown no card: the way there instead of «ارسال رسید»; «پرداخت دوباره» opens the order's checkout, with its discount code while it holds), and until when it may be paid while that is within a day. A reminder is news of the order: its idle time — what «مهلت سفارش پرداخت‌نشده» counts — starts again from it. The toast says whether it reached them |
-| «استعلام از درگاه» | An online payment opened on its gateway and not paid — waiting, its page closed, or cancelled —, never one [held for support](#a-payment-held-for-support) | At one press: [asks the gateway](#asking-the-gateway) what came of it |
+| «استعلام از درگاه» («استعلام از شبکه» for a payment to your own wallet, «استعلام از تلگرام» for one in Telegram Stars) | An online payment opened on its gateway and not paid — waiting, its page closed, or cancelled —, never one [held for support](#a-payment-held-for-support) | At one press: [asks the gateway](#asking-the-gateway) what came of it |
 | «ثبت شماره تراکنش» | What «استعلام از درگاه» is offered for, on BitPay.ir | Asks for the transaction id the gateway's panel shows for this payment, and [asks the gateway](#asking-the-gateway) with it |
+| «ثبت هش تراکنش» | What «استعلام از شبکه» is offered for: a payment made straight to your own wallet | Asks for the hash of the customer's transfer, or a link to it, and [looks it up on the network](#giving-a-transactions-hash) |
 | «تلاش دوباره برای تحویل» | A paid payment whose order's delivery failed or stalled ([Orders](#orders)) | At one press: the delivery again |
 | «بازپرداخت به کیف پول» («بازپرداخت شارژ» for a top-up) | A paid payment whose order is not being delivered right now — never one [gone to the wallet](#money-that-came-after-its-order-closed), nor [a renewal not delivered](#a-renewal-not-delivered) | Asks first, with an optional note: [refunds](#refunds) |
 
@@ -135,22 +148,48 @@ gateway's answer moves the payment. The toast says which it was:
 
 - **paid** — it settles as an approval does: the order delivered, the customer told once. Its order closed meanwhile, the
   money goes [into the wallet](#money-that-came-after-its-order-closed);
-- **still waiting** — nothing changes;
+- **still waiting** — nothing changes. With money in that is not settled yet it says so: «به درگاه رسیده است ولی هنوز
+  نهایی نیست», or «در شبکه پیدا شد ولی هنوز نهایی نیست». With less than the sum in, on TON, it says «کل مبلغ را نگرفته
+  است»: transfers are not added up, so unless the customer sends the whole sum at once in time, it is held for you;
 - **its page closed unpaid** — it fails («مهلت پرداخت در درگاه تمام شد»);
 - **an answer that does not fit the payment** — another order or amount — [holds it](#a-payment-held-for-support);
-- **no answer** — nothing changes: «درگاه پرداخت الان جواب نمی‌دهد و چیزی تغییر نکرد؛ …»;
+- **no answer** — nothing changes: «درگاه پرداخت الان جواب نمی‌دهد و چیزی تغییر نکرد؛ …», or for a payment to your own
+  wallet «نتیجه این پرداخت الان از شبکه گرفته نشد و چیزی تغییر نکرد؛ …»;
 - **not asked at all** — «از درگاه پرسیده نشد: …», never that nothing was paid. BitPay.ir answers only with the transaction
   id the customer's return names, and no return came: use «ثبت شماره تراکنش».
 
-**«ثبت شماره تراکنش»** ([BitPay.ir](Payment-Methods.md#bitpayir)): find the payment in the gateway's panel by its invoice
-number, which is the payment's number in the shop, and type its transaction id. Once paid, the payment names who gave the
-id. When the gateway is out of reach the id stays on the payment, and the shop asks with it again by itself; the message
-says so, or that it could not be kept, for you to enter it again later. A payment keeps its newest five ids.
+**«ثبت شماره تراکنش»** ([BitPay.ir](Payment-Methods.md#bitpayir)): find the payment in the gateway's panel by its
+invoice number, which is the payment's number in the shop, and type its transaction id. Once paid, the payment names who
+gave the id. When the gateway is out of reach the id stays on the payment, and the shop asks with it again by itself
+until the gateway answers, for 24 hours at most; the message says so, or that it could not be kept, for you to enter it
+again later. A payment keeps its newest five ids.
 
 **The merchant code or key changed since the payment was opened** ([Zarinpal](Payment-Methods.md#zarinpal),
 [Zibal](Payment-Methods.md#zibal), and BitPay.ir once an id is kept): the shop does not ask with the new one, and says «این پرداخت با کد مرچنت یا کلید قبلی درگاه باز شده است …». Put
 the old code or key back in the payment method and ask again, or look the payment up in the gateway's panel under it.
 
+### Giving a transaction's hash
+
+A customer paid [straight to your wallet](Payment-Methods.md#straight-to-your-own-wallet), and the shop did not find the
+transfer by itself: an exchange took its fee off the amount, say, or it came after the two days the shop looks. They can
+give the transfer's hash themselves, in the bot or the mini app. When they send it to you instead, open the payment on
+«پرداخت‌ها», press «ثبت هش تراکنش» and paste the hash, or a link to it in an explorer; in the bot, «ثبت هش تراکنش» on
+the payment asks for it.
+
+- **The transfer is exactly this payment's**: it is paid. The order is delivered, or, once it closed, the money goes to
+  the customer's wallet in the shop. The payment names who gave the hash.
+- **Its amount is another, it came after the amount was kept for this payment, or it was sent [long after the payment's
+  time](Payment-Methods.md#money-that-comes-late) and is worth less than the sum now**: the payment is [held for
+  support](#a-payment-held-for-support), as a rule at that moment, and takes no other check and no other hash. So give
+  only a hash you are sure of.
+- **Nothing that fits it**: «هنوز در شبکه پیدا نشده است», or «در شبکه پیدا نشد و مهلت آن تمام شده است». The hash stays
+  on the payment, and the shop looks again with it for 24 hours.
+- **The network did not answer**: the message says whether the hash stayed. Should the network give no answer in those
+  24 hours, the payment is held for you, still waiting or closed. If «پرسیدن پس از بسته شدن صفحه» is set above 24 hours,
+  the hold waits until those hours end.
+- **It is no hash**: refused, with what a hash looks like.
+
+**A hash shows that a transfer was made, not who made it**: anyone can see every transfer to your address.
 ### Receipts
 
 A card transfer's receipt is a picture the customer sends in the bot after the card's message — or uploads on the shop's
@@ -202,7 +241,8 @@ A payment by a method that asks in another currency ([Payment methods](Payment-M
 — NOWPayments' dollars — is the order's Toman, as every payment is, and keeps beside it what was asked. Its dialog shows:
 
 - **«مبلغ ارزی»** — the sum asked, «5.00 USD», and under it the rate it was asked at, «به نرخ هر USD ۱۰۰٬۰۰۰ تومان»;
-- **«ارزش»** — what that came to in Toman: the sum at that rate, never more than the order's Toman.
+- **«ارزش»** — what that came to in Toman: the sum at that rate, never more than the order's Toman. Of a payment [held for
+  support](#a-payment-held-for-support) it is «ارزش هنگام باز شدن»: what came may be worth another sum today.
 
 **The worth is what the money was.** A refund gives it back, a late payment and a renewal not delivered put it in the
 wallet, a top-up credits it, and cashback, a referrer's commission and the money back with a service's delete count
@@ -271,9 +311,11 @@ An online payment the shop would not settle on its gateway's word is held for yo
 ([Payment methods](Payment-Methods.md#a-payment-held-for-you)):
 
 - the gateway confirmed it for another order or amount, accepted too little (AtlasPay), or would not verify what was paid;
-- the gateway said money had come in on it, then closed it or gave it back — held at once —, or kept it unsettled for 48
-  hours (by default, [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule));
-- the gateway named payments or transactions the shop could never get an answer about;
+- the gateway said it was paid, or that money had come in on it, then closed it or gave it back — held at once —, or left
+  it unsettled for 48 hours (by default, [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule));
+- the gateway, or a customer's return, named payments or transactions the shop could never get an answer about;
+- a transfer came to [your own wallet](Payment-Methods.md#what-is-held-for-you) that does not fit the payment, or that was
+  sent long after its time and is worth less by now, or its network never answered about a hash;
 - the shop could not ask about it: its merchant code or key was changed since, or its gateway is not installed.
 
 What being held means:
@@ -286,16 +328,35 @@ What being held means:
   confirmed it**:
   - «درگاه این پرداخت را با سفارش یا مبلغ دیگری تایید کرد؛ …»: the money came;
   - «درگاه این پرداخت را تایید نکرد و پولش را به مشتری برمی‌گرداند؛ …»: it goes back to the payer, and nothing is owed;
-  - anything else: do not count on the money until you see it in the gateway's panel.
-- Nothing asks its gateway about it any more: «استعلام از درگاه» and «ثبت شماره تراکنش» are not offered.
+  - «واریزی با هشی که برای این پرداخت ثبت شده به کیف پول فروشگاه رسیده است، …» (your own wallet): the coin is in your
+    wallet, and nobody knows whose it is (below);
+  - «واریزی که برای این پرداخت پیدا شد با مبلغ یا زمان آن جور نیست؛ …» (your own wallet, on TON): a transfer with this
+    payment's own comment came, short;
+  - «واریز این پرداخت پس از پایان مهلت آن فرستاده شده و …» (your own wallet): the payment's own transfer came late, and the
+    customer is owed [what it is worth today](Payment-Methods.md#money-that-comes-late), not the payment's sum;
+  - anything else: do not count on the money until you see it in the gateway's panel — for Telegram Stars in the bot's
+    Star transactions in Telegram, for your own wallet in the wallet. The note says which.
+- Nothing asks its gateway about it any more: «استعلام از درگاه», «ثبت شماره تراکنش» and «ثبت هش تراکنش» are not
+  offered.
 - While it still waits — pending, or failed with its page —, its order does not expire and the customer cannot pay it
-  another way: they are told to message support.
+  another way: they are told to message support. When the shop holds it by itself, they get a message saying so.
 
 What to do: look at the payment at its gateway (its «شناسه در درگاه») and settle it with the customer — what they paid,
-what they are owed. Then press «لغو پرداخت», the one operation a held payment offers: it cancels the order too, unless
-something else paid it. Cancelled, the payment holds nothing more: the customer's check answers as for any closed page.
-Give the customer what is theirs by hand: an order you make for them ([below](#orders-support-makes)), or their wallet
-([Customers](Customers.md#the-wallet)).
+what they are owed. Give the customer what is theirs by hand: an order you make for them ([below](#orders-support-makes)),
+or their wallet ([Customers](Customers.md#the-wallet)). Then press «لغو پرداخت», the one operation a held payment offers,
+which asks about this first: it cancels the order too, unless something else paid it. Cancelled, the payment holds nothing
+more: the customer's check answers as for any closed page.
+
+**A transfer to your own wallet that nobody's amount fits.** The report in «خطاها» says what was asked and what came («📦
+آنچه رسیده است»), when, and its hash; the payment's dialog and the bot show it too. Before you give anything:
+
+1. Compare the two amounts. Less by about an exchange's fee is the usual case.
+2. Ask the customer for proof that they sent it: their wallet's or exchange's page of that transfer, with the hash and
+   the time.
+3. See whether the report says «⛔️ همین واریز پیش‌تر پرداخت #… را هم نگه داشته است …»: the same transfer was named on
+   another payment too. Give it once, to the one who made it. The other payment may be in an agent's shop that uses the
+   same wallet.
+4. Then settle it as above — or, if it is not theirs, give nothing —, and press «لغو پرداخت».
 
 **Held after its order closed.** A payment may be held whose order had closed already — dropped unpaid in time, or paid
 another way. It is «لغوشده» and marked held, listed under «نگه داشته شده» and counted on the dashboard until you decide it.
@@ -306,8 +367,17 @@ another way. It is «لغوشده» and marked held, listed under «نگه دا�
    tells nobody. Your name and your note go on the payment — the customer sees the note beside it on their account —, and
    it leaves the held list.
 
-The customer is told that their payment reached support's review — but not when the gateway gives the money back, nor for
-one under an old code or key, since most never paid that page.
+The customer is told by a message when money came in, or when a transaction or a hash was named on the payment. Its words
+say what the shop knows: that support has the payment, that the shop could not confirm it by itself — as for a transfer
+that may be a stranger's —, or that the gateway gives the money back. Otherwise they learn of it when they ask: when the
+gateway gives the money back and no transaction was named, and for one under an old code or key, since most never paid
+that page.
+
+**Back in the list.** A payment you cancelled may be held after that: its gateway having said since that money came, or —
+one held before too — a transfer of its own having come to your own wallet. It is then listed under «نگه داشته شده» again:
+what it is held for is new, and of the second its card says so. Settle it as above, and press «لغو پرداخت» once more. A
+payment at a gateway that was held before you cancelled it does not come back ([Payment
+methods](Payment-Methods.md#a-payment-held-for-you)).
 
 ## Orders
 
@@ -640,14 +710,20 @@ How often each of these runs, and the hours below, are the defaults: you set the
 - **Receipts approved by themselves** — a card's review window
   ([Payment methods](Payment-Methods.md#approving-receipts-by-themselves)).
 - **Online payments asked about** — a payment on an online gateway that is not paid yet (failed with its page, or
-  cancelled with its order, too) is asked about every few minutes while its page is open — for NextPay, PayPing and
-  Vandar, until the time they give the shop to verify it has passed too —, and every quarter of an hour for two hours
-  after, should its callback (or webhook) never come. Variza is not asked: its webhook's word is read instead, and
-  BitPay.ir only with what the customer's return named (or the transaction id support gives). A
-  payment still waiting after that is given up on — unless its gateway said money came in on it: that one is asked
-  about until 48 hours after its page closed, then held for you — at once, should the gateway close it before. A held
-  payment is asked about no more
-  ([Payment methods](Payment-Methods.md#every-online-gateway)).
+  cancelled with its order, too) is asked about every few minutes while its page is open — for NextPay, PayPing, PayStar
+  and Vandar, until the time they give the shop to verify it has passed too —, and every quarter of an hour for two
+  hours after, should its callback (or webhook) never come. Variza is not asked: its webhook's word is read instead, and
+  BitPay.ir only with what the customer's return named (or the transaction id support gives). A payment still waiting
+  after that is given up on — unless its gateway said money came in on it: that one is asked about until 48 hours after
+  its page closed, then held for you — at once, should the gateway close it before. A held payment is asked about no
+  more ([Payment methods](Payment-Methods.md#every-online-gateway)).
+- **Transactions named on a payment** — by a customer's return, by its gateway's webhook (Crypto Pay, NOWPayments,
+  Telegram Stars) or by you — are asked about until the gateway answers, 24 hours from the last one at most, and a
+  transfer's hash for all of those 24 hours, whatever became of the order. This does not keep the order open: money
+  found once it closed goes to the wallet.
+- **Late transfers to your own wallet** are looked for until 48 hours after a payment's time ended, about every
+  quarter of an hour even if «فاصله پرسیدن، صفحه بسته» is set longer. One sent long after that time pays only while it is
+  still worth the sum, and is held for you otherwise ([Payment methods](Payment-Methods.md#money-that-comes-late)).
 
 ### Unpaid orders expire
 
@@ -663,8 +739,9 @@ mini app's pay screen say until when it may be paid.
   [support's private chat](Bot-Settings.md#card-to-card-payments);
 - one a bank deposit was held for, its customer on the method's
   [block list](Payment-Methods.md#who-may-use-a-method);
-- one whose online gateway's page is open, or closed while the shop still asks the gateway about it (two hours by default,
-  «پرسیدن پس از بسته شدن صفحه»; NextPay, PayPing and Vandar have the time they give to verify a payment first);
+- one whose online gateway's page is open, or closed while the shop still asks the gateway about it (two hours by
+  default, «پرسیدن پس از بسته شدن صفحه»; NextPay, PayPing, PayStar and Vandar have the time they give to verify a
+  payment first, and a payment to your own wallet half an hour);
 - one whose gateway has money in for it, not settled yet, and one whose online payment is
   [held for you](#a-payment-held-for-support).
 
@@ -687,3 +764,5 @@ three days names it ([Payment methods](Payment-Methods.md#confirmed-by-the-banks
   menu's count say when one waits; the report group's «خطاها» hears of each, with «🔁 تلاش دوباره برای تحویل».
 - **Working an agent's shop**, their orders and payments are theirs to read too: they see your decisions as
   «پشتیبانی».
+- **A transaction's hash is no proof of who paid.** Before you give a customer their due for a transfer to your own
+  wallet, make sure that it is theirs, and that you have not given it already on another payment.

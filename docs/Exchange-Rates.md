@@ -14,8 +14,10 @@ caps and every report are in Toman. A currency comes in at two places only:
 - **A price written in it** — a plan's («ارز قیمت», [Plans](Plans.md#a-price-in-another-currency)), the shop's extras
   list ([Bot settings](Bot-Settings.md#extra-traffic-time-and-devices)) or the builder's tiers
   ([Custom services](Custom-Services.md#prices-in-another-currency)): its Toman is worked out at the currency's rate.
-- **A payment method that asks in it** — NOWPayments asks in US dollars: the order's Toman is asked of it in dollars at
-  the rate, or a price written exactly in dollars as it is ([Payment methods](Payment-Methods.md#a-method-that-asks-in-another-currency)).
+- **A payment method that asks in it** — the methods that take a coin [straight to your own
+  wallet](Payment-Methods.md#straight-to-your-own-wallet) ask in Tether, TRX or GRAM; NOWPayments, OxaPay, Crypto Pay
+  and CoinPayments ask in US dollars: the order's Toman is asked of them in dollars at the rate, or a price written
+  exactly in dollars as it is ([Payment methods](Payment-Methods.md#a-method-that-asks-in-another-currency)).
 
 Top-ups, agents' traffic, rewards, a discount code's amount and a method's least and most stay Toman.
 
@@ -33,11 +35,22 @@ rate of its own — NOWPayments with the dollar rate saved on it. A shop that pr
 | «تتر» | `USDT` | 2 | Nobitex, Wallex, Sarfe |
 | «یو اس دی کوین», «ترون», «دوج‌کوین» | `USDC`, `TRX`, `DOGE` | 2 | Nobitex, Wallex, Sarfe |
 | «بیت‌کوین», «اتریوم», «لایت‌کوین» | `BTC`, `ETH`, `LTC` | 8 | Nobitex, Wallex, Sarfe |
-| «تون‌کوین» | `TON` | 4 | Sarfe |
+| «گرام» | `GRAM` | 4 | Nobitex, Wallex, Sarfe |
 
 **The dollar and Tether are two currencies.** «دلار آمریکا» is the cash market's dollar, «تتر» the exchanges'
 Tether — a percent or two apart, each with its own rate. NOWPayments asks in dollars: a plan priced in Tether is
 converted for it, never charged its Tether as dollars.
+
+**«گرام» (GRAM) is the former Toncoin**, under the name it has now. The panels and the bot show it as `GRAM`; the code
+the shop keeps for it, in its database and its API, is still `TON`. Its prices, its rate and its settings from before
+0.15.0 stay as they were.
+
+**The Telegram Star is none of these currencies.** The payment method [Telegram
+Stars](Payment-Methods.md#telegram-stars) asks its payments in Stars, but the Star has no row here: it has no market to
+read a rate from, it is never switched on, and nothing is priced in it — no plan, no extras list, no builder. What a
+Star is worth in dollars is a setting of the method, «ارزش هر ستاره به دلار», and its Toman is that worth at the rate of
+«دلار آمریکا», without your markup. So Stars need the dollar switched on here with a usable rate, a manual one or one
+read from its sources: while the dollar cannot be used, the method is not offered.
 
 The decimals are what an amount in the currency carries: a price is written with at most that many, and what a customer
 is asked in it is rounded up to them.
@@ -54,9 +67,9 @@ switched-on currency reads.
 
 | Source | What it gives | Its symbols |
 |---|---|---|
-| «والکس» (Wallex) | An exchange's crypto markets in Toman, or in Tether crossed with its Tether price of the same moment; no money of countries, no Toncoin. No key | `USDTTMN`, `BTCTMN`, … |
-| «نوبیتکس» (Nobitex) | An exchange's crypto markets in Rial (tenths taken: Toman), or in Tether crossed with its Tether price; no money of countries, and no Toncoin by default. No key; when it asks the shop to wait, it is left alone until then | `usdt-rls`, `btc-rls`, … (`btc-usdt` in Tether) |
-| «Sarfe» | sarfe.erfjab.com: crypto in Toman or in Tether, and money of countries in Toman as two prices it does not name — read as «قیمت بالاتر», «قیمت پایین‌تر» or their middle. No key, no time of its prices | `USDT/IRT`, `BTC/USDT`, `usd`, `eur`, … |
+| «والکس» (Wallex) | An exchange's crypto markets in Toman, or in Tether crossed with its Tether price of the same moment; no money of countries. No key | `USDTTMN`, `BTCTMN`, `GRAMTMN`, … |
+| «نوبیتکس» (Nobitex) | An exchange's crypto markets in Rial (tenths taken: Toman), or in Tether crossed with its Tether price; no money of countries. No key; when it asks the shop to wait, it is left alone until then | `usdt-rls`, `btc-rls`, `gram-rls`, … (`btc-usdt` in Tether) |
+| «Sarfe» | sarfe.erfjab.com: crypto in Toman or in Tether, and money of countries in Toman as two prices it does not name — read as «قیمت بالاتر», «قیمت پایین‌تر» or their middle. No key, no time of its prices | `USDT/IRT`, `BTC/USDT`, `TON/IRT` (GRAM by its old name), `usd`, `eur`, … |
 | «tgju (سرور خودتان)» | tgju.org's prices from a server you run yourself ([below](#tgju-on-your-own-server)): money of countries, Tether and Bitcoin in Toman, a coin priced in dollars crossed with Tether (never with the cash dollar) | `price_dollar_rl`, `price_eur`, `crypto-tether-toman`, … |
 | «نرخ دستی» | Your own number, Toman a unit: used as it is — no markup, no spike bound, no first-rate rule —, never too old until you change it. Alone in a currency's chain | — |
 
@@ -160,9 +173,9 @@ than «حداکثر عمر نرخ» — stands by itself only when a second sour
 برای اولین نرخ» of the first's. Otherwise it waits, «منتظر تایید اولین نرخ», with why («فقط منبع … نرخ داد؛ …», or the
 sources' rates apart), and nothing priced in the currency sells until you accept it ([below](#accepting-a-rate)).
 
-**A currency read from one source waits every time**: by default the money of countries and Toncoin are read from
-Sarfe alone, so «دلار آمریکا» switched on waits for your «پذیرفتن» — and again whenever its rate went too old. Add a
-second source to its chain (tgju, for money) for it to stand by itself.
+**A currency read from one source waits every time**: by default the money of countries is read from Sarfe alone, so
+«دلار آمریکا» switched on waits for your «پذیرفتن» — and again whenever its rate went too old. Add a second source to
+its chain (tgju, for money) for it to stand by itself.
 
 ### A rate held
 
@@ -252,6 +265,9 @@ while you work the main shop alone: the rates are set there, for every shop.
 ## Watch out for
 
 - **The dollar is not Tether.** Price in the one your method asks in, or let it convert.
+- **A symbol you typed yourself for GRAM** in Nobitex or Wallex is read only under the coin's new name (`gram-rls`,
+  `GRAMTMN`): one of the old name gives no price since 0.15.0. Clear the field for the source's own. Sarfe still lists the
+  coin as `TON/IRT`; should it rename it, type `GRAM/IRT` there.
 - **The markup is on prices, not payments**: a price written exactly in a method's currency is asked as written, and
   counts what it is worth at the rate without the markup — a little below the order's Toman for a plan priced in that
   currency, and whatever a fixed price is worth, never more than the plan's Toman

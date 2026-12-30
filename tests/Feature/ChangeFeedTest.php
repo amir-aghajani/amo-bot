@@ -129,6 +129,8 @@ final class ChangeFeedTest extends HttpTestCase
             'imports', 'import_rows', 'import_links', 'import_problems',
             // What moved a rate, written with the rate's own row, whose area moves.
             'exchange_rate_history',
+            // The shop's reading of its wallets on a blockchain: what it finds is written on a payment, whose area moves.
+            'chain_wallets', 'chain_transfers', 'chain_asks',
         ];
         $tables = array_keys((require $this->app()->basePath('database/schema.php'))['tables']);
 

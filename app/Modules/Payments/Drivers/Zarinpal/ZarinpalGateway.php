@@ -23,15 +23,16 @@ use GuzzleHttp\ClientInterface;
  * StartPay page, then back to the shop's callback address (in their browser, `Authority` and `Status` in the query —
  * only a reason to ask). What came of it is asked of inquiry.json — PAID or VERIFIED is money in, IN_BANK still being
  * paid, FAILED or REVERSED none — and money in is confirmed by verify.json (100 now, 101 before: both paid; the amount
- * held to what was asked by Zarinpal itself). Requested with `auto_verify`, so Zarinpal confirms it with the bank even
- * when the shop cannot be reached — never handed back to the customer for want of the shop's verify. The sandbox
- * (sandbox.zarinpal.com) takes any code and moves no money; a payment is asked of the host it was opened on — a live one
- * while the method tries the sandbox out too —, and one opened in the sandbox is closed unasked once the method is live
- * (an old sandbox link "paid" then would deliver for nothing). A live one is asked only with the merchant code it was
- * opened with — told by a keyed fingerprint of it (Contracts\CredentialBound), since another code's Zarinpal may answer it
- * knows no such authority —, and held for support should the shop give up on it first. Its details kept on the payment
- * (`payments.invoice`): the authority, the amount asked in Rial, Zarinpal's fee when its merchant has the customer pay it
- * (`fee`, Rial), whether it was opened in the sandbox and, if not, the fingerprint of the code it was opened with
+ * held to what was asked by Zarinpal itself). One it said was paid and did not verify has money in (OnlinePage::
+ * confirming()): reversed after that, it is held as money gone back. Requested with `auto_verify`, so Zarinpal confirms it
+ * with the bank even when the shop cannot be reached — never handed back to the customer for want of the shop's verify.
+ * The sandbox (sandbox.zarinpal.com) takes any code and moves no money; a payment is asked of the host it was opened on —
+ * a live one while the method tries the sandbox out too —, and one opened in the sandbox is closed unasked once the method
+ * is live (an old sandbox link "paid" then would deliver for nothing). A live one is asked only with the merchant code it
+ * was opened with — told by a keyed fingerprint of it (Contracts\CredentialBound), since another code's Zarinpal may
+ * answer it knows no such authority —, and held for support should the shop give up on it first. Its details kept on the
+ * payment (`payments.invoice`): the authority, the amount asked in Rial, Zarinpal's fee when its merchant has the customer
+ * pay it (`fee`, Rial), whether it was opened in the sandbox and, if not, the fingerprint of the code it was opened with
  * (`credential_print`, never the code). A verified payment's bank reference (`ref_id`) is its reference.
  */
 final class ZarinpalGateway implements CredentialBound
@@ -148,16 +149,18 @@ final class ZarinpalGateway implements CredentialBound
         return match (true) {
             // A server's error is no word of the payment, whatever its body says.
             $status >= 500 => throw new GatewayUnavailableException(self::refusal("did not say what came of authority {$authority}", $status, $answer)),
-            in_array($state, ['PAID', 'VERIFIED'], true) => $this->verify($payment, $sandbox, $authority, $rial),
+            in_array($state, ['PAID', 'VERIFIED'], true) => self::confirming(fn(): OnlineVerdict => $this->verify($payment, $sandbox, $authority, $rial)),
             $state === 'IN_BANK' => OnlineVerdict::waiting(),
-            in_array($state, ['FAILED', 'REVERSED'], true), in_array(self::errorCode($answer), self::UNKNOWN, true) => OnlineVerdict::closed(),
+            $state === 'REVERSED' => self::wentBack($payment, "Zarinpal gave the money of authority {$authority}, which it had said was paid, back to the payer: none of it is the shop's"),
+            $state === 'FAILED', in_array(self::errorCode($answer), self::UNKNOWN, true) => OnlineVerdict::closed(),
             default => throw new GatewayUnavailableException(self::refusal("did not say what came of authority {$authority}", $status, $answer)),
         };
     }
 
     /**
      * Money in: confirmed by verify.json for the amount asked — paid now (100) or before (101), with its bank reference.
-     * Paid for another amount (-50) is held; anything else (-51: not paid after all) is asked again later.
+     * Paid for another amount (-50) is held; anything else (-51: no active paid try, whatever the inquiry said) is asked
+     * again later, its money taken to be in.
      */
     private function verify(Payment $payment, bool $sandbox, string $authority, int $rial): OnlineVerdict
     {

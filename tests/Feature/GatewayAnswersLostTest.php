@@ -19,6 +19,7 @@ use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\Checkout;
 use App\Modules\Payments\Services\OnlinePayments;
+use App\Modules\Rates\Services\RateUpdater;
 use App\Modules\Users\Models\User;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -28,12 +29,21 @@ use Tests\Support\FakeAqayePardakht;
 use Tests\Support\FakeAtlasPay;
 use Tests\Support\FakeBitPayIr;
 use Tests\Support\FakeBluepal;
+use Tests\Support\FakeBscNodes;
+use Tests\Support\FakeCoinPayments;
+use Tests\Support\FakeCryptoPay;
 use Tests\Support\FakeCubePay;
 use Tests\Support\FakeNextPay;
 use Tests\Support\FakeNowPayments;
+use Tests\Support\FakeOxaPay;
 use Tests\Support\FakePayPing;
+use Tests\Support\FakePayStar;
 use Tests\Support\FakeRialit;
 use Tests\Support\FakeRikhtam;
+use Tests\Support\FakeStars;
+use Tests\Support\FakeTelegram;
+use Tests\Support\FakeToncenter;
+use Tests\Support\FakeTronGrid;
 use Tests\Support\FakeVandar;
 use Tests\Support\FakeVariza;
 use Tests\Support\FakeZarinpal;
@@ -55,12 +65,20 @@ final class GatewayAnswersLostTest extends DatabaseTestCase
         'atlasPay' => FakeAtlasPay::class,
         'bitPayIr' => FakeBitPayIr::class,
         'bluepal' => FakeBluepal::class,
+        'bscChain' => FakeBscNodes::class,
+        'coinPayments' => FakeCoinPayments::class,
+        'cryptoPay' => FakeCryptoPay::class,
         'cubePay' => FakeCubePay::class,
         'nextPay' => FakeNextPay::class,
         'nowPayments' => FakeNowPayments::class,
+        'oxaPay' => FakeOxaPay::class,
         'payPing' => FakePayPing::class,
+        'payStar' => FakePayStar::class,
         'rialit' => FakeRialit::class,
         'rikhtam' => FakeRikhtam::class,
+        'stars' => FakeStars::class,
+        'tonChain' => FakeToncenter::class,
+        'tronChain' => FakeTronGrid::class,
         'vandar' => FakeVandar::class,
         'variza' => FakeVariza::class,
         'zarinpal' => FakeZarinpal::class,
@@ -74,12 +92,20 @@ final class GatewayAnswersLostTest extends DatabaseTestCase
         'atlasPay' => FakeAtlasPay::KEY,
         'bitPayIr' => FakeBitPayIr::API,
         'bluepal' => FakeBluepal::KEY,
+        'bscChain' => FakeBscNodes::KEY,
+        'coinPayments' => FakeCoinPayments::SECRET,
+        'cryptoPay' => FakeCryptoPay::TOKEN,
         'cubePay' => FakeCubePay::TOKEN,
         'nextPay' => FakeNextPay::KEY,
         'nowPayments' => FakeNowPayments::KEY,
+        'oxaPay' => FakeOxaPay::KEY,
         'payPing' => FakePayPing::TOKEN,
+        'payStar' => FakePayStar::GATEWAY,
         'rialit' => FakeRialit::KEY,
         'rikhtam' => FakeRikhtam::KEY,
+        'stars' => FakeTelegram::TOKEN,
+        'tonChain' => FakeToncenter::KEY,
+        'tronChain' => FakeTronGrid::KEY,
         'vandar' => FakeVandar::KEY,
         'variza' => FakeVariza::KEY,
         'zarinpal' => FakeZarinpal::MERCHANT,
@@ -98,6 +124,8 @@ final class GatewayAnswersLostTest extends DatabaseTestCase
         $this->config(['app.url' => 'https://shop.example', 'telegram.username' => 'amo_shop_bot']);
         $this->telegram();
         $this->customer = $this->customer();
+        // The shop's dollar, for the gateways asked in dollars at it.
+        $this->service(RateUpdater::class)->configure(['currencies' => ['USD' => ['enabled' => true, 'sources' => ['manual'], 'manual_rate' => '100000']]]);
     }
 
     #[DataProvider('asks')]
@@ -135,13 +163,24 @@ final class GatewayAnswersLostTest extends DatabaseTestCase
         yield 'AtlasPay' => ['atlasPay', '/verify'];
         yield 'BitPay.ir' => ['bitPayIr', '/gateway-result-second'];
         yield 'Bluepal' => ['bluepal', '/payments/verify/'];
+        yield 'BNB Smart Chain: the owner\'s node' => ['bscChain', '/v1/'];
+        yield 'CoinPayments' => ['coinPayments', '/merchant/invoices/'];
+        yield 'Crypto Pay' => ['cryptoPay', '/getInvoices'];
         yield 'CubePay' => ['cubePay', '/verify-payment.php'];
         yield 'NextPay' => ['nextPay', '/verify'];
         yield 'NOWPayments' => ['nowPayments', '/payment/'];
+        yield 'OxaPay' => ['oxaPay', '/payment/'];
         yield 'PayPing: its report' => ['payPing', '/v3/report/'];
         yield 'PayPing: the verify' => ['payPing', '/v3/pay/verify'];
+        yield 'PayStar: its state' => ['payStar', '/inquiry'];
+        yield 'PayStar: the verify' => ['payStar', '/verify'];
         yield 'Rialit' => ['rialit', '/status/'];
         yield 'Rikhtam' => ['rikhtam', '/api.php'];
+        yield 'Telegram Stars' => ['stars', '/getStarTransactions'];
+        yield 'TON: the wallet\'s list' => ['tonChain', '/transactions'];
+        yield 'TRON: how far its index has come' => ['tronChain', '/v1/contracts/'];
+        yield 'TRON: the wallet\'s list' => ['tronChain', '/transactions/trc20'];
+        yield 'TRON: the transfer read once more' => ['tronChain', '/walletsolidity/gettransactioninfobyid'];
         yield 'Vandar: its state' => ['vandar', '/transaction'];
         yield 'Vandar: the verify' => ['vandar', '/verify'];
         yield 'Zarinpal: its state' => ['zarinpal', '/inquiry.json'];
@@ -237,8 +276,20 @@ final class GatewayAnswersLostTest extends DatabaseTestCase
         yield 'AqayePardakht: no status beside the code' => ['aqayePardakht', '/verify', ['code' => 1, 'msg' => 'ok'], false];
         yield 'Bluepal: paid now, no amount' => ['bluepal', '/payments/verify/', ['result' => 100, 'status' => 'success'], true];
         yield 'Bluepal: paid before, no amount' => ['bluepal', '/payments/verify/', ['result' => 201, 'status' => 'success', 'amount' => null], true];
+        yield 'BNB Smart Chain: an envelope with a bare yes' => ['bscChain', '/v1/', ['jsonrpc' => '2.0', 'id' => 1, 'result' => true], false];
+        yield 'CoinPayments: completed, no currency and no total' => ['coinPayments', '/merchant/invoices/', ['id' => '0a1b2c3d-0000-4000-8000-000000000001', 'status' => 'completed'], true];
+        yield 'CoinPayments: a state that names no invoice' => ['coinPayments', '/merchant/invoices/', ['status' => 'completed'], false];
+        yield 'Crypto Pay: no invoice' => ['cryptoPay', '/getInvoices', ['ok' => true, 'result' => ['items' => []]], false];
         yield 'NextPay: no amount' => ['nextPay', '/verify', ['code' => 0, 'message' => 'success'], true];
+        yield 'OxaPay: no order and no price' => ['oxaPay', '/payment/', ['data' => ['track_id' => '193139644', 'status' => 'paid'], 'status' => 200], true];
+        yield 'OxaPay: a state that names no payment' => ['oxaPay', '/payment/', ['data' => ['status' => 'paid'], 'status' => 200], false];
         yield 'PayPing: a code that is no payment\'s' => ['payPing', '/v3/pay/verify', ['code' => 0, 'message' => 'success'], false];
+        yield 'TON: a transaction of no account' => ['tonChain', '/transactions', ['transactions' => [['finality' => 'finalized', 'hash' => 'paid']]], false];
+        yield 'TRON: an index that does not say how far it has come' => ['tronChain', '/v1/contracts/', ['success' => true, 'data' => []], false];
+        yield 'TRON: a list without its clock' => ['tronChain', '/transactions/trc20', ['success' => true, 'data' => []], false];
+        yield 'TRON: a transaction without its receipt' => ['tronChain', '/walletsolidity/gettransactioninfobyid', ['id' => 'paid', 'result' => 'SUCCESS'], false];
+        yield 'Telegram Stars: no transactions' => ['stars', '/getStarTransactions', ['ok' => true, 'result' => true], false];
+        yield 'PayStar: paid, no payment named' => ['payStar', '/inquiry', ['status' => 1, 'data' => ['status' => 'SUCCEED']], false];
     }
 
     /** @return array<string, Response|null> What comes of an answer lost on its way; null: nothing in time */
@@ -280,10 +331,23 @@ final class GatewayAnswersLostTest extends DatabaseTestCase
     private function gateway(string $name): array
     {
         $fake = $this->outgoingFake(self::GATEWAYS[$name]);
+        if ($fake instanceof FakeStars) {
+            // The gateway is the shop's bot: its calls go where the outgoing ones do, for one to be lost.
+            $this->telegramAsOutgoing();
+        }
+        if ($fake instanceof FakeBscNodes) {
+            // Another node takes the place of one whose answer is lost: the owner's alone is there.
+            $fake->ownAlone();
+        }
 
         return [$this->method($name), function (string $reference, Payment $payment) use ($fake): ?\Closure {
             if ($fake instanceof FakeBitPayIr) {
                 $word = ['trans_id' => $fake->pay($reference)];
+
+                return fn() => $this->service(OnlinePayments::class)->heardReturn($payment, $word);
+            }
+            if ($fake instanceof FakePayStar) {
+                $word = $fake->pay($reference);
 
                 return fn() => $this->service(OnlinePayments::class)->heardReturn($payment, $word);
             }
@@ -296,10 +360,11 @@ final class GatewayAnswersLostTest extends DatabaseTestCase
                 return null;
             }
             match (true) {
+                $fake instanceof FakeTronGrid, $fake instanceof FakeBscNodes, $fake instanceof FakeToncenter => $fake->pay($payment),
                 $fake instanceof FakeAtlasPay => $fake->pay((int) ($payment->invoice['order_id'] ?? 0)),
                 $fake instanceof FakeZibal => $fake->pay((int) $reference),
-                $fake instanceof FakeAban, $fake instanceof FakeAqayePardakht, $fake instanceof FakeBluepal, $fake instanceof FakeCubePay, $fake instanceof FakeNextPay,
-                $fake instanceof FakePayPing, $fake instanceof FakeRialit, $fake instanceof FakeRikhtam, $fake instanceof FakeVandar, $fake instanceof FakeZarinpal => $fake->pay($reference),
+                $fake instanceof FakeAban, $fake instanceof FakeAqayePardakht, $fake instanceof FakeBluepal, $fake instanceof FakeCoinPayments, $fake instanceof FakeCryptoPay, $fake instanceof FakeCubePay, $fake instanceof FakeNextPay, $fake instanceof FakeOxaPay,
+                $fake instanceof FakeStars, $fake instanceof FakePayPing, $fake instanceof FakeRialit, $fake instanceof FakeRikhtam, $fake instanceof FakeVandar, $fake instanceof FakeZarinpal => $fake->pay($reference),
                 default => throw new \LogicException($fake::class . ' has no payment to make here.'),
             };
 

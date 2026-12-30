@@ -12,7 +12,7 @@ Everything lives in `app/Modules/Telegram`, the routes in `routes/bot.php`.
 
 | Folder | Holds |
 |---|---|
-| `Update/` | `Dispatcher` (the router), `Update` (a raw update, read), `CallbackData`, `ReceivedUpdates`, `AgentWebhookBudget` |
+| `Update/` | `Dispatcher` (the router), `Update` (a raw update, read), `PaymentHandler` (what a payment's route implements), `CallbackData`, `ReceivedUpdates`, `AgentWebhookBudget` |
 | `Session/`, `Context.php` | A chat's conversation state, and what a handler gets for one update |
 | `Handlers/` | One handler per feature, and the shared pieces: `CheckoutScreen`, `Checkouts`, `CustomerServices`, `TypedAmounts`, `TypedRecipients` |
 | `Keyboard/` | The admin's main menu (`MainMenu`, `KeyboardLayout(s)`), the shared `Buttons`, the keyboard builders |
@@ -47,7 +47,8 @@ An update arrives by webhook (`Controllers\WebhookController`) or by `bot:poll` 
 served in its bot's shop (`CurrentBot::run()`), then the reports that bot's group has queued are sent
 (`ReportSender::flush()`).
 
-`Dispatcher::dispatch()` then:
+`Dispatcher::dispatch()` first sets aside what is about a payment made in Telegram
+([below](#a-payment-made-in-telegram)), then:
 
 1. **Sorts it by chat.** A group's update goes to the group routes (`groupCallback`, `groupCommand`, `group`) after
    steps 2 and 3: no user, no session, no gates. Customers are served in private chats only, and a private chat whose
@@ -75,7 +76,45 @@ reply keyboard's label too; only a command leaves it.
 
 **Telegram takes one answer per tap**: `Context::answer()` sends only the first, and the dispatcher stops the spinner of
 a tap nobody answered. A popup only shows for a tap, so a refusal that may answer something typed as well goes through
-`Context::alert()`. A handler that throws is logged and the customer told.
+`Context::alert()`. `answer()` returns whether the popup was taken: Telegram takes none for a tap too old, so what a
+payment's check found, whose gateway may answer late, is then sent as a message (`OnlinePaymentHandler::say()`). A
+handler that throws is logged and the customer told.
+
+### A payment made in Telegram
+
+Telegram Stars are paid in the bot itself, and Telegram says two things of such a payment: a question before it moves the
+Stars (`pre_checkout_query`), and its word that they moved (a message with `successful_payment`). `Update::isPayment()`
+tells either, and `Dispatcher::servePayment()` hands it to the one payment route — `$bot->payment(StarsHandler::class)` in
+`routes/bot.php`, an `Update\PaymentHandler` — **before the chat is looked for**, since the question names none:
+
+- **No user, session, gate, ban or flood limit applies**: the payer may be nobody the shop knows, and money waits on the
+  answer or has moved. The chat's step stays as it is, and nothing is sent to it: the customer hears of the order as of
+  any other paid online.
+- **It is served once** (`ReceivedUpdates::claim()`), with one exception: a question whose claim fails is logged and
+  answered all the same.
+
+`Handlers\StarsHandler` answers the question, always, and in time: Telegram drops a payment ten seconds after it asked.
+
+- `StarsPayments::refusal()` judges it from the database and a file of the shop's alone
+  ([who may pay](Internals-Commerce.md#a-payment-in-telegram-stars)); null is a yes, and anything thrown is a no in
+  `StarsHandler::TROUBLE`'s words.
+- `BotApi::answerPreCheckoutQuery()` is one request of `PRE_CHECKOUT_TIMEOUT` (4 seconds) at most: told to wait by flood
+  control, it does not.
+- A yes Telegram certainly did not take (a 400, or `TelegramApiException::didNothing()`) gives the payer's turn back
+  (`giveBack()`); one that may have arrived keeps it.
+- `bot:poll` answers a batch's questions before its other updates (`Poller`), the offset still passing each in its place.
+
+The word that the Stars moved goes to `StarsPayments::paid()`, which believes nothing of it: an agent knows their
+webhook's secret and may post one. What such a sender can put in the log goes through `Drivers\Stars\StarsLog`: ten lines
+of a kind a bot in ten minutes, then one that says the rest are not written.
+
+`/paysupport`, which Telegram asks of every bot that sells for Stars, opens «پشتیبانی» (`TicketHandler::PAY_SUPPORT`).
+
+`/terms`, which it asks of them too, answers «شرایط فروشگاه» (`TermsHandler`, `BotText::Terms`), each shop's own to
+word. Both are commands like any other, answered in every shop whatever it is paid with, after the gates. That paying
+in Stars accepts those terms is the code's to say, not a wording an admin could empty: one sentence,
+`StarsGateway::TERMS`, in the invoice Telegram shows, last on the bot's page of the payment (`CheckoutScreen::link()`)
+and beside the mini app's button.
 
 ### Conversation state
 
@@ -175,11 +214,47 @@ webhook delivers together, the second waits, then joins the ticket the first ope
 - **An online gateway's outcome** is its page: the exact sum, until when, «💳 پرداخت» and «🔄 بررسی پرداخت»
   (`OnlinePaymentHandler`, through `OnlinePayments::check()`). A gateway the shop could not ask is never reported as "not
   paid": a payment held for support, a gateway out of reach, one opened under a merchant code or key changed since, and one
-  with nothing to ask with each have words of their own.
+  with nothing to ask with each have words of their own. A payment in Stars has the same page: its «💳 پرداخت» is the link
+  that opens Telegram's payment sheet. Where the gateway is asked with what the customer's return names
+  (`GatewayRegistry::namedByReturn()`), the page says that they are to come back once they paid (`PayOnlineReturn`).
+- **An online payment with money in** (`OnlinePayments::hasMoneyIn()`) is never drawn as one to pay. Its page shown
+  again is `reviewing()`: that the payment is under review (`PayOnlineReviewing`), or — a gateway asked with the
+  customer's return, none kept yet — to come back from its page (`PayOnlineReviewingReturn`); «💳 پرداخت» stays under it only
+  where the gateway takes a sum in parts and its page is open, for the rest (`PayOnlineRest`,
+  `OnlinePayments::takesRest()`); there the check answers `PayOnlineReviewingRest`. Where the checkout refuses a page instead
+  ([when](Internals-Commerce.md#an-online-payment)), the bot has words of its own for `PaymentConfirmingException`:
+  `PayOnlineConfirming`; `PayCoinConfirming`, or `PayCoinShortOver` with support's button when what came is less than
+  the sum and the page's time is over; and `PayOnlineCredentialMoved` with the way to support.
+- **A coin sent straight to the shop's wallet** has no gateway's page: `coin()` draws it whole (`PayCoin`) — the coin
+  and its network, the exact amount, the address and the comment where there is one, each with a button that copies it,
+  all of them the payment's own (`DTO\CoinTransfer`), never the rounder sum its order comes to. Under it are the shop's
+  page with the address's QR code (`PayCoinPage`), «🔄 بررسی پرداخت», in words of the network, and «🔎 ثبت هش تراکنش»
+  ([below](#a-transactions-hash)). Nothing is awaited in the chat until that is tapped. A transfer of less than the sum
+  brings the same page back while it is open (`OnlinePayments::sendsWhole()`), `PayCoinShort` above it and support's
+  button below.
 - **A way to pay in another currency** gets a line under the text, what it would ask for the price shown
   (`PaymentMethods::wouldAsk()`); an online payment's page says what its own columns keep, never worked out again. What is
   priced in a currency with no usable rate is refused in `CurrencyUnavailableException`'s words wherever it would be sold
   ([Internals: commerce](Internals-Commerce.md#prices-in-another-currency)).
+
+### A transaction's hash
+
+`TransactionHashHandler` takes the hash of a transfer the customer made on a blockchain, for a payment the shop did not
+find by itself. `txhash:{payment}` is both the button's callback and the state that awaits what is typed: a hash, or an
+explorer's link with one in it. The rule is `Payments\Services\CoinTransfers`', the Store API's too: `takesHash()` for
+whether the field is offered — also under a page that closed, and an order that did —, `name()` for what is given,
+which believes nothing typed.
+
+- **What came of it is a message**: paid (the notice of what it brought comes on its own), found and not final, not found
+  yet, no longer open, or held for support. While the whole sum is still to be sent (`sendsWhole()`) it is
+  `PayCoinHashShort`, whichever transfer the hash names, or `PayCoinHashShortKept` with the network silent (the check's
+  popup is `PayCoinShortUnread` then): only one who sent the whole sum is told not to send it again. That time over, it
+  is `PayCoinShortOver`. Not found, or the network silent, the shop
+  [asks on for a day](Drivers.md#what-the-customers-return-names) and tells what it finds; both messages have support's
+  button, for a day that brings nothing.
+- **What is no hash, or one too many**, is refused with why and another is awaited; a hash taken ends the step — that
+  step alone (`ChatSession::claim()`), never one the customer began while the network was asked.
+- The payment's own message stays above, its address to be read again, and a chat that leaves the step loses nothing.
 
 ### A renewal's checkout
 
@@ -216,7 +291,8 @@ default labels, the admins' own words. `WebText` turns a text into plain text or
   would show nothing is read as the default.
 - **An amount** is filled in by the handler in the display of where it shows; a sum to pay to the digit is full Toman
   (`TextCatalog::EXACT_AMOUNTS`), and money about to move has the full Toman beside it (`MOVED_AMOUNTS`). An amount in
-  another currency is `Texts\ForeignAmount`'s: Latin digits and the currency's code («5.00 USD»), never the shop's display.
+  another currency is `Texts\ForeignAmount`'s: Latin digits and the currency's unit (`Currency::unit()`: «5.00 USD»,
+  «250 Stars»), never the shop's display.
 - **Lengths are counted as Telegram counts them**: UTF-16 units of what is shown (`Api\Limits`,
   `TelegramHtml::visibleLength()`).
 
@@ -527,6 +603,26 @@ or says why the panel alone sets it ([Extending](Extending.md#a-setting)).
 is the one place Telegram's codes and descriptions are read. A short flood wait is honoured once. Answering a tap and
 deleting a message never throw. `BotApi::longestCall()` sizes every lease on work that calls Telegram.
 
+Telegram Stars have three calls of their own: `createInvoiceLink()`, `answerPreCheckoutQuery()` and
+`getStarTransactions()`, which reads `STAR_TRANSACTIONS` (100) at once from an offset, the oldest first.
+
+**The kinds of update the bot hears** are `allowed_updates` of `config/telegram.php`: `message`, `callback_query`,
+`my_chat_member` and, since 0.15.0, `pre_checkout_query`, without which no payment in Stars goes through. A poll names
+them each time. A webhook keeps the list it was registered with, and an update of the shop does not register it again; so
+a bot already on a webhook comes to hear a new kind by `BotLifecycle::hearEverything()`:
+
+- `BotState` keeps what the webhook was registered for, with the Telegram id of the bot (`telegram.webhook_updates`:
+  `{bot, kinds}`). The same list, for the same bot, asks Telegram nothing; nor does a bot with no webhook that a poller
+  has served within the hour (its heartbeat, `POLLED_MINUTES`).
+- Anything else — a webhook from before the list was kept, another bot's token, a bot with neither a webhook nor a
+  poller — has Telegram asked for the webhook's address (`getWebhookInfo`): it has one when its answer to the
+  registration was lost on the way. One that ends in this bot's secret is registered again where it is, nothing queued
+  dropped; one that does not, or none, answers false: the updates do not come here.
+- Its one caller is `StarsGateway::open()`: a bot is registered again as its first payment in Stars is opened, and no link
+  is made while it answers false. **A feature that needs a new kind of update adds it to the list and calls this first.**
+- Only the secret at the address's end is compared, so a shop moved to another domain with its `config.php` still takes
+  the old address for its own: there the owner presses «ثبت دوباره Webhook».
+
 `Polling\Poller` keeps one long poll open per bot at once (`LongPolls`) and runs the scheduler in a process of its own,
 because the polls only move while the poller waits on them. **The settings are cached per process**: the poller re-reads
 them every few seconds, so a long-lived reader must too. An agent's bot given a new token counts as a new bot; the main
@@ -546,6 +642,7 @@ and keyboards are in `tests/Unit/Telegram`.
 | `BotQueryBudgetTest` | Each common screen to a fixed budget of queries and Telegram calls: a budget raised says what the new query buys |
 | `TextCatalogTest`, `TextCallersTest`, `BotCustomTextsTest` | Every default savable, every call with its variables, the direction marks |
 | `PremiumEmojiTest`, `PremiumTextsTest` | What `BotApi` learns of premium emoji; the map in texts, buttons and the menu |
+| `StarsPaymentsTest` | Every question before a payment answered, whatever breaks; the webhook registered again for it |
 | `BotAdmin\BotAdminDoorTest` | The door's guards |
 | `BotAdmin\BotAdminFoundationTest` | The `Ui` layer as every screen uses it |
 | `BotAdmin\OldWindowsTest` | What a message left in the chat may still do |

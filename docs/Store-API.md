@@ -83,12 +83,12 @@ website's key: the mini app is the customer side only.
 | Access | What |
 |---|---|
 | **Public** (the store key alone) | the shop (`GET /`), what it sells (`GET /plans`, `GET /plans/{id}` — a signed-in customer's token optional, read as theirs: [read signed in](Store-API-Shop.md#read-signed-in)), the timed sales running (`GET /sales`), what a customer may build (`GET /custom-services`), how its servers stand (`GET /status`), its tutorial (`GET /tutorial`), the reviews it shows and a review written, while the website takes them (`/reviews` — a signed-in customer's token optional, a guest's review behind the captcha), every way to sign in (`/auth/*`, but `POST /auth/logout`), the website's captcha (`/captcha/*`) and the mini app's logo (`GET /app/logo`) |
-| **A customer's own** (their bearer token) | their account (`/me/*`); their services (`/subscriptions/*` — their own name for one, its configs one by one and its QR cards among them), one added by its link, one handed to another customer and one paid as it is used deleted among them; buying (`/payment-methods`, `/orders`, a service they build, renewals, extra traffic, time and devices, wallet top-ups, discount codes checked and those their orders gave them (`GET /discount-codes`), receipts, online payments asked about); their orders and payments; the wallet, its ledger, money sent to another customer and gift codes; a free test account (`/test-account`), the lucky wheel (`/wheel`) and the nightly draw (`GET /lottery`); the referral program; every notice the shop sent them; and their support tickets (`/tickets/*`) |
+| **A customer's own** (their bearer token) | their account (`/me/*`); their services (`/subscriptions/*` — their own name for one, its configs one by one and its QR cards among them), one added by its link, one handed to another customer and one paid as it is used deleted among them; buying (`/payment-methods`, `/orders`, a service they build, renewals, extra traffic, time and devices, wallet top-ups, discount codes checked and those their orders gave them (`GET /discount-codes`), receipts, online payments asked about and the hash of a coin's transfer given); their orders and payments; the wallet, its ledger, money sent to another customer and gift codes; a free test account (`/test-account`), the lucky wheel (`/wheel`) and the nightly draw (`GET /lottery`); the referral program; every notice the shop sent them; and their support tickets (`/tickets/*`) |
 | **The shop's admins** (an admin's bearer token, while the website lets them in) | the shop's daily work as its panels do it — receipts and payments, orders, services, customers, tickets, reviews, plans, referrals, broadcasts — under `/admin/*` ([the shop's admins](Store-API-Admins.md)) |
 
 Not covered: the site's own content (blog, FAQ, app downloads). Every way the shop takes money goes through this API:
-its wallet, card-to-card transfers with a receipt, and the online gateways its owner sets up
-([paying online](Store-API-Buying.md#paying-online)).
+its wallet, card-to-card transfers with a receipt, and the online gateways its owner sets up — Telegram Stars and coins
+sent straight to the owner's own wallet among them ([paying online](Store-API-Buying.md#paying-online)).
 
 ## Building a website, in order
 
@@ -110,7 +110,7 @@ The calls a typical shop website makes, in the order it needs them. Each step li
    `POST /discount-codes/check` for a code they type, then the ordering request — `POST /orders` for a plan — with a new
    `Idempotency-Key` ([buying](Store-API-Buying.md)).
 6. **Paying.** The checkout's answer says what comes next: the service delivered from the wallet; a card to pay and a
-   receipt to upload; or an online gateway's page to open
+   receipt to upload; an online gateway's page to open; or a coin to send, with where and how much
    ([what a checkout answers](Store-API-Buying.md#what-a-checkout-answers)).
 7. **The customer's dashboard.** Their services, renewals and extras, orders, wallet and referral program
    ([after buying](Store-API-After-Buying.md)), their notices ([notifications](Store-API-Notifications.md)) and their
@@ -279,6 +279,8 @@ Every refusal and failure has one shape:
   `code_verifier`, `code_challenge`, `redirect_uri`), the mini app's `init_data` and fingerprint `token`, and the
   captcha check's `token` and `action` — so show those as the
   form's message. A refusal of the request as a whole has no `errors`.
+- `kept` — a boolean, only on the `503` to a transfer's hash: whether the shop kept it
+  ([the hash of a transfer](Store-API-Buying.md#the-hash-of-a-transfer)). Every other answer is without it.
 - `request_id` — 16 hex characters, also in the `X-Request-Id` header of every answer (readable cross-origin). With a
   5xx, show it as «کد پیگیری» so support can find the request in the shop's log.
 
@@ -299,7 +301,7 @@ Every refusal and failure has one shape:
 | `429` | Too many tries ([limits and lifetimes](Store-API-Sign-In.md#limits-and-lifetimes)), or past one of the customer's own caps ([the Idempotency-Key](Store-API-Buying.md#the-idempotency-key), [the receipt](Store-API-Buying.md#card-transfer-and-the-receipt), [an online payment asked about](Store-API-Buying.md#paying-online), [reading a service now](Store-API-After-Buying.md#reading-a-service-now), [a service's configs](Store-API-After-Buying.md#a-services-configs-one-by-one), [a new link](Store-API-After-Buying.md#a-new-link), [the QR card](Store-API-After-Buying.md#the-qr-card), [sending money](Store-API-After-Buying.md#sending-money-to-another-customer), [the channels checked](Store-API-After-Buying.md#test-accounts), [the tickets' limits](Store-API-Support-Tickets.md#limits)) — or the admins' work on the VPN panels ([the shop's admins](Store-API-Admins.md#refusals)); wait the seconds `Retry-After` says | hold the action that long |
 | `500` | The server failed (logged under `request_id`) | message and «کد پیگیری» |
 | `502` | Something the shop relies on did not answer: Telegram, Google, a VPN server's panel, the mail server, the SMS provider | try again later |
-| `503` | The shop's email does not go out — or its budget of sign-in emails is spent for now —, its budget of SMS is spent for now, the captcha could not be judged, an online payment's gateway could not be asked, the server's disk is too full to take a picture or the shop took its pictures for the day, the shop takes no orders now (its bot switched off — or, an agent's shop, its selling suspended by the main shop, where a receipt is still taken and what only prices an order answers a `422` on `status`: [buying](Store-API-Buying.md#the-flow)), the shop keeps as many sign-ins begun — or reviews waiting on support — as it takes, a service's QR card the server cannot draw ([the QR card](Store-API-After-Buying.md#the-qr-card)), the shop's database cannot be reached, or the shop is not installed | another way in, or later |
+| `503` | The shop's email does not go out — or its budget of sign-in emails is spent for now —, its budget of SMS is spent for now, the captcha could not be judged, an online payment's gateway — or the network of one made on a blockchain — could not be asked, the server's disk is too full to take a picture or the shop took its pictures for the day, the shop takes no orders now (its bot switched off — or, an agent's shop, its selling suspended by the main shop, where a receipt is still taken and what only prices an order answers a `422` on `status`: [buying](Store-API-Buying.md#the-flow)), the shop keeps as many sign-ins begun — or reviews waiting on support — as it takes, a service's QR card the server cannot draw ([the QR card](Store-API-After-Buying.md#the-qr-card)), the shop's database cannot be reached, or the shop is not installed | another way in, or later |
 
 ## Versioning
 
@@ -436,7 +438,8 @@ do about it. An amount in them is in the shop's `price_display`: the examples sh
 
 What ordering, paying, a receipt and an online payment's check refuse is on the page that sells:
 [refusals and what to do](Store-API-Buying.md#refusals-and-what-to-do),
-[the receipt](Store-API-Buying.md#card-transfer-and-the-receipt), [paying online](Store-API-Buying.md#paying-online).
+[the receipt](Store-API-Buying.md#card-transfer-and-the-receipt), [paying online](Store-API-Buying.md#paying-online),
+[the hash of a transfer](Store-API-Buying.md#the-hash-of-a-transfer).
 
 | Status | Message | Where, and what it means |
 |---|---|---|
@@ -495,7 +498,7 @@ What ordering, paying, a receipt and an online payment's check refuse is on the 
 | 422 / 409 / 502 | `سرویسی با این لینک روی سرورهای فروشگاه پیدا نشد.`, `این سرویس در حساب مشتری دیگری است؛ …` and the like | `POST /subscriptions/claim` refused (`errors.link`; [adding a service by its link](Store-API-After-Buying.md#adding-a-service-by-its-link)) |
 | 422 | `سرویس «پرداخت به ازای مصرف» تمدید نمی‌شود؛ …` / `سرویس «پرداخت به ازای مصرف» حجم، زمان یا کاربر اضافه نمی‌گیرد؛ …` / `سرویس «پرداخت به ازای مصرف» به حساب دیگری منتقل نمی‌شود.` | what a service paid as it is used does not have (`errors.status`): offer none of it when the service's `metered` is true ([such a service](Store-API-After-Buying.md#a-service-paid-as-it-is-used)) |
 | 422 / 502 | `سرور الان جواب نمی‌دهد؛ کمی بعد دوباره امتحان کنید. …` | `POST /subscriptions/{id}/delete`: its last usage could not be read, so nothing was deleted — later ([deleting a service](Store-API-After-Buying.md#deleting-a-service)) |
-| 429 | `درخواست‌های پرداخت زیادی فرستاده‌اید؛ …` / `پرداخت را زیاد بررسی کرده‌اید؛ …` / `اطلاعات سرویس را زیاد به‌روز کرده‌اید؛ …` / `لینک سرویس را زیاد عوض کرده‌اید؛ …` / `برای افزودن سرویس زیاد تلاش کرده‌اید؛ …` / `درخواست‌های زیادی فرستاده‌اید؛ …` | a customer's own caps: ordering requests, online payments asked about, a service read now, new links, links sent to add a service, requests that ask Telegram about the shop's required channels (20 a minute) |
+| 429 | `درخواست‌های پرداخت زیادی فرستاده‌اید؛ …` / `پرداخت را زیاد بررسی کرده‌اید؛ …` / `برای این پرداخت چند هش پشت هم فرستاده‌اید؛ …` / `اطلاعات سرویس را زیاد به‌روز کرده‌اید؛ …` / `لینک سرویس را زیاد عوض کرده‌اید؛ …` / `برای افزودن سرویس زیاد تلاش کرده‌اید؛ …` / `درخواست‌های زیادی فرستاده‌اید؛ …` | a customer's own caps: ordering requests, online payments asked about, hashes given for one payment, a service read now, new links, links sent to add a service, requests that ask Telegram about the shop's required channels (20 a minute) |
 | 429 | `تصویرهای زیادی فرستاده‌اید؛ …` | 10 pictures uploaded in an hour — receipts and tickets' pictures together, one budget |
 | 503 | `فضای ذخیره سرور پر شده و فعلا تصویری پذیرفته نمی‌شود؛ کمی بعد دوباره امتحان کنید.` | a receipt or a ticket's picture while the server's disk is too full: try again later |
 | 503 | `امروز بیش از این تصویری پذیرفته نمی‌شود؛ چند ساعت دیگر دوباره بفرستید.` | a receipt or a ticket's picture once the shop took 1 GB of pictures in a day: try again in a few hours |

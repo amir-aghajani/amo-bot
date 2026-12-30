@@ -10,7 +10,7 @@ use App\Support\Money;
 
 /**
  * An amount in a currency other than Toman, as the bot and the report group write it: its Latin digits as it was kept
- * (at the currency's scale) and the currency's code — «5.00 USD», «0.00012000 BTC»: a sign such as «$» has no letter for
+ * (at the currency's scale) and the currency's code (Currency::unit()) — «5.00 USD», «0.00012000 BTC», «250 Stars»: a sign such as «$» has no letter for
  * a line to know it by —, set apart for a Persian line as a Latin name is (PremiumText::inLine()), so its digits stay
  * before its code whatever words come around it.
  */
@@ -19,7 +19,7 @@ final class ForeignAmount
     /** «5.00 USD», plain. */
     public static function words(Currency $currency, string $amount): string
     {
-        return $amount . ' ' . $currency->value;
+        return $amount . ' ' . $currency->unit();
     }
 
     /** The amount as a bot text's value: set apart where BotTexts fills it in. */

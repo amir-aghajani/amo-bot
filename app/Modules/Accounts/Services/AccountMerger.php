@@ -39,7 +39,8 @@ final class AccountMerger
 
     /**
      * Every column that points at a customer (each foreign key on `users` in database/schema.php, plus `bots.user_id`,
-     * which has none because users are made after bots, and `keyed_requests.user_id`, whose 0 is no customer) and how a merge carries it: `move` the rows to the survivor;
+     * which has none because users are made after bots, `keyed_requests.user_id`, whose 0 is no customer, and
+     * `chain_asks.user_id`, whose row outlives its payment's) and how a merge carries it: `move` the rows to the survivor;
      * `union` by `key` (a row the survivor already has for that key goes, the rest move); `unkey` by `key` (rows that
      * record what happened all move, a key the survivor already has taken off the merged account's); `drop` them;
      * `ledger` the wallet lines into one ledger (WalletService::takeOver()); `referrer` the customers it brought, never
@@ -90,6 +91,8 @@ final class AccountMerger
         // A customer once per payment method's lists: a method both accounts have a rule on keeps the survivor's — a block
         // of the merged account's made the survivor's first (keepBlocks()).
         'payment_method_users.user_id' => ['how' => 'union', 'key' => 'payment_method_id', 'as' => 'payment_method_rules'],
+        // The amounts both accounts' payments on a blockchain are kept for count against the one account's most.
+        'chain_asks.user_id' => ['how' => 'move', 'as' => 'coin_payments'],
     ];
 
     public function __construct(

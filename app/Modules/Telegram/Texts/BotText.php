@@ -30,6 +30,8 @@ enum BotText: string
     case AppScreen = 'app_screen';
     case AppButton = 'app_button';
     case AppUnavailable = 'app_unavailable';
+    // /terms: the shop's terms, which a payment in Telegram Stars names
+    case Terms = 'terms';
 
     // gates: the phone number, the required channels
     case PhonePrompt = 'phone_prompt';
@@ -161,22 +163,60 @@ enum BotText: string
     case PayOnlineCurrency = 'pay_online_currency';
     case PayOnlineCard = 'pay_online_card';
     case PayOnlineCardHolder = 'pay_online_card_holder';
+    // A gateway asked with what the customer's return names (GatewayRegistry::namedByReturn()): under its page's message …
+    case PayOnlineReturn = 'pay_online_return';
     case PayOnlineButton = 'pay_online_button';
     case PayOnlineCheck = 'pay_online_check';
     case PayOnlineWaiting = 'pay_online_waiting';
     case PayOnlineReviewing = 'pay_online_reviewing';
+    // … of a gateway asked with what the customer's return names, while none is kept
+    case PayOnlineReviewingReturn = 'pay_online_reviewing_return';
+    // … while its page still takes the rest of a sum paid in part (OnlinePayments::takesRest())
+    case PayOnlineReviewingRest = 'pay_online_reviewing_rest';
+    // Under it at the checkout, while its page still takes the rest of a sum paid in part
+    case PayOnlineRest = 'pay_online_rest';
+    // Its money in at the gateway, and its page not to be shown again (PaymentConfirmingException)
+    case PayOnlineConfirming = 'pay_online_confirming';
     case PayOnlinePaid = 'pay_online_paid';
     case PayOnlineAlreadyPaid = 'pay_online_already_paid';
     case PayOnlineDone = 'pay_online_done';
     case PayOnlineClosed = 'pay_online_closed';
     case PayOnlineHeld = 'pay_online_held';
     case PayOnlineHeldMoneyBack = 'pay_online_held_money_back';
+    case PayOnlineHeldMoneyBackEmail = 'pay_online_held_money_back_email';
     case PayOnlineUnreachable = 'pay_online_unreachable';
     // Opened under a merchant code or key its method no longer has (GatewayRegistry::credentialMoved())
     case PayOnlineCredentialMoved = 'pay_online_credential_moved';
     // A gateway that answers only with what the customer's return names, none came (OnlineVerdict::$unasked)
     case PayOnlineUnasked = 'pay_online_unasked';
     case PayOnlineClosedUnasked = 'pay_online_closed_unasked';
+    // A payment made straight on a blockchain: what to send where, in place of an online gateway's page
+    case PayCoin = 'pay_coin';
+    case PayCoinMemo = 'pay_coin_memo';
+    case PayCoinCopyAmount = 'pay_coin_copy_amount';
+    case PayCoinCopyAddress = 'pay_coin_copy_address';
+    case PayCoinCopyMemo = 'pay_coin_copy_memo';
+    case PayCoinPage = 'pay_coin_page';
+    case PayCoinWaiting = 'pay_coin_waiting';
+    case PayCoinConfirming = 'pay_coin_confirming';
+    // A transfer of less than the sum: while its page is open — its network answering, or not —, and once its time is over
+    case PayCoinShort = 'pay_coin_short';
+    case PayCoinShortUnread = 'pay_coin_short_unread';
+    case PayCoinShortOver = 'pay_coin_short_over';
+    case PayCoinUnreachable = 'pay_coin_unreachable';
+    case PayCoinClosed = 'pay_coin_closed';
+    // … and the hash of the transfer, given by its payer (TransactionHashHandler)
+    case PayCoinHash = 'pay_coin_hash';
+    case PayCoinHashHint = 'pay_coin_hash_hint';
+    case PayCoinHashAsk = 'pay_coin_hash_ask';
+    case PayCoinHashRefused = 'pay_coin_hash_refused';
+    case PayCoinHashNotFound = 'pay_coin_hash_not_found';
+    case PayCoinHashClosed = 'pay_coin_hash_closed';
+    case PayCoinHashKept = 'pay_coin_hash_kept';
+    // … of a payment a transfer of less came for, the whole sum still to be sent: its network answering, or not
+    case PayCoinHashShort = 'pay_coin_hash_short';
+    case PayCoinHashShortKept = 'pay_coin_hash_short_kept';
+    case PayCoinHashUnkept = 'pay_coin_hash_unkept';
     case ReceiptInReview = 'receipt_in_review';
     // A receipt refused: its method is blocked for the customer, or its order expired meanwhile
     case ReceiptBlocked = 'receipt_blocked';
@@ -234,6 +274,10 @@ enum BotText: string
     case ReceiptRejected = 'receipt_rejected';
     case PaymentCredited = 'payment_credited';
     case PaymentHeld = 'payment_held';
+    case PaymentUnconfirmed = 'payment_unconfirmed';
+    case PaymentUnconfirmedCoin = 'payment_unconfirmed_coin';
+    case PaymentMoneyBack = 'payment_money_back';
+    case PaymentMoneyBackEmail = 'payment_money_back_email';
     case OrderCancelledByAdmin = 'order_cancelled_by_admin';
     case PaymentRefunded = 'payment_refunded';
     case FreeOrderRefunded = 'free_order_refunded';

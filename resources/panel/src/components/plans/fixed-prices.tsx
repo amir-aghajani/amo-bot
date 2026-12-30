@@ -6,7 +6,7 @@ import { IconButton } from '@/components/icon-button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { CurrencyCode, CurrencyOption } from '@/lib/api-types'
-import { amountReadIn, TOMAN } from '@/lib/currencies'
+import { amountReadIn, currencyUnit, TOMAN } from '@/lib/currencies'
 import { formatNumber } from '@/lib/format'
 import { nextKey } from '@/lib/next-key'
 
@@ -123,7 +123,7 @@ export function FixedPrices({ rows, onChange, own, currencies, of, error, rowErr
                           >
                             {currency.name}{' '}
                             <bdi dir="ltr" className="text-footnote text-muted-foreground">
-                              {currency.code}
+                              {currencyUnit(currency.code)}
                             </bdi>
                           </SelectItem>
                         ))}

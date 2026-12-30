@@ -54,7 +54,7 @@ trait PricedInCurrency
      */
     private function repriced(Admin $admin, array $values, string $code, ?array $yes = null): View
     {
-        $to = Currency::tryFrom($code);
+        $to = Currency::listed($code);
         $field = $this->named([self::CURRENCY]);
         $now = Currencies::of($values[self::CURRENCY] ?? null);
         if ($to === null || $field === null || !$field->shown($values) || $to === $now) {

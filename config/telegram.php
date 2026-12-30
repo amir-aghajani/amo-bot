@@ -13,8 +13,9 @@ return static fn(ConfigValues $settings): array => [
     'webhook_secret' => $settings->string('TELEGRAM_WEBHOOK_SECRET'),
     // Override when routing through a Bot API mirror / local Bot API server.
     'api_url' => $settings->string('TELEGRAM_API_URL'),
-    // Update types the bot subscribes to.
-    'allowed_updates' => ['message', 'callback_query', 'my_chat_member'],
+    // Update types the bot subscribes to. A webhook keeps the list it was registered with until it is registered again
+    // (BotLifecycle::hearEverything()). Without pre_checkout_query no payment in Telegram Stars goes through.
+    'allowed_updates' => ['message', 'callback_query', 'my_chat_member', 'pre_checkout_query'],
     // Long-polling timeout in seconds (bot:poll).
     'poll_timeout' => $settings->int('TELEGRAM_POLL_TIMEOUT'),
 ];

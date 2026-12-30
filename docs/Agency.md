@@ -81,12 +81,14 @@ leads to the account.
 **Prices in a currency, at your rates.** An agent may write their plans' prices, their fixed prices in other currencies
 and their extras list in any currency you switched on in [«نرخ ارز»](Exchange-Rates.md#agents-shops) — the rates are
 yours, the main shop's, for every shop: they have no page of rates, and their forms say «این ارز را فروشگاه اصلی روشن
-نکرده است.» for a currency you did not switch on, and «نرخ این ارز الان آماده نیست؛ نرخ‌ها را فروشگاه اصلی تنظیم
-می‌کند و …» for one not usable now. Their plans' Toman move with your rates as yours do, and stop with them: switching a
-currency off, or its rate growing too old, stops what they priced in it too ([Plans](Plans.md#a-price-in-another-currency)).
-A method of theirs that asks in another currency — NOWPayments, should they add it — asks at your rate, unless it has a
-rate of its own. An agent's traffic stays
-priced in Toman, paid in Toman.
+نکرده است.» for a currency you did not switch on, and «نرخ این ارز الان آماده نیست؛ نرخ‌ها را فروشگاه اصلی تنظیم می‌کند
+و …» for one not usable now. Their plans' Toman move with your rates as yours do, and stop with them: switching a
+currency off, or its rate growing too old, stops what they priced in it too
+([Plans](Plans.md#a-price-in-another-currency)). A method of theirs that asks in another currency — NOWPayments, OxaPay,
+Crypto Pay, CoinPayments, Telegram Stars, or a coin straight to their own wallet, should they add it — asks at your
+rate, unless it has a rate of its own, as NOWPayments may. For a coin, the address they enter is where the money goes
+([Payment methods](Payment-Methods.md#straight-to-your-own-wallet)): yours reaches you, theirs reaches them. On BNB
+Smart Chain their form has no field for a node of one's own. An agent's traffic stays priced in Toman, paid in Toman.
 
 The same shop is theirs to run from their own bot's private chat: «⚙️ مدیریت» (or `/admin`) under their menu opens their
 panel's sections as the bot's menus, from the Telegram account the agency is theirs by, with nothing to set up. Their

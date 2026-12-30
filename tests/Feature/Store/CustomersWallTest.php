@@ -51,6 +51,7 @@ final class CustomersWallTest extends HttpTestCase
         'POST /subscriptions/{id}/extra-traffic' => ['gb' => 10, 'method_id' => self::METHOD],
         'POST /subscriptions/{id}/extra-time' => ['days' => 7, 'method_id' => self::METHOD],
         'POST /subscriptions/{id}/extra-devices' => ['devices' => 1, 'method_id' => self::METHOD],
+        'POST /payments/{id}/transaction' => ['transaction' => '7c2d4206c03a883dd9066d920c5a6d2a0b2b9f1e3f1d5e0c4b7a69788f1a2b3c'],
         'POST /tickets/{id}/messages' => ['body' => 'هنوز وصل نمی‌شود.'],
         'POST /tickets/{id}/rating' => ['rating' => 5],
     ];

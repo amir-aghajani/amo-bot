@@ -29,7 +29,7 @@ final class SarfeSource implements RateSource
 
     private const URL = 'https://sarfe.erfjab.com/api/prices';
 
-    /** Its prices in Toman, by the catalog's currency. */
+    /** Its prices in Toman, by the catalog's currency (TON's coin by its old name, the one it still lists). */
     private const SYMBOLS = [
         'USD' => 'usd', 'EUR' => 'eur', 'GBP' => 'gbp', 'AED' => 'aed', 'TRY' => 'try', 'USDT' => 'USDT/IRT', 'USDC' => 'USDC/IRT',
         'BTC' => 'BTC/IRT', 'ETH' => 'ETH/IRT', 'TRX' => 'TRX/IRT', 'TON' => 'TON/IRT', 'LTC' => 'LTC/IRT', 'DOGE' => 'DOGE/IRT',
@@ -96,7 +96,8 @@ final class SarfeSource implements RateSource
             $price = Decimal::of($prices[$symbol] ?? null);
 
             return match (true) {
-                $price === null || $coin[1] !== $currency->value => null,
+                // By its code or its ticker: TON's coin, renamed, may be listed by either.
+                $price === null || !in_array($coin[1], [$currency->value, $currency->unit()], true) => null,
                 $coin[2] === 'IRT' => RateQuote::single($currency, $symbol, $price),
                 $leg !== null && $currency !== Currency::USDT => RateQuote::single($currency, $symbol, $price)->crossed($leg),
                 default => null,

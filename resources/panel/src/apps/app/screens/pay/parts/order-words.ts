@@ -5,10 +5,11 @@ import type { OrderType, StoreOrder } from '@/lib/api-types'
 
 /**
  * An order's number as the bot, the shop's notices and its panels write it: «#52», in the digits support finds the
- * order by (a name, not an amount: no thousands separator).
+ * order by (a name, not an amount: no thousands separator). A left-to-right mark comes first, as in the server's
+ * messages: after Persian words the # would otherwise stand to the right of its digits.
  */
 export function orderNumber(id: number): string {
-  return `#${id}`
+  return `\u200e#${id}`
 }
 
 /** What each kind of order is, as a line under the payment's title. */

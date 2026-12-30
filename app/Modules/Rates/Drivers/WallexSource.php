@@ -18,7 +18,7 @@ use GuzzleHttp\ClientInterface;
  * Wallex (wallex.ir), an exchange: its whole market list in one public call (`/v1/markets`, no key, about 430 KB). A
  * market is its symbol («USDTTMN»): a base asset priced in Toman (TMN) or in Tether (USDT, crossed with the same
  * answer's USDTTMN — always that market, whatever symbol the owner reads Tether by), each price a string — "-" where it
- * has none (a market with no trade: its Toncoin markets, so it offers no Toncoin).
+ * has none (a market with no trade: those of the name TON, whose coin is read by the name it has now, GRAM).
  */
 final class WallexSource implements RateSource
 {
@@ -30,8 +30,8 @@ final class WallexSource implements RateSource
 
     /** Its markets priced in Toman, by the catalog's currency. */
     private const SYMBOLS = [
-        'USDT' => 'USDTTMN', 'USDC' => 'USDCTMN', 'BTC' => 'BTCTMN', 'ETH' => 'ETHTMN', 'TRX' => 'TRXTMN', 'LTC' => 'LTCTMN',
-        'DOGE' => 'DOGETMN',
+        'USDT' => 'USDTTMN', 'USDC' => 'USDCTMN', 'BTC' => 'BTCTMN', 'ETH' => 'ETHTMN', 'TRX' => 'TRXTMN', 'TON' => 'GRAMTMN',
+        'LTC' => 'LTCTMN', 'DOGE' => 'DOGETMN',
     ];
 
     /** The market a price in Tether is crossed with. */
@@ -86,7 +86,7 @@ final class WallexSource implements RateSource
     private static function market(array $markets, Currency $currency, string $symbol, ?RateQuote $leg = null): ?RateQuote
     {
         $market = $markets[$symbol] ?? null;
-        if (!is_array($market) || ($market['baseAsset'] ?? null) !== $currency->value || !is_array($market['stats'] ?? null)) {
+        if (!is_array($market) || ($market['baseAsset'] ?? null) !== $currency->unit() || !is_array($market['stats'] ?? null)) {
             return null;
         }
         $stats = $market['stats'];

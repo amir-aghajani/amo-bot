@@ -18,6 +18,12 @@ final class SettingsChangedException extends DomainRuleException
         parent::__construct(self::CHANGED_SINCE);
     }
 
+    /** @return array{now: non-empty-array<string, mixed>} */
+    public function facts(): array
+    {
+        return ['now' => $this->now];
+    }
+
     protected function field(): string
     {
         return 'opened';

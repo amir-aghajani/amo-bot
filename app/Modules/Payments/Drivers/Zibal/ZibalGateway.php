@@ -24,16 +24,17 @@ use GuzzleHttp\ClientInterface;
  * it is asked of v1/inquiry — status 1 or 2 money in, -1 not paid yet while its page takes money, a cancel, a bank's
  * refusal, a refund or a reversal none — and money in is confirmed by v1/verify (100 now, 201 before: both paid), the
  * amount Zibal says it took held to what was asked by the shop itself (verify takes none): another is held for support,
- * never verified as this payment, and so is one verified for an amount Zibal names nowhere. Zibal's public test account —
- * the merchant `zibal`, the method's test switch or its code — moves no money; a payment opened on it is asked of it
- * while the method is on it, and closed unasked once the method is live (an old test link "paid" would deliver for
- * nothing; Services\OnlinePayments closes it before asking); one opened with the gateway's own code is asked only with
- * that code — told by a keyed fingerprint of it (Contracts\CredentialBound), since another code's Zibal would answer it
- * knows no such track id —, and held for support should the shop give up on it first. Not its lazy method (request/lazy,
- * verify), whose payments go back to the card unless verified within 20 minutes. Its details kept on the payment
- * (`payments.invoice`): the track id, the amount asked in Rial, the page the shop's page leads on to, whether it was
- * opened on the test account and, if not, the fingerprint of the code it was opened with (`credential_print`, never the
- * code). A verified payment's bank reference (`refNumber`) is its reference.
+ * never verified as this payment, and so is one verified for an amount Zibal names nowhere. One it said was paid and did
+ * not verify has money in (OnlinePage::confirming()): refunded or reversed after that, it is held as money gone back.
+ * Zibal's public test account — the merchant `zibal`, the method's test switch or its code — moves no money; a payment
+ * opened on it is asked of it while the method is on it, and closed unasked once the method is live (an old test link
+ * "paid" would deliver for nothing; Services\OnlinePayments closes it before asking); one opened with the gateway's own
+ * code is asked only with that code — told by a keyed fingerprint of it (Contracts\CredentialBound), since another code's
+ * Zibal would answer it knows no such track id —, and held for support should the shop give up on it first. Not its lazy
+ * method (request/lazy, verify), whose payments go back to the card unless verified within 20 minutes. Its details kept
+ * on the payment (`payments.invoice`): the track id, the amount asked in Rial, the page the shop's page leads on to,
+ * whether it was opened on the test account and, if not, the fingerprint of the code it was opened with
+ * (`credential_print`, never the code). A verified payment's bank reference (`refNumber`) is its reference.
  */
 final class ZibalGateway implements CredentialBound
 {
@@ -68,10 +69,12 @@ final class ZibalGateway implements CredentialBound
 
     /**
      * A payment's status that took no money: cancelled by the customer (3), refused by the bank — the card, its balance,
-     * its password, its limits, the switch (4 to 12) —, refunded or being refunded (15, 16), reversed (18), or refused as
-     * the merchant's (21).
+     * its password, its limits, the switch (4 to 12) —, or refused as the merchant's (21).
      */
-    private const NO_MONEY = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 18, 21];
+    private const NO_MONEY = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 21];
+
+    /** A payment's status once its money went back to the payer: refunded or being refunded (15, 16), reversed (18). */
+    private const GIVEN_BACK = [15, 16, 18];
 
     public function __construct(
         private readonly string $merchant,
@@ -155,19 +158,21 @@ final class ZibalGateway implements CredentialBound
         $state = GatewayHttp::code($answer['status'] ?? null);
 
         return match (true) {
-            in_array($state, self::PAID, true) => $this->verify($payment, $merchant, $track, $rial, $answer),
+            in_array($state, self::PAID, true) => self::confirming(fn(): OnlineVerdict => $this->verify($payment, $merchant, $track, $rial, $answer)),
             // Not paid: maybe not yet — the customer may still be on its page.
             $state === self::AWAITING => self::whilePageOpen($payment),
             in_array($state, self::NO_MONEY, true) => OnlineVerdict::closed(),
+            in_array($state, self::GIVEN_BACK, true) => self::wentBack($payment, "Zibal gave the money of track id {$track}, which it had said was paid, back to the payer (status {$state}): none of it is the shop's"),
             default => throw new GatewayUnavailableException(self::refusal("did not say what came of track id {$track}", $status, $answer)),
         };
     }
 
     /**
      * Money in: the amount Zibal says it took held to the one asked first — another is never verified as this payment —,
-     * then confirmed by v1/verify: paid now (100) or before (201), with its bank reference. Anything else (202: not paid
-     * after all) is asked again later. Verified, its amount named nowhere — neither here nor in the inquiry —, it is held
-     * for support: Zibal keeps the money, and asking again would only say "verified before" until the shop gave up on it.
+     * then confirmed by v1/verify: paid now (100) or before (201), with its bank reference. Anything else (202: not paid,
+     * or failed, whatever the inquiry said) is asked again later, its money taken to be in. Verified, its amount named
+     * nowhere — neither here nor in the inquiry —, it is held for support: Zibal keeps the money, and asking again would
+     * only say "verified before" until the shop gave up on it.
      *
      * @param array<string, mixed> $inquiry
      */

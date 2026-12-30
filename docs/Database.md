@@ -187,6 +187,17 @@ the update screen for as long as the key is missing, and once in «خطاها»
 ([When something went wrong](Upgrading.md#when-something-went-wrong)). `DatabaseVersion::SIGNS` names no key, so such a
 shop is not taken for one short of its lock. Last, `loyalty_tiers.sort`, which nothing read, is dropped.
 
+### What 0.15.0 changed
+
+`database/upgrades/0.15.0.php` brings a 0.14.0 database, whose tables are 0.13.0's, to 0.15.0: three new, empty tables
+for the payments made straight on a blockchain — `chain_wallets`, `chain_transfers` and `chain_asks`
+([below](#payments-straight-on-a-blockchain)). No row of the shop changes, and no column of another table: what such a
+payment asks is in the `payments` columns every currency uses and in its `invoice`. It takes 16 steps, every one guarded
+on its own: one table after another, each with its unique keys, its indexes and its foreign key before the next is made,
+and last of all the column `chain_asks.looked`, by which `DatabaseVersion::SIGNS` knows the version — so a database read
+as this version has every key that a transfer, or an amount, is one payment's by. A backup made before 0.15.0 is
+restored as it was.
+
 ## What the schema must keep
 
 What every supported database takes, measured on MySQL and MariaDB. `tests/Unit/Database/SchemaTest` holds
@@ -199,6 +210,14 @@ What every supported database takes, measured on MySQL and MariaDB. `tests/Unit/
 - no cascading foreign key on a column a stored generated column is computed from (MySQL refuses it; MariaDB does not);
 - whatever copies rows whole asks `Schema::writable()` for a table's columns: a generated one takes no value;
 - every timestamp that may not be null has a default.
+
+**A key of a JSON column is written alone by `Core\Database\JsonKeys::write()`** when its value may be a list or a map,
+or the column may hold nothing. Laravel's own `column->key` update writes a list as `cast(? as json)`, which MariaDB
+does not know (error 1064), and on a column that is null or `[]` MySQL and MariaDB keep none of it; SQLite takes both,
+so the suite is green. The marks `Services\OnlinePayments` writes on a payment's `invoice` go through it, and
+`tests/Unit/Database/JsonKeysTest` compiles them for MySQL. On MariaDB 10.11 every kind of value was written so and read
+back, by two processes at once too; on a real MySQL 8 the statement has not been run. A plain number or a yes on a column that holds an object may
+go Laravel's way.
 
 ## Kinds of data
 
@@ -238,8 +257,8 @@ What every supported database takes, measured on MySQL and MariaDB. `tests/Unit/
   queued period being begun is kept there too, as kind `period`, one a service: whether its counters were emptied
   already.
 - **Shops**: every row of a shop carries `bot_id` and its model the `BelongsToBot` scope; servers, grants, the exchange
-  rates and the agency's tables belong to the installation as a whole — see
-  [Architecture](Architecture.md#many-bots-one-database).
+  rates, the agency's tables and what is kept of [the blockchains](#payments-straight-on-a-blockchain) belong to the
+  installation as a whole — see [Architecture](Architecture.md#many-bots-one-database).
 - **Secrets** (panel passwords, bot tokens, TOTP secrets, a website's captcha settings, a service's own username and
   password) are encrypted at rest under `APP_KEY` — by the `Encrypted` and `EncryptedArray` casts, an import's connections
   and a service's credentials by the code that owns them —; a value that no longer decrypts reads as empty and is logged.
@@ -278,6 +297,41 @@ the shop's clock: the latest moment kept.
   connected late, a client extended on its panel by hand) when the sync copies it, and the end of a gateway's page.
 
 Moving the columns to `DATETIME` is on the [Roadmap](Roadmap.md).
+
+### Payments straight on a blockchain
+
+Three tables hold what the shops know of the chains ([Drivers](Drivers.md#payments-straight-on-a-blockchain)), written
+by `Drivers\Chain\ChainBook` and `WalletReader` (a wallet's lease and its failures) and read by nothing else. They are
+the installation's, no shop's: one wallet may serve several methods and shops, and a transfer is nobody's twice.
+
+| Table | A row is | What must hold is a unique key's to say |
+|---|---|---|
+| `chain_wallets` | one coin at one address of a network: where its next read begins (`cursor`), up to when its list is known whole (`read_to`), before when transfers may be missing (`gap_until`), the reads in a row that came no further, and the lease of the one reader at work | `network`, `coin`, `address`: watched once, whoever's method it is |
+| `chain_transfers` | one transfer that came to a wallet: its transaction, its amount, when, its comment if it is one of the shop's, the payment it paid (`payment_id`) and the payment support was told of it for (`held_payment_id`) | `wallet_id`, `transaction`, `units`, `position`: kept once however often it is read, `position` telling apart equal ones of one transaction |
+| `chain_asks` | the amount one payment asks there (`units`: the shop's ask, `asked`, and a part of its own below it, `tail`), its comment (`memo`), from when and until when they are its own, and, for each transaction named on it (`looked`), when it was last asked about (`at`), last came to nothing (`nothing`: 0 never, the largest integer for good) and was last unknown to the network (`unknown`) | `wallet_id` with each of `units`, `tail` and `memo`: no two payments' alike; and with `payment_id`, `asked`: one amount a payment however often it is opened |
+
+- **A transfer pays one payment by one conditional update** of `payment_id`, from null: no lock taken before, no count.
+  It is written by its row's id, read plainly first (`ChainBook::mark()`, support's mark `held_payment_id` too), so
+  every such write locks the row before any index of it: led there by the index a payment moves the row in, two of them
+  waited for each other on MariaDB; written so, they did not in 6,000 forced rounds there. It is not tried again here,
+  since it may be a part of its caller's transaction; one that gives way all the same is "could not ask", and the next
+  ask goes on. The end of an amount (`chain_asks.until`), moved when a payment is opened again, is written by the row's id
+  alone for the same reason (`ChainBook::reserve()`).
+- **An address and a transaction's id are `binary`** columns, compared by their bytes. MySQL compares text whatever its
+  case, and on TON two addresses may differ in nothing else.
+- **Amounts are the coin's base units, as digits in a string** (`Drivers\Chain\Units`): on a chain of 18 decimals ten
+  dollars are past what an integer column, or PHP, can hold. They are never summed or ordered in SQL.
+- **A payment, its shop and its customer are plain numbers, with no foreign key**, on purpose: an amount once shown and
+  a transfer once spent stay so when the payment's row is gone. An ask is deleted an hour after its two days (`until`),
+  at the wallet's next opening; a transfer that paid nothing after 180 days; one that paid never.
+- **`opened_at`, `until`, `made_at`, `read_to` and `gap_until` are on the network's clock**, not the server's;
+  `read_at`, `failing_from`, `failed_at` and the lease are on the server's.
+- **Backups**: the three are `BackupTables::OWNER`. A whole installation's backup holds them and its restore puts them
+  back with the payments. One shop's holds none, and its restore leaves them as they are, so what a transfer paid since
+  stays spent; a payment number the restore gives out again drops the ask kept under it for the payment before
+  (`ChainBook::releaseReused()`).
+- **A merge of two accounts** moves `chain_asks.user_id` to the survivor (`AccountMerger::REFERENCES`): both accounts'
+  unpaid amounts count against the most one customer may hold.
 
 ## Indexes
 

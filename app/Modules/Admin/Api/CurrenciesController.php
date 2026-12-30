@@ -40,7 +40,7 @@ final class CurrenciesController extends ApiController
         $owner = Principal::of($request)->kind === PrincipalKind::Owner;
 
         return $this->json($response, [
-            'currencies' => array_map(fn(Currency $currency): array => $this->option($currency, $owner), Currency::cases()),
+            'currencies' => array_map(fn(Currency $currency): array => $this->option($currency, $owner), Currency::catalog()),
             'rounding_step' => $this->settings->read()->roundingStep,
         ]);
     }

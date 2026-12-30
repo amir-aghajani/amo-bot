@@ -11,6 +11,7 @@ use App\Modules\Bots\Enums\SellingSuspension;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Payments\DTO\SeenTransfer;
 use App\Modules\Payments\Enums\DepositStatus;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\Deposit;
@@ -176,6 +177,8 @@ final class ReportsKeepSecretsTest extends BotTestCase
             },
             // The bot a report is about is an agent's.
             Bot::class => $bot->isMain() ? $this->agentBot() : $bot,
+            // A transfer on a public chain: no secret in it.
+            SeenTransfer::class => new SeenTransfer(Currency::USDT, '9.25', now()->toDateTimeImmutable(), str_repeat('a', 64), 41),
             Topic::class => Topic::Errors,
             Currency::class => Currency::USD,
             Carbon::class, \DateTimeInterface::class => now(),

@@ -21,10 +21,13 @@ use App\Modules\Payments\DTO\PaymentInitiation;
 use App\Modules\Payments\DTO\PaymentResult;
 use App\Modules\Payments\Enums\CancelOutcome;
 use App\Modules\Payments\Enums\GatewayKind;
+use App\Modules\Payments\Enums\MoneyPlace;
 use App\Modules\Payments\Enums\OnlineSettlement;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Exceptions\MethodUnavailableException;
+use App\Modules\Payments\Exceptions\PaymentConfirmingException;
+use App\Modules\Payments\Exceptions\PaymentHeldException;
 use App\Modules\Payments\Exceptions\PaymentSettledException;
 use App\Modules\Payments\Exceptions\ReceiptBlockedException;
 use App\Modules\Payments\Exceptions\RefundRefusedException;
@@ -47,6 +50,7 @@ use App\Modules\Users\Services\WalletService;
 use App\Support\Money;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -92,8 +96,8 @@ final class PaymentService
     /**
      * The note on an online payment whose page opens once (Contracts\SingleUsePage), its customer led on to it, closed as
      * the order's next checkout opened a new one (openOnline()): its gateway is still asked about it a while — settled, if
-     * it confirms money paid on it; a gateway of such pages (Vandar) gives money it never confirmed back. Worded to hold
-     * after the asking ends, as the note stays.
+     * it confirms money paid on it; a gateway of such pages (Vandar and PayStar among them) gives money it never confirmed
+     * back. Worded to hold after the asking ends, as the note stays.
      */
     public const NOTE_REPLACED = 'صفحه تازه‌ای برای این سفارش باز شد؛ اگر با این صفحه پرداخت شده باشد، با تایید درگاه ثبت می‌شود و اگر تایید نشود، درگاه مبلغ را برمی‌گرداند';
 
@@ -151,6 +155,19 @@ final class PaymentService
     public const NOTE_HELD_UNCONFIRMED = 'درگاه این پرداخت را تایید نکرد یا روشن نگفت که تایید کرده است؛ پشتیبانی تا پولش را در پنل درگاه نبیند نباید آن را دستی تایید کند';
 
     /**
+     * NOTE_HELD of a payment a transfer was named on that is in the shop's wallet, final, and no payment's by its amount or
+     * its time (Enums\UnverifiedHold::Unclaimed): the money is real, and nothing says it is this customer's. In its
+     * network's words already: only a payment made straight on a blockchain is held so.
+     */
+    public const NOTE_HELD_UNCLAIMED = 'واریزی با هشی که برای این پرداخت ثبت شده به کیف پول فروشگاه رسیده است، ولی مبلغ یا زمانش با هیچ پرداختی جور نیست و معلوم نیست واریز چه کسی است؛ پشتیبانی باید پیش از دادن هر چیزی، مبلغ و مشتری را بررسی کند';
+
+    /**
+     * NOTE_HELD of a payment made straight on a blockchain whose money was sent after its time was over and is worth less by
+     * now than its sum, or the shop has no rate to say it by (Enums\UnverifiedHold::CameLate).
+     */
+    public const NOTE_HELD_CAME_LATE = 'واریز این پرداخت پس از پایان مهلت آن فرستاده شده و ارزش امروز آن از مبلغ پرداخت کمتر است یا فروشگاه نرخی برای آن ندارد؛ پشتیبانی باید حق مشتری را به ارزش امروز بدهد (مقداری که رسیده است ضرب در «نرخ خوانده‌شده» همان ارز در «نرخ ارز»، یا نرخ نگه‌داشته پایین‌تر آنجا)، نه به اندازه مبلغ پرداخت';
+
+    /**
      * The notes of an online payment closed knowing nothing was paid on it: its gateway said so under the credential it
      * was opened with (NOTE_LINK_CLOSED, askedAfterAll()'s included), or it was opened in test mode (NOTE_OPENED_IN_TEST)
      * — kept when it is cancelled after (expire(), settle()): Services\OnlinePayments never holds one for a credential
@@ -159,7 +176,37 @@ final class PaymentService
     public const CLOSED_KNOWN_UNPAID = [self::NOTE_LINK_CLOSED, self::NOTE_OPENED_IN_TEST];
 
     /** The notes a hold for support writes — support's words, never the customer's to read; an earlier version's too. */
-    public const HELD_NOTES = [self::NOTE_HELD, self::NOTE_HELD_MONEY_BACK, self::NOTE_HELD_UNCONFIRMED, self::NOTE_UNSETTLED, self::NOTE_UNSETTLED_TWO_DAYS, self::NOTE_CLOSED_WITH_MONEY, self::NOTE_GATEWAY_GONE, self::NOTE_UNFOLLOWED, self::NOTE_UNFOLLOWED_RETURNS];
+    public const HELD_NOTES = [self::NOTE_HELD, self::NOTE_HELD_MONEY_BACK, self::NOTE_HELD_UNCONFIRMED, self::NOTE_HELD_UNCLAIMED, self::NOTE_HELD_CAME_LATE, self::NOTE_UNSETTLED, self::NOTE_UNSETTLED_TWO_DAYS, self::NOTE_CLOSED_WITH_MONEY, self::NOTE_GATEWAY_GONE, self::NOTE_UNFOLLOWED, self::NOTE_UNFOLLOWED_RETURNS];
+
+    /** The note on a payment that could not be opened (GatewayUnavailableException::UNAVAILABLE) by a method with no gateway of its own. */
+    private const METHOD_UNAVAILABLE = 'این روش پرداخت الان در دسترس نیست؛ کمی بعد دوباره امتحان کنید یا روش دیگری را انتخاب کنید.';
+
+    /**
+     * What these notes say of a payment made straight on a blockchain (noteWords()): it has no gateway that answers and no
+     * panel to look in, only its network and the shop's wallet.
+     */
+    private const COIN_NOTES = [
+        GatewayUnavailableException::UNAVAILABLE => self::METHOD_UNAVAILABLE,
+        self::NOTE_LINK_CLOSED => 'مهلت پرداخت تمام شد و واریزی برای آن پیدا نشد',
+        self::NOTE_UNANSWERED => 'مهلت پرداخت تمام شد و فروشگاه نتوانست نتیجه‌اش را از شبکه بگیرد؛ معلوم نیست پرداخت انجام شده است یا نه. اگر انجام شده است، پشتیبانی آن را با هش تراکنش بررسی و ثبت می‌کند',
+        self::NOTE_HELD => 'واریزی که برای این پرداخت پیدا شد با مبلغ یا زمان آن جور نیست؛ پشتیبانی باید آن را با هش تراکنش در شبکه بررسی کند',
+        self::NOTE_HELD_UNCONFIRMED => 'فروشگاه نتوانست واریز این پرداخت را در شبکه تایید کند؛ پشتیبانی تا پولش را در کیف پول فروشگاه نبیند نباید آن را دستی تایید کند',
+        self::NOTE_UNSETTLED => 'واریزی که برای این پرداخت در شبکه دیده شد تا پایان مهلت بررسی هم نهایی نشد؛ پشتیبانی باید آن را با هش تراکنش در شبکه بررسی کند',
+        self::NOTE_CLOSED_WITH_MONEY => 'واریزی که پیش‌تر برای این پرداخت در شبکه دیده شده بود نهایی نشد؛ پشتیبانی باید آن را با هش تراکنش در شبکه بررسی کند',
+        self::NOTE_UNFOLLOWED_RETURNS => 'فروشگاه نتوانست نتیجه هشی را که برای این پرداخت ثبت شده است از شبکه بگیرد؛ پشتیبانی باید آن را در شبکه بررسی کند',
+    ];
+
+    /** What these notes say of a payment in Telegram Stars (noteWords()): its money is in the bot's own balance, in Telegram. */
+    private const STARS_NOTES = [
+        GatewayUnavailableException::UNAVAILABLE => self::METHOD_UNAVAILABLE,
+        self::NOTE_LINK_CLOSED => 'مهلت پرداخت تمام شد و ستاره‌ای برای آن پرداخت نشد',
+        self::NOTE_UNANSWERED => 'مهلت پرداخت تمام شد و تلگرام جواب نداد؛ معلوم نیست پرداخت انجام شده است یا نه. اگر انجام شده است، پشتیبانی آن را در تراکنش‌های ستاره ربات در تلگرام بررسی و ثبت می‌کند',
+        self::NOTE_HELD => 'ستاره‌هایی که برای این پرداخت به ربات رسید با تعداد خواسته‌شده یکی نیست؛ پشتیبانی باید آن را در تراکنش‌های ستاره ربات در تلگرام بررسی کند',
+        self::NOTE_HELD_UNCONFIRMED => 'تلگرام این پرداخت را تایید نکرد یا فروشگاه نتوانست درباره آن بپرسد؛ پشتیبانی تا ستاره‌هایش را در تراکنش‌های ربات در تلگرام نبیند نباید آن را دستی تایید کند',
+        self::NOTE_UNSETTLED => 'تلگرام از پرداخت ستاره برای این سفارش خبر داد، ولی تا پایان مهلت بررسی هم در تراکنش‌های ربات دیده نشد؛ پشتیبانی باید آن را در تراکنش‌های ستاره ربات در تلگرام بررسی کند',
+        self::NOTE_CLOSED_WITH_MONEY => 'تلگرام پیش‌تر از پرداخت ستاره برای این سفارش خبر داده بود، ولی پرداخت بی‌نتیجه بسته شد؛ پشتیبانی باید آن را در تراکنش‌های ستاره ربات در تلگرام بررسی کند',
+        self::NOTE_UNFOLLOWED => 'تلگرام برای این پرداخت از تراکنش‌هایی خبر داد که فروشگاه نتوانست نتیجه‌شان را بگیرد؛ پشتیبانی باید آن را در تراکنش‌های ستاره ربات در تلگرام بررسی کند',
+    ];
 
     /**
      * Minutes an online payment's page must still take money for a checkout to show it again; one closing sooner is left
@@ -199,6 +246,63 @@ final class PaymentService
     ) {}
 
     /**
+     * A payment's note as it is read: where it speaks of a gateway, in the words of where its money is seen (`$place`) —
+     * its network's (COIN_NOTES), or Telegram's (STARS_NOTES). The note kept is the same for every gateway — code tells
+     * payments apart by it —, so its words are chosen where it is shown.
+     */
+    public static function noteWords(?string $note, MoneyPlace $place): ?string
+    {
+        return $note === null ? null : match ($place) {
+            MoneyPlace::Panel => $note,
+            MoneyPlace::Network => self::COIN_NOTES[$note] ?? $note,
+            MoneyPlace::Telegram => self::STARS_NOTES[$note] ?? $note,
+        };
+    }
+
+    /**
+     * The order's online payment held for support and still waiting — pending, or failed with its page
+     * (OnlinePayments::awaitsSupport()) —, whatever its method: one support cancelled holds nothing. Null for none.
+     */
+    public static function heldOf(Order $order): ?Payment
+    {
+        return $order->payments()->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::Failed->value])->whereNotNull('invoice->held')->first();
+    }
+
+    /**
+     * A payment of the order held for support (heldOf()) may be money its gateway took: the order is paid no other way
+     * meanwhile.
+     *
+     * @throws PaymentHeldException
+     */
+    public static function refuseHeld(Order $order): void
+    {
+        $held = self::heldOf($order);
+        if ($held !== null) {
+            throw new PaymentHeldException($held);
+        }
+    }
+
+    /**
+     * The order's payments with that method its gateway has money on, not settled yet (OnlinePayments::hasMoneyIn()), the
+     * newest first: unpaid, replaced ones among them, and not held. Neither one support cancelled, nor one opened in the
+     * gateway's test mode while the method is live, on which no money moved.
+     *
+     * @return Collection<int, Payment>
+     */
+    public function moneyIn(Order $order, PaymentMethod $method): Collection
+    {
+        return $order->payments()
+            ->where('payment_method_id', $method->id)
+            ->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::Failed->value])
+            ->whereNotNull('invoice->money_in')
+            ->whereNull('invoice->held')
+            ->latest('id')
+            ->with('method')
+            ->get()
+            ->reject(fn(Payment $payment): bool => GatewayRegistry::openedInTest($payment) === true && !$this->gateways->inTestMode($payment->method));
+    }
+
+    /**
      * Starts paying an open order, at an amount within the method's bounds. The wallet settles at once: the payment is
      * made, charged and the order paid in one transaction, then delivered — losing the order to another payment at that
      * moment leaves nothing behind; the order's row is locked first, as a cancel takes it (dropping()), before the new
@@ -217,6 +321,9 @@ final class PaymentService
      * @throws MethodUnavailableException 422 on `method_id`: the customer may not use the method (its block list, it off
      *                                    or asking an older account), the amount is outside its bounds, or no card of
      *                                    it has room for it today; nothing was written
+     * @throws PaymentConfirmingException 422 on `status`: an online payment of the order with the method has money in at
+     *                                    its gateway, and its page cannot be shown again; nothing was written
+     * @throws PaymentHeldException 422 on `status`: an online payment of the order is held for support; nothing was written
      */
     public function createForOrder(Order $order, PaymentMethod $method): array
     {
@@ -542,9 +649,9 @@ final class PaymentService
      * The payments screen's cancel: drops an unpaid payment and, with it, its open order and the order's other open
      * payments — unless another payment of the order may be the money, a receipt in review or a card transfer taken in
      * support's private chat (Payment::isWithSupport()): then this payment goes alone and the rest is left for support.
-     * An online payment held after its order closed, nobody's word on it yet (OnlinePayments::awaitsDecision()), is
-     * support's word that they settled it with the customer: their name and note go on it, off the held queue — nothing
-     * else moves.
+     * An online payment held after its order closed, nobody's word on it yet (OnlinePayments::awaitsDecision(): one support
+     * cancelled before it was held among them), is support's word that they settled it with the customer: their name and
+     * note go on it, off the held queue — nothing else moves.
      */
     public function cancel(Payment $payment, string $reviewer, ?string $note): CancelOutcome
     {
@@ -779,6 +886,8 @@ final class PaymentService
      *
      * @return array{payment: Payment, initiation: PaymentInitiation}
      * @throws OrderNotPayableException the order is not open any more; nothing was written
+     * @throws PaymentConfirmingException money in on a payment of it whose page cannot be shown again; nothing was written
+     * @throws PaymentHeldException one of its payments is held for support; nothing was written
      */
     private function payOnline(Order $order, PaymentMethod $method, OnlineGateway $gateway): array
     {
@@ -809,16 +918,24 @@ final class PaymentService
      * opens once (Contracts\SingleUsePage) and whose customer was led on to it (`led`, CallbackController::gatewayPage())
      * is closed (closeOnline(), NOTE_REPLACED) — still asked of its gateway, which settles money paid on it
      * (OnlinePayments, which asked it just now: paidBefore()) — and a new one opened. One never opened on its gateway
-     * yet asks what its method asks now in its currency (inCurrency()), as a new one would.
+     * yet asks what its method asks now in its currency (inCurrency()), as a new one would. Before any of this: never a
+     * new page beside a payment with money in at its gateway (withMoneyIn()).
      *
      * @throws OrderNotPayableException
      * @throws MethodUnavailableException a never-opened one's currency has no usable rate now
+     * @throws PaymentConfirmingException money in on one whose page cannot be shown again
+     * @throws PaymentHeldException one held for support since the checkout asked (Checkout::pay())
      */
     private function openOnline(Order $order, PaymentMethod $method): Payment
     {
         return $this->db->transaction(function () use ($order, $method): Payment {
             if (Order::query()->whereKey($order->id)->lockForUpdate()->value('status') !== OrderStatus::Pending) {
                 throw new OrderNotPayableException($order);
+            }
+            self::refuseHeld($order);
+            $moneyIn = $this->withMoneyIn($order, $method);
+            if ($moneyIn !== null) {
+                return $moneyIn;
             }
 
             $pending = static fn() => $order->payments()
@@ -850,6 +967,36 @@ final class PaymentService
 
             return $this->newPayment($order, $method);
         });
+    }
+
+    /**
+     * The order's payment with that method its gateway has money on, not settled yet (moneyIn()), to be shown again as it
+     * is, however little time its page has left, or none — closed meanwhile, its money found late, too: a new page beside
+     * it would have the customer pay twice. (One paid in part is paid the rest on that same page, where its gateway takes
+     * it: OnlinePayments::takesRest().) Null for none.
+     *
+     * @throws PaymentConfirmingException its page cannot be shown again: it opens once and its customer was led on to it
+     *                                    (`led`) — replaced already or not —, or its method would not (GatewayRegistry::
+     *                                    offersAgain()), or it was made straight on a blockchain and its transfer found:
+     *                                    the address is not shown to be sent to twice — but for a transfer of less,
+     *                                    while the whole sum may still be sent (OnlinePayments::sendsWhole())
+     */
+    private function withMoneyIn(Order $order, PaymentMethod $method): ?Payment
+    {
+        $payments = $this->moneyIn($order, $method);
+        $latest = $payments->first();
+        if ($latest === null) {
+            return null;
+        }
+        if ($this->gateways->namedByPayer($method->driver)) {
+            // Shown again only while each of them waits for the whole sum anew: one on its way may be that.
+            $coming = $payments->first(static fn(Payment $payment): bool => !OnlinePayments::sendsWhole($payment));
+
+            return $coming === null ? $latest : throw PaymentConfirmingException::onNetwork($coming);
+        }
+
+        return $payments->first(fn(Payment $payment): bool => !isset($payment->invoice['led']) && $this->gateways->offersAgain($payment))
+            ?? throw ($this->gateways->credentialMoved($latest) ? PaymentConfirmingException::moved($latest) : PaymentConfirmingException::atGateway($latest));
     }
 
     /**
@@ -917,10 +1064,11 @@ final class PaymentService
      */
     private function settledHeld(Payment $payment, string $reviewer, ?string $note): bool
     {
-        $values = ['reviewer' => $reviewer, 'note' => $note ?? $payment->note, 'updated_at' => $payment->freshTimestamp()];
+        $anew = 'invoice->' . OnlinePayments::HELD_ANEW;
+        $values = ['reviewer' => $reviewer, 'note' => $note ?? $payment->note, $anew => null, 'updated_at' => $payment->freshTimestamp()];
         $written = Payment::query()->whereKey($payment->id)
             ->where('status', PaymentStatus::Cancelled->value)
-            ->whereNull('reviewer')
+            ->where(static fn(Builder $undecided) => $undecided->whereNull('reviewer')->orWhereNotNull($anew))
             ->whereNotNull('invoice->held')
             ->toBase()
             ->update($values) === 1;

@@ -43,6 +43,20 @@
    "dayClose": "0.27047",
    "dayChange": "-0.74"
   },
+  "gram-usdt": {
+   "isClosed": false,
+   "bestSell": "0.691",
+   "bestBuy": "0.687",
+   "volumeSrc": "92598.4465397356",
+   "volumeDst": "64808.8125856289",
+   "latest": "0.687",
+   "mark": "0.684",
+   "dayLow": "0.686",
+   "dayHigh": "0.713",
+   "dayOpen": "0.706",
+   "dayClose": "0.687",
+   "dayChange": "-2.69"
+  },
   "ltc-usdt": {
    "isClosed": false,
    "bestSell": "37.7",

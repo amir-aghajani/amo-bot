@@ -100,14 +100,29 @@ final class ConverterTest extends TestCase
 
     public function testTheCatalogHasEachCurrencysScaleKindAndWords(): void
     {
-        self::assertSame(['IRT' => 0, 'USD' => 2, 'EUR' => 2, 'GBP' => 2, 'AED' => 2, 'TRY' => 2, 'USDT' => 2, 'USDC' => 2, 'BTC' => 8, 'ETH' => 8, 'TRX' => 2, 'TON' => 4, 'LTC' => 8, 'DOGE' => 2], array_combine(array_column(Currency::cases(), 'value'), array_map(static fn(Currency $c): int => $c->scale(), Currency::cases())));
+        self::assertSame(['IRT' => 0, 'USD' => 2, 'EUR' => 2, 'GBP' => 2, 'AED' => 2, 'TRY' => 2, 'USDT' => 2, 'USDC' => 2, 'BTC' => 8, 'ETH' => 8, 'TRX' => 2, 'TON' => 4, 'LTC' => 8, 'DOGE' => 2, 'XTR' => 0], array_combine(array_column(Currency::cases(), 'value'), array_map(static fn(Currency $c): int => $c->scale(), Currency::cases())));
         self::assertSame([CurrencyKind::Base, CurrencyKind::Fiat, CurrencyKind::Crypto], [Currency::IRT->kind(), Currency::AED->kind(), Currency::USDT->kind()]);
         self::assertSame(['تومان', 'دلار آمریکا', 'تتر', 'بیت‌کوین'], [Currency::IRT->title(), Currency::USD->title(), Currency::USDT->title(), Currency::BTC->title()], 'the dollar and Tether are two currencies');
         self::assertSame(['$', '₺', 'USDT', 'AED'], [Currency::USD->symbol(), Currency::TRY->symbol(), Currency::USDT->symbol(), Currency::AED->symbol()]);
         self::assertNotContains(Currency::IRT, Currency::foreign());
         self::assertCount(13, Currency::foreign());
+        self::assertSame([Currency::IRT, ...Currency::foreign()], Currency::catalog());
         foreach (Currency::cases() as $currency) {
             self::assertDoesNotMatchRegularExpression('/[\x{064B}-\x{065F}\x{06C0}]/u', $currency->title(), 'plain Persian: no diacritics, no «ۀ»');
         }
+    }
+
+    /** Renamed by its network in June 2026: read by its new name, stored by the old one. */
+    public function testTonsCoinIsGramToWhoReadsIt(): void
+    {
+        self::assertSame(['TON', 'GRAM', 'GRAM', 'گرام'], [Currency::TON->value, Currency::TON->symbol(), Currency::TON->unit(), Currency::TON->title()]);
+    }
+
+    public function testTheTelegramStarIsAskedInButIsNoneOfTheCatalog(): void
+    {
+        self::assertNotContains(Currency::XTR, Currency::catalog());
+        self::assertSame([CurrencyKind::InApp, false, 'Stars', 'USD'], [Currency::XTR->kind(), Currency::XTR->isListed(), Currency::XTR->unit(), Currency::USD->unit()]);
+        self::assertSame([null, null, Currency::USD, Currency::IRT], [Currency::listed('XTR'), Currency::listed('nope'), Currency::listed('USD'), Currency::listed('IRT')]);
+        self::assertSame(['39', '1'], [Converter::fromToman('50000', Currency::XTR, '1300'), Converter::fromToman('1', Currency::XTR, '1300')], 'whole Stars, rounded up');
     }
 }

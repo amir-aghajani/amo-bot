@@ -24,7 +24,7 @@ import { SwitchRow } from '@/components/switch-row'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import type { BotSettingsData, CurrencyCode, CurrencyOption, ServerRow } from '@/lib/api-types'
-import { formatIn, TOMAN, tomanNow } from '@/lib/currencies'
+import { currencyUnit, formatIn, TOMAN, tomanNow } from '@/lib/currencies'
 import { isolate } from '@/lib/direction'
 import { formatDays, formatDevices, formatGb, formatMoney, formatNumber, wholeNumberOf } from '@/lib/format'
 import { CUSTOM_SERVICE_SETTINGS, EXTRA_OPTIONS, PACKAGE, TIER_PRICES } from '@/lib/limits'
@@ -187,9 +187,9 @@ function QuantityPart({ kind, form, held, pricing }: { kind: QuantityKind; form:
   const field = words.fields
   const { currency } = pricing
   const offered = offeredOf(values[field.tiers], values[field.min], values[field.max], values[field.options], currency)
-  // «تومان», or another currency by its code, set apart.
+  // «تومان», or another currency by its unit, set apart.
   const toman = currency.code === TOMAN
-  const unitName = toman ? 'تومان' : isolate(currency.code)
+  const unitName = toman ? 'تومان' : isolate(currencyUnit(currency.code))
 
   return (
     <FormPart icon={words.icon} title={words.title} about={words.about}>

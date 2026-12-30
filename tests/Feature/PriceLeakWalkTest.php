@@ -70,6 +70,7 @@ use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
 use Tests\Support\FakeTelegram;
 use Tests\Support\GiftRows;
+use Tests\Support\PaysOnChain;
 
 /**
  * The leak walk of «نمایش قیمت»: customers read the shop's styles, admins full Toman. A sentinel style — Rial, four zeros
@@ -88,6 +89,7 @@ use Tests\Support\GiftRows;
 final class PriceLeakWalkTest extends HttpTestCase
 {
     use GiftRows;
+    use PaysOnChain;
 
     /** The sentinel's unit, and the sentinel itself on every customer surface; the main style stays full Toman. */
     private const UNIT = 'XQ';
@@ -148,6 +150,7 @@ final class PriceLeakWalkTest extends HttpTestCase
         'card_to_support' => 'the card transfer taken in support\'s chat: the exact sum to pay',
         'card_to_support_auto' => 'the exact sum the bank SMS must show to approve it automatically',
         'pay_online' => 'the gateway\'s sum, its unique Toman included: the page asks exactly this',
+        'pay_coin' => 'the order\'s Toman beside the exact amount of the coin to send',
         'payment_reminder' => 'a pending card payment\'s sum, as its invoice asked it',
         'payment_reminder_to_support' => 'a pending card payment\'s sum taken in support\'s chat',
         'payment_reminder_rejected' => 'a rejected payment\'s sum to pay again',
@@ -172,7 +175,7 @@ final class PriceLeakWalkTest extends HttpTestCase
         'shop' => [
             'plan_button', 'plan_details', 'plan_sale', 'plan_first_purchase', 'checkout', 'checkout_discount',
             'checkout_before_discount', 'pay_insufficient', 'card_instructions', 'card_to_support', 'card_to_support_auto',
-            'pay_online', 'pay_online_fee',
+            'pay_online', 'pay_online_fee', 'pay_coin',
         ],
         'gifts' => [
             'plan_gifts', 'plan_gifts_some_servers', 'gift_offer', 'gift_choice', 'gift_box', 'checkout_gifts', 'checkout_gift_picked',
@@ -259,6 +262,7 @@ final class PriceLeakWalkTest extends HttpTestCase
     {
         parent::setUp();
 
+        $this->onChain();
         Carbon::setTestNow('2026-10-14 12:00:00');
         $this->telegram();
         $this->withoutQr();
@@ -337,6 +341,7 @@ final class PriceLeakWalkTest extends HttpTestCase
 
         $third = PurchaseHandler::serverCallback($this->plan(['name' => 'شش‌ماهه', 'price' => '456780.00'], $server)->id, $server->id);
         $this->tapBot(CallbackData::build($third, $online->id), expects: [BotText::PayOnline, BotText::PayOnlineFee]);
+        $this->tapBot(CallbackData::build($third, $this->chainMethod()->id), expects: [BotText::PayCoin]);
 
         $bounded = $this->cardMethod('کارت به کارت (ملی)', overrides: ['min_amount' => '900000']);
         $this->tapBot(CallbackData::build($checkout, $bounded->id), expects: [BotText::Checkout]);

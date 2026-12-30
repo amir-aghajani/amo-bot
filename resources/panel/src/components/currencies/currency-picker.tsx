@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Field } from '@/components/field'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { CurrencyCode, CurrencyOption } from '@/lib/api-types'
-import { formatRateOf, TOMAN } from '@/lib/currencies'
+import { currencyUnit, formatRateOf, TOMAN } from '@/lib/currencies'
 
 interface CurrencyPickerProps {
   id: string
@@ -21,7 +21,7 @@ interface CurrencyPickerProps {
 }
 
 /**
- * «ارز قیمت»: the currency a price list or a plan is written in — Toman, or one of the catalog's — each with its code; one
+ * «ارز قیمت»: the currency a price list or a plan is written in — Toman, or one of the catalog's — each with its unit; one
  * whose rate is not usable now can't be picked (the server refuses it), why under its name, but for the one saved. Under
  * the field, the chosen one's rate now, or why it is not usable.
  */
@@ -64,7 +64,7 @@ export function CurrencyPicker({ id, label, value, onChange, saved, currencies, 
                 {currency.code !== TOMAN && ' '}
                 {currency.code !== TOMAN && (
                   <bdi dir="ltr" className="text-footnote text-muted-foreground">
-                    {currency.code}
+                    {currencyUnit(currency.code)}
                   </bdi>
                 )}
               </SelectItem>

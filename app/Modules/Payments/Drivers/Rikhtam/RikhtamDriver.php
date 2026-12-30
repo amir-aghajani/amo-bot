@@ -31,7 +31,7 @@ final class RikhtamDriver implements GatewayDriver
     /** Each coin setting's words: the customer's pick first, then the coins Rikhtam takes, by its own names for them. */
     private const COINS = [
         self::ANY_COIN => 'انتخاب مشتری در صفحه ریختم',
-        'gram' => 'گرم (GRAM)',
+        'gram' => 'گرام (GRAM)',
         'usdt_ton' => 'تتر روی شبکه TON',
         'usdt_trc20' => 'تتر روی شبکه ترون (TRC20)',
         'trx' => 'ترون (TRX)',
@@ -49,7 +49,7 @@ final class RikhtamDriver implements GatewayDriver
         return new Descriptor(
             key: $this->key(),
             label: 'ریختم (ارز دیجیتال)',
-            description: 'پرداخت با ارز دیجیتال در درگاه ریختم: مشتری در صفحه ریختم گرم، تتر (روی شبکه TON یا ترون) یا ترون (TRX) را مستقیم به کیف پول خود شما واریز می‌کند و پس از تایید در شبکه، سفارش بدون رسید و بدون بررسی شما تحویل می‌شود. کلید امنیتی درگاه را از پنل ریختم، بخش «درگاه‌ها» بردارید.',
+            description: 'پرداخت با ارز دیجیتال در درگاه ریختم: مشتری در صفحه ریختم گرام، تتر (روی شبکه TON یا ترون) یا ترون (TRX) را مستقیم به کیف پول خود شما واریز می‌کند و پس از تایید در شبکه، سفارش بدون رسید و بدون بررسی شما تحویل می‌شود. کلید امنیتی درگاه را از پنل ریختم، بخش «درگاه‌ها» بردارید.',
             form: new Form($this->key(), [
                 new Secret(
                     'secret',

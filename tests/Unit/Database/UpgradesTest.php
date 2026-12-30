@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Database;
 
 use App\Core\Application;
+use App\Core\Database\DatabaseVersion;
 use App\Core\Database\Drivers\SqliteDriver;
 use App\Core\Database\Schema;
 use App\Core\Database\UpgradeFailedException;
@@ -361,6 +362,41 @@ final class UpgradesTest extends TestCase
             self::assertSame($fresh[$table], self::shape($installed)[$table], $table);
         }
         self::assertSame($fresh, self::shape($installed));
+    }
+
+    /**
+     * 0.15.0's run stopped after any of its statements — a table made without its keys, one key of several — ends as a
+     * whole one when run again: a transfer kept once, an amount one payment's, are its unique indexes' to hold. And until
+     * its last, no reading of the tables alone takes it for done: with installed.lock lost it would never be run again.
+     */
+    public function testTheTablesOf0150CutShortAnywhereAreFinishedWhenRunAgain(): void
+    {
+        $fresh = self::shape(self::freshInstall());
+        for ($stop = 1; $stop <= 16; $stop++) {
+            $installed = self::installedAt('0.13.0');
+            $rests = 0;
+            try {
+                (require self::ROOT . '/database/upgrades/0.15.0.php')($installed->getSchemaBuilder(), $installed, static function () use (&$rests, $stop): void {
+                    if (++$rests === $stop) {
+                        throw new \RuntimeException('stopped');
+                    }
+                });
+                self::fail('three tables, six unique keys, four indexes, two foreign keys and a column: sixteen steps');
+            } catch (\RuntimeException $e) {
+                self::assertSame('stopped', $e->getMessage());
+            }
+            self::assertSame($stop === 16 ? null : '0.13.0', (new DatabaseVersion($installed))->shortOf('0.15.0'), "read off the tables after step {$stop}");
+            self::upgradeToCode($installed, from: '0.13.0');
+            foreach (['chain_wallets', 'chain_transfers', 'chain_asks'] as $table) {
+                self::assertSame($fresh[$table], self::shape($installed)[$table], "{$table}, left after step {$stop}");
+            }
+        }
+        $installed = self::installedAt('0.13.0');
+        $steps = 0;
+        (require self::ROOT . '/database/upgrades/0.15.0.php')($installed->getSchemaBuilder(), $installed, static function () use (&$steps): void {
+            $steps++;
+        });
+        self::assertSame(16, $steps, 'none after the sixteenth');
     }
 
     /** A development copy of 0.13.0 kept them there; on prefixed tables (DB_PREFIX), and nothing else of the settings is touched. */
@@ -1340,6 +1376,8 @@ final class UpgradesTest extends TestCase
         }
 
         self::assertCount($runs - 1, $far, 'one piece of work a run');
+        // The releases since 0.13.0 too, for the whole database.
+        self::upgradeToCode($left, from: '0.13.0');
         self::assertSame([45, 90, 100], array_values(array_filter($far, is_int(...))));
         self::assertSame([0, 499, 998, 1_100], array_values(array_unique($placed)), 'a batch a run, the unpaid one among each');
         self::assertSame(self::rows($whole), self::rows($left));

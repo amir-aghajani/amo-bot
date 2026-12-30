@@ -99,7 +99,7 @@ final class SchemaTest extends TestCase
 
     /**
      * MySQL 5.7 makes COMPACT tables, whose keys hold 767 bytes a column — 191 characters of utf8mb4: a longer text
-     * column in an index stops the installer there, and SQLite takes any. A TEXT or JSON one it indexes not at all.
+     * column in an index stops the installer there, and SQLite takes any. A TEXT, BLOB or JSON one it indexes not at all.
      */
     public function testEveryTextColumnInAnIndexIsAtMost191CharactersLong(): void
     {
@@ -118,7 +118,10 @@ final class SchemaTest extends TestCase
             foreach ($blueprint->getCommands() as $command) {
                 foreach (in_array($command->get('name'), ['index', 'unique', 'primary', 'foreign'], true) ? (array) $command->get('columns') : [] as $name) {
                     $column = $columns[(string) $name] ?? self::fail("{$table} has no column {$name} to index.");
-                    self::assertNotContains($column->get('type'), ['text', 'tinyText', 'mediumText', 'longText', 'json', 'jsonb', 'binary'], "{$table}.{$name}");
+                    // With a length a binary column is a VARBINARY, a byte a character; without one a BLOB.
+                    $bytes = $column->get('type') === 'binary' ? (int) $column->get('length') : null;
+                    self::assertTrue($bytes === null || ($bytes > 0 && $bytes <= 767), "{$table}.{$name}");
+                    self::assertNotContains($column->get('type'), ['text', 'tinyText', 'mediumText', 'longText', 'json', 'jsonb'], "{$table}.{$name}");
                     if (in_array($column->get('type'), ['string', 'char'], true)) {
                         self::assertLessThanOrEqual(191, $column->get('length'), "{$table}.{$name}");
                         $texts++;

@@ -118,7 +118,8 @@ export function RuleForm({ rule, invalidates, onSaved, onCancel }: RuleFormProps
         <Field id="rule_method" label="روش پرداخت" error={error('payment_method_id')} hint={unread(methods, 'روش‌های پرداخت') ?? 'روشی که سفارش با آن پرداخت شده است.'}>
           {(control) => (
             <Select value={values.payment_method_id} onValueChange={(value) => value !== '' && set('payment_method_id', value)}>
-              <SelectTrigger {...control} className="w-full">
+              {/* As tall as the method's label needs: two may differ in its last word alone, which one line would cut. */}
+              <SelectTrigger {...control} className="h-auto min-h-8 w-full py-1 text-start whitespace-normal *:data-[slot=select-value]:line-clamp-none max-md:h-auto max-md:min-h-11">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

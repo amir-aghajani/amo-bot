@@ -15,6 +15,7 @@ use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Drivers\BitPayIr\BitPayIrGateway;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
 use App\Modules\Payments\Drivers\PayPing\PayPingGateway;
+use App\Modules\Payments\Drivers\PayStar\PayStarGateway;
 use App\Modules\Payments\Drivers\Zibal\ZibalGateway;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
@@ -41,12 +42,15 @@ use App\Modules\Telegram\Update\CallbackData;
 use App\Modules\Users\Models\User;
 use App\Support\Money;
 use App\Support\Persian;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 use Tests\Support\FakeAban;
 use Tests\Support\FakeAtlasPay;
 use Tests\Support\FakeCubePay;
 use Tests\Support\FakePayPing;
+use Tests\Support\FakePayStar;
+use Tests\Support\FakeTelegram;
 use Tests\Support\FakeZibal;
 
 /**
@@ -398,6 +402,128 @@ final class BotOnlinePaymentTest extends BotTestCase
         self::assertSame(PaymentStatus::Pending, $payment->refresh()->status);
     }
 
+    /** PayStar said the money is in, then would not answer the verify: never «the gateway does not answer» alone. */
+    public function testAnAskThatFailsWithMoneyInSaysNotToPayAgain(): void
+    {
+        $paystar = $this->outgoingFake(FakePayStar::class);
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $this->payStarMethod())));
+        $payment = Payment::query()->sole();
+        $this->service(OnlinePayments::class)->keepReturn($payment, $paystar->pay($paystar->onlyPayment()));
+        $this->answerLost(PayStarGateway::VERIFY, new Response(503));
+
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+
+        self::assertSame(self::text(BotText::PayOnlineReviewing), $this->popup());
+        self::assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+    }
+
+    /** What the customer's return names is what these gateways are asked with: said before they pay, on no other's page. */
+    public function testAPageWhoseGatewayIsAskedWithTheCustomersReturnAsksThemToComeBack(): void
+    {
+        $asks = self::text(BotText::PayOnlineReturn);
+        $this->onlinePage();
+        self::assertStringNotContainsString($asks, $this->said()[0], 'CubePay is asked by its own id');
+
+        $this->outgoingFake(FakePayStar::class);
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $this->payStarMethod())));
+        self::assertStringEndsWith("\n\n" . $asks, $this->said()[0]);
+    }
+
+    /** Paid, and nobody came back: PayStar cannot be asked to confirm it, so whoever is still on its page is told to. */
+    public function testMoneyInWithNoReturnKeptTellsTheCustomerToComeBack(): void
+    {
+        $paystar = $this->outgoingFake(FakePayStar::class);
+        $method = $this->payStarMethod();
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+        $payment = Payment::query()->sole();
+        $word = $paystar->pay($paystar->onlyPayment());
+
+        // Asked, then tapped again at once.
+        for ($tap = 0; $tap < 2; $tap++) {
+            $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+            self::assertSame(self::text(BotText::PayOnlineReviewingReturn), $this->popup());
+        }
+
+        // The order's checkout, before its page was marked as opened, says the same.
+        $this->send($this->tap(PurchaseHandler::reopenCallback($payment->order_id)));
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+        self::assertSame([htmlspecialchars(self::text(BotText::PayOnlineReviewingReturn))], $this->said());
+
+        // A return kept that confirmed nothing: only under review.
+        $this->service(OnlinePayments::class)->keepReturn($payment->refresh(), ['card_number' => '111111******1111'] + $word);
+        Carbon::setTestNow(now()->addSeconds(20));
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame(self::text(BotText::PayOnlineReviewing), $this->popup());
+    }
+
+    /** Its gateway answered too late for a popup: what came of the check is said in a message, never nothing at all. */
+    public function testACheckTelegramTakesNoPopupForAnyMoreIsAnsweredInAMessage(): void
+    {
+        $payment = $this->onlinePage();
+        $this->telegram()->on('answerCallbackQuery', static fn(): mixed => FakeTelegram::error(400, 'Bad Request: query is too old and response timeout expired or query ID is invalid'));
+
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame([htmlspecialchars(self::text(BotText::PayOnlineWaiting))], $this->said());
+        self::assertSame(['answerCallbackQuery', 'sendMessage'], $this->calls());
+        self::assertSame(self::WINDOW, json_decode($this->params(1)['reply_parameters'], true)['message_id'], 'under the payment it is about');
+
+        $this->cubePay->down();
+        Carbon::setTestNow(now()->addSeconds(20));
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame([htmlspecialchars(self::text(BotText::PayOnlineUnreachable))], $this->said());
+
+        $payment->forceFill(['invoice' => ['held' => 'another amount'] + ($payment->refresh()->invoice ?? []), 'note' => PaymentService::NOTE_HELD])->save();
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame([htmlspecialchars(self::text(BotText::PayOnlineHeld))], $this->said());
+    }
+
+    /** PayStar's page opens once: led on to it and paid, «پرداخت» again opens no other, and the customer is told to wait. */
+    public function testPayingAgainWhileAPageThatOpensOnceHasMoneyInSaysToWait(): void
+    {
+        $paystar = $this->outgoingFake(FakePayStar::class);
+        $method = $this->payStarMethod();
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+        $payment = Payment::query()->sole();
+        $payment->forceFill(['invoice' => ['led' => true] + ($payment->invoice ?? [])])->save();
+        $paystar->pay($paystar->onlyPayment());
+
+        $this->send($this->tap(PurchaseHandler::reopenCallback($payment->order_id)));
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+
+        self::assertSame([self::text(BotText::PayOnlineConfirming, ['order' => $payment->order_id])], $this->said());
+        self::assertSame([OnlinePaymentHandler::checkCallback($payment), $this->checkoutOf($this->plan, $this->server)], $this->callbacks(0));
+        self::assertSame(1, Payment::query()->count());
+    }
+
+    public function testAPageShownAgainWithMoneyInSaysNotToPayAgainAndLeavesOutAnEndThatPassed(): void
+    {
+        $aban = $this->aban();
+        $method = $this->abanMethod();
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+        $payment = Payment::query()->sole();
+        $aban->payPart($aban->onlyInvoice());
+        $this->service(OnlinePayments::class)->check($payment);
+        $payment->refresh();
+        self::assertNotNull($payment->link_expires_at);
+
+        // Its page open: the rest of the sum may still be paid there.
+        $this->send($this->tap(PurchaseHandler::reopenCallback($payment->order_id)));
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+        $reviewing = htmlspecialchars(self::text(BotText::PayOnlineReviewing));
+        $end = self::text(BotText::PayOnlineDeadline, ['until' => Persian::date($payment->link_expires_at, withTime: true)]);
+        self::assertSame([BotTexts::paragraphs($reviewing, self::text(BotText::PayOnlineRest, ['deadline' => $end]))], $this->said());
+        self::assertSame((string) $payment->link, $this->inlineKeyboard(0)[0][0]['url'] ?? null);
+        self::assertSame(OnlinePaymentHandler::checkCallback($payment), $this->inlineKeyboard(0)[1][0]['callback_data'] ?? null);
+
+        // Its time over: no page to pay on, no end that passed.
+        Carbon::setTestNow($payment->link_expires_at->copy()->addMinute());
+        $this->send($this->tap(PurchaseHandler::reopenCallback($payment->order_id)));
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+        self::assertSame([$reviewing], $this->said());
+        self::assertSame([OnlinePaymentHandler::checkCallback($payment), $this->checkoutOf($this->plan, $this->server)], $this->callbacks(0));
+        self::assertSame(1, Payment::query()->count());
+    }
+
     public function testAPaymentOfAMerchantCodeChangedSinceSaysTheShopDoesNotGetItsResultByItself(): void
     {
         $zibal = $this->zibal();
@@ -504,6 +630,30 @@ final class BotOnlinePaymentTest extends BotTestCase
         self::assertSame(PaymentService::NOTE_HELD_MONEY_BACK, $payment->refresh()->note);
         $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
         self::assertSame(self::text(BotText::PayOnlineHeldMoneyBack), $this->popup(), 'held: the same words, never asked again');
+        self::assertStringContainsString('مبلغ آن را به حساب شما برمی‌گرداند', (string) $this->popup(), 'paid with a bank card: back to its account by itself');
+        self::assertStringNotContainsString('ایمیل', (string) $this->popup());
+    }
+
+    /** Asked in dollars and paid in a coin: the gateway may give the money back only to who claims it from an email. */
+    public function testMoneyOfAPaymentInDollarsGoingBackSendsTheCustomerToTheirEmail(): void
+    {
+        $oxa = $this->oxaPay();
+        $method = $this->oxaPayMethod();
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+        $payment = Payment::query()->sole();
+        $oxa->refunding($oxa->onlyInvoice());
+        $words = self::text(BotText::PayOnlineHeldMoneyBackEmail);
+        self::assertStringContainsString('ایمیلتان را ببینید', $words);
+        self::assertStringNotContainsString('به حساب شما', $words);
+
+        foreach (['this very ask held it', 'held: never asked again'] as $case) {
+            $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+            self::assertSame($words, $this->popup(), $case);
+        }
+
+        $this->send($this->tap(PurchaseHandler::reopenCallback($payment->order_id)));
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $method)));
+        self::assertSame([htmlspecialchars($words)], $this->said());
     }
 
     public function testAClosedPageOfAnOrderPaidAnotherWaySaysTheOrderIsClosed(): void
@@ -593,9 +743,14 @@ final class BotOnlinePaymentTest extends BotTestCase
         $aban->payPart($aban->onlyInvoice());
         $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
 
-        // Money in at the gateway, not settled yet: under its review, not to be paid again.
-        self::assertSame(self::text(BotText::PayOnlineReviewing), $this->popup());
+        // Money in at the gateway, not settled yet: under its review, not to be paid again — but the rest, on that page.
+        self::assertSame(self::text(BotText::PayOnlineReviewingRest), $this->popup());
         self::assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+
+        // Its page closed: nothing more is paid there.
+        Carbon::setTestNow($payment->link_expires_at?->copy()->addMinute());
+        $this->send($this->tap(OnlinePaymentHandler::checkCallback($payment)));
+        self::assertSame(self::text(BotText::PayOnlineReviewing), $this->popup());
     }
 
     public function testAnotherCustomersPaymentIsNotAskedAbout(): void

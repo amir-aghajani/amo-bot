@@ -312,7 +312,7 @@ final class PlanDraft
     {
         $fixed = [];
         foreach (is_array($draft['fixed_prices'] ?? null) ? $draft['fixed_prices'] : [] as $code => $amount) {
-            if (is_string($code) && Currency::tryFrom($code) !== null && is_scalar($amount) && (string) $amount !== '') {
+            if (is_string($code) && Currency::listed($code) !== null && is_scalar($amount) && (string) $amount !== '') {
                 $fixed[$code] = (string) $amount;
             }
         }

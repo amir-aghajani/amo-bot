@@ -40,6 +40,18 @@ final class UpdateTest extends TestCase
         self::assertFalse($update->isGroupChat());
     }
 
+    public function testReadsWhatTelegramAsksAndSaysOfAPayment(): void
+    {
+        $question = new Update(['update_id' => 7, 'pre_checkout_query' => ['id' => '99', 'from' => ['id' => 42], 'invoice_payload' => 'amo-1']]);
+        self::assertSame(['pre_checkout_query', true, '99', 42, null], [$question->type(), $question->isPayment(), $question->preCheckout()['id'] ?? null, $question->fromId(), $question->chatId()]);
+
+        $paid = new Update(['update_id' => 8, 'message' => ['chat' => ['id' => 42, 'type' => 'private'], 'from' => ['id' => 42], 'successful_payment' => ['telegram_payment_charge_id' => 'stx']]]);
+        self::assertSame([true, 'stx', null], [$paid->isPayment(), $paid->successfulPayment()['telegram_payment_charge_id'] ?? null, $paid->preCheckout()]);
+
+        self::assertFalse((new Update(['update_id' => 9, 'message' => ['text' => 'hi']]))->isPayment());
+        self::assertFalse((new Update(['update_id' => 10, 'pre_checkout_query' => 'junk', 'message' => ['successful_payment' => 'junk']]))->isPayment(), 'an agent can post anything');
+    }
+
     public function testParsesCallbackQueries(): void
     {
         $update = new Update([

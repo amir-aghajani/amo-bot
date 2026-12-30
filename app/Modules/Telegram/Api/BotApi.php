@@ -47,6 +47,15 @@ final class BotApi
     /** Bytes a second an upload or a download is counted on at the least (uploadTimeout()): a slow host's way to Telegram. */
     public const TRANSFER_RATE = 128 * 1024;
 
+    /**
+     * Seconds the answer to a pre-checkout query may take: Telegram drops the payment ten seconds after it asked, and an
+     * answer that late is worth nothing.
+     */
+    public const PRE_CHECKOUT_TIMEOUT = 4.0;
+
+    /** The most transactions getStarTransactions() answers at once. */
+    public const STAR_TRANSACTIONS = 100;
+
     /** The most seconds one upload may take, however big: an album of ten 50 MB videos is not waited on for an hour. */
     public const MAX_UPLOAD_TIMEOUT = 900.0;
 
@@ -241,7 +250,9 @@ final class BotApi
 
     /**
      * Answer a tap: stop its spinner, with a toast or (`$alert`) a popup cut to Telegram's 200 units. False when Telegram
-     * refused (a tap too old, Telegram out of reach) — never thrown: what came of the tap shows in the chat anyway.
+     * refused (a tap too old, Telegram out of reach) — never thrown: what most taps did shows in the chat anyway, and a
+     * caller whose words show nowhere else sends them in a message (Handlers\OnlinePaymentHandler, Dispatcher::
+     * reportFailure()).
      */
     public function answerCallbackQuery(string $callbackQueryId, ?string $text = null, bool $alert = false): bool
     {
@@ -578,6 +589,51 @@ final class BotApi
     }
 
     /**
+     * A link that opens Telegram's own payment sheet for `$stars` whole Telegram Stars, paid to the bot. Telegram ends no
+     * such link and lets anyone pay it, any number of times: what limits it is answerPreCheckoutQuery().
+     *
+     * @param string $title 1 to 32 characters, shown to the payer as `$description` (1 to 255) is
+     * @param string $payload The bot's own id of it, 1 to 128 bytes: never shown, named by all that Telegram says of its payments
+     */
+    public function createInvoiceLink(string $title, string $description, string $payload, int $stars): string
+    {
+        $link = $this->call('createInvoiceLink', [
+            'title' => $title,
+            'description' => $description,
+            'payload' => $payload,
+            'currency' => 'XTR',
+            'prices' => [['label' => $title, 'amount' => $stars]],
+        ]);
+
+        return is_string($link) ? $link : throw new TelegramApiException('Telegram answered createInvoiceLink without a link.');
+    }
+
+    /**
+     * Let a payment go through (`$refusal` null), or refuse it with the words Telegram shows the payer: one request of
+     * PRE_CHECKOUT_TIMEOUT at the most. A flood wait is not waited out — asked again after it, the answer would be too late.
+     */
+    public function answerPreCheckoutQuery(string $queryId, ?string $refusal): void
+    {
+        $this->request('answerPreCheckoutQuery', ['pre_checkout_query_id' => $queryId, 'ok' => $refusal === null, 'error_message' => $refusal], [], self::PRE_CHECKOUT_TIMEOUT, patient: false);
+    }
+
+    /**
+     * The bot's Telegram Star transactions after its first `$offset`, the oldest first: STAR_TRANSACTIONS at most, none past
+     * the last. A sale has a `source`; a refund the same `id` and a `receiver`.
+     *
+     * @return list<array<string, mixed>> StarTransaction objects
+     */
+    public function getStarTransactions(int $offset): array
+    {
+        $result = $this->call('getStarTransactions', ['offset' => $offset, 'limit' => self::STAR_TRANSACTIONS]);
+        $transactions = is_array($result) ? $result['transactions'] ?? null : null;
+
+        return is_array($transactions) && array_is_list($transactions)
+            ? array_values(array_filter($transactions, is_array(...)))
+            : throw new TelegramApiException('Telegram answered getStarTransactions without a list.');
+    }
+
+    /**
      * getUpdates without waiting, for the poller (one long poll open per bot). The promise is fulfilled with the updates
      * or rejected with a TelegramApiException.
      *
@@ -867,13 +923,13 @@ final class BotApi
     }
 
     /**
-     * One request as asked, with its short flood wait.
+     * One request as asked, with its short flood wait — unless it is not `$patient`: refused then, as after a long one.
      *
      * @param array<string, mixed> $params
      * @param array<string, array{string|StreamInterface, string}> $files
      * @throws TelegramApiException
      */
-    private function request(string $method, array $params, array $files, ?float $timeout = null): mixed
+    private function request(string $method, array $params, array $files, ?float $timeout = null, bool $patient = true): mixed
     {
         $token = $this->requireToken();
         $fields = self::encode($params);
@@ -898,7 +954,7 @@ final class BotApi
         $body = $this->send($method, $url, $options);
 
         // Flood control: Telegram tells us how long to wait; honour it once for short waits.
-        if (!($body['ok'] ?? false) && (int) ($body['error_code'] ?? 0) === 429) {
+        if ($patient && !($body['ok'] ?? false) && (int) ($body['error_code'] ?? 0) === 429) {
             $retryAfter = (int) ($body['parameters']['retry_after'] ?? 0);
             if ($retryAfter > 0 && $retryAfter <= self::MAX_FLOOD_WAIT) {
                 $this->sleeper->sleep($retryAfter);

@@ -210,5 +210,6 @@ failure's message says which list to add it to; the lines are what a review of t
 | An address an owner types | `Security\TypedAddressesTest` |
 | A question of the bot that asks for a secret | `BotAdmin\TypedSecretsTest` |
 | A secret in a connector's form, an online gateway | `Unit\Providers\PanelSecretsTest`, `GatewayAnswersLostTest` |
+| A payment gateway's driver (a [blockchain's](Drivers.md#payments-straight-on-a-blockchain) is one), one with a webhook of its own | `Unit\Payments\GatewayRegistryTest`, and `HeldRequests::WEBHOOKS` (`Updates\HeldRequestsTest`) |
 | A bot text with an amount in it | `PriceLeakWalkTest` |
 | A column that names a customer, a table, a change of the schema | `AccountMergerReferencesTest`, `BackupTablesTest`, `UpgradesTest` |

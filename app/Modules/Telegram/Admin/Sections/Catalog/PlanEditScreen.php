@@ -904,7 +904,7 @@ final class PlanEditScreen extends BaseScreen
      */
     public static function currencyOf(array $draft): Currency
     {
-        return Currency::tryFrom(is_string($draft['price_currency'] ?? null) ? $draft['price_currency'] : '') ?? Currency::IRT;
+        return Currencies::of($draft['price_currency'] ?? null);
     }
 
     /** Why an answer asked in currency `$asked` is not taken, the plan's prices being in `$now` since (plain text). */

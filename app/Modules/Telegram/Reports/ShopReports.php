@@ -21,12 +21,17 @@ use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Deposits\Services\Deposits;
 use App\Modules\Payments\Drivers\Manual\ManualGateway;
+use App\Modules\Payments\DTO\CoinTransfer;
+use App\Modules\Payments\DTO\SeenTransfer;
+use App\Modules\Payments\Enums\MoneyPlace;
+use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Deposit;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Payments\Services\Receipts;
+use App\Modules\Payments\Tasks\OnlinePaymentsTask;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Rates\Enums\Currency;
@@ -144,6 +149,51 @@ final class ShopReports
      * OnlinePayments::foundMoved()): the shop never asked its gateway, so support looks in the old credential's panel.
      */
     private const OLD_CREDENTIAL = 'این پرداخت با کد یا کلید قبلی درگاه باز شده بود که فروشگاه با آن از درگاه نمی‌پرسد؛ شاید مشتری با آن پرداخت کرده باشد. آن را در پنل درگاه با همان کد یا کلید قبلی بررسی کنید';
+
+    /** OLD_CREDENTIAL of a payment in Telegram Stars: the shop's bot is another now, and only the old one has it. */
+    private const OLD_BOT = 'این پرداخت را ربات قبلی فروشگاه باز کرده بود که فروشگاه دیگر با آن از تلگرام نمی‌پرسد؛ شاید مشتری ستاره‌هایش را پرداخت کرده باشد. آن را در تراکنش‌های ستاره همان ربات در تلگرام بررسی کنید';
+
+    /**
+     * Under a report of a payment held for a transfer that is no payment's (PaymentService::NOTE_HELD_UNCLAIMED) — after
+     * it, when the same transfer held another payment first, HELD_FIRST (%d: that payment, a left-to-right mark before it),
+     * the bot's payment card's words too.
+     */
+    private const UNCLAIMED = 'این واریز واقعی است و در کیف پول فروشگاه است، ولی معلوم نیست مال چه کسی است: هش فقط نشان می‌دهد واریزی انجام شده است، نه اینکه چه کسی آن را فرستاده است. پیش از دادن هر چیزی، مبلغ خواسته‌شده را با آنچه رسیده است مقایسه کنید و از مشتری مدرکی بخواهید که نشان دهد خودش فرستاده است.';
+    public const HELD_FIRST = "⛔️ همین واریز پیش‌تر پرداخت \u{200E}#%d را هم نگه داشته است (اگر آن را در این فروشگاه نمی‌بینید، در فروشگاه دیگری با همین کیف پول است)؛ حق این واریز را فقط یک بار بدهید.";
+
+    /**
+     * Under the last report of small transfers that keep coming for a payment made straight on a blockchain
+     * (paidBesides(), heldMoneyCame()).
+     */
+    private const NO_MORE_SMALL = '🔕 برای این پرداخت پشت سر هم واریزهایی کمتر از مبلغ آن می‌رسد. همه در کیف پول فروشگاه است؛ فروشگاه واریزهای کوچک بعدی این پرداخت را دیگر گزارش نمی‌کند و اگر لازم شد، آن‌ها را در خود کیف پول ببینید. واریزی به اندازه کل مبلغ همچنان گزارش می‌شود.';
+
+    /**
+     * Money of a held payment's own (heldMoneyCame()): of its whole sum, or less with its comment; what support does; and
+     * that it waits for them again, had they cancelled it.
+     */
+    private const OWN_MONEY = 'فروشگاه این پرداخت را برای بررسی پشتیبانی نگه داشته بود و حالا واریزی به اندازه کل مبلغ آن رسیده است که از روی مقدار یا کامنتش مال همین پرداخت است.';
+    private const OWN_MONEY_SMALL = 'فروشگاه این پرداخت را برای بررسی پشتیبانی نگه داشته بود و حالا واریزی با کامنت همین پرداخت رسیده است که از مبلغ آن کمتر است.';
+    private const LOOK_AGAIN = 'فروشگاه این واریز را خودکار به حساب نمی‌گذارد و به مشتری هم خبری نداده است. پیش از دادن یا رد کردن هر چیزی، پرداخت را دوباره بررسی کنید: هش واریز را در شبکه یا کیف پول فروشگاه ببینید و اگر حق مشتری را پیش‌تر نداده‌اید، دستی بدهید (کیف پول یا سفارش دستی).';
+    private const OWN_MONEY_LATE = 'این واریز پس از پایان مهلت پرداخت فرستاده شده است؛ ارزش امروز آن را ببینید (' . self::WORTH_TODAY . ') و اگر مال همین مشتری است و ارزش امروزش از مبلغ پرداخت کمتر است، حق او به همان اندازه است.';
+    private const HELD_ANEW = 'پشتیبانی این پرداخت را پیش‌تر لغو کرده بود و حالا دوباره در فهرست «نگه داشته شده» است. پس از بررسی، در صفحه «پرداخت‌ها» پنل «لغو پرداخت» را بزنید تا از آن فهرست بیرون برود.';
+
+    /**
+     * Under a report of what its gateway says since of a held payment support cancelled (paidBesides()). %1$s: who says it,
+     * %2$s: where support looks.
+     */
+    private const AFTER_CANCEL = 'این پرداخت برای بررسی پشتیبانی نگه داشته شده بود و پشتیبانی آن را لغو کرد، ولی %1$s حالا چیز تازه‌ای درباره پول آن می‌گوید. لغو شما سر جایش است: فروشگاه این پول را به حساب نگذاشته و به مشتری هم خبری نداده است. آن را در %2$s بررسی کنید؛ اگر پولش پیش شماست، مال همین مشتری است و حقش را پیش‌تر نداده‌اید، دستی بدهید (کیف پول یا سفارش دستی).';
+
+    /**
+     * Under a report of a payment held since its money was sent after its time and is worth less by now, or nobody can say
+     * what (PaymentService::NOTE_HELD_CAME_LATE): its customer's due is what it is worth today.
+     */
+    private const CAME_LATE = 'این واریز از روی مقدار یا کامنتش مال همین پرداخت است، ولی پس از پایان مهلت آن فرستاده شده است و فروشگاه آن را با ارزش روز باز شدن پرداخت به حساب نگذاشت. ارزش امروز آن را ببینید (' . self::WORTH_TODAY . ') و حق مشتری را به همان اندازه دستی بدهید (کیف پول یا سفارش دستی)، نه به اندازه مبلغ پرداخت.';
+
+    /** How support finds what a transfer is worth today: one that came late (OWN_MONEY_LATE, CAME_LATE), or beside what paid (paidBesides()). */
+    private const WORTH_TODAY = 'مقداری که رسیده است ضرب در «نرخ خوانده‌شده» همان ارز در «نرخ ارز»؛ اگر آنجا نرخ پایین‌تری نگه داشته شده است، با همان نرخ پایین‌تر، و اگر آنجا نرخ به‌روزی نمی‌بینید، با قیمت روز آن در یک صرافی';
+
+    /** Under a report of a transfer on a blockchain support may give its customer their due for: anybody can name one. */
+    private const HASH_IS_PUBLIC = 'هش فقط نشان می‌دهد واریزی انجام شده است، نه اینکه چه کسی آن را فرستاده است؛ پیش از دادن حق مشتری مطمئن شوید واریز از خود اوست.';
 
     /** @var array<int, true> The shops this process queued a report in since takeQueued() (SendQueuedReports) */
     private array $queued = [];
@@ -375,55 +425,206 @@ final class ShopReports
      * An online payment held for support (Payments\Services\OnlinePayments; its note one of PaymentService::HELD_NOTES):
      * its gateway answered what does not fit it (confirmed, or never verified — money it hands back among them), kept
      * money on it unsettled too long, or closed it after saying money had come in on it. Who, for what, how much on which
-     * method, its id at the gateway (`$gatewayId`), why — its note, then
-     * what the gateway said (`$detail`, no secret in it) — and who of support asked, when it was their «استعلام از درگاه»
-     * (`$by`); one opened under a merchant code or key its method no longer has says so, whatever its order's state
-     * (OLD_CREDENTIAL).
+     * method, its id at the gateway (`$gatewayId`), why — its note, then what the gateway said (`$detail`, no secret in
+     * it) — and who of support asked, when it was their «استعلام از درگاه» (`$by`); one opened under a merchant code or key
+     * its method no longer has says so, whatever its order's state (OLD_CREDENTIAL). One made straight on a blockchain has
+     * no gateway: what it asked, the hashes given on it and what came of the one it is held for (`$seen`) are said before
+     * `$detail`, and that a hash shows a transfer, not who made it — of a transfer that is no payment's, what to look at
+     * before anything is given (UNCLAIMED), and of one sent late what its customer is due (CAME_LATE; OWN_MONEY_LATE of one
+     * held for another reason). Where support looks is said by where the money is seen (Enums\MoneyPlace). While its order
+     * is still open: that it waits, and how support ends that, their customer given their due first.
      */
-    public function heldPayment(Payment $payment, string $gatewayId, string $detail, ?string $by): void
+    public function heldPayment(Payment $payment, string $gatewayId, string $detail, ?string $by, ?SeenTransfer $seen = null): void
     {
-        $this->report($payment->shop(), Topic::Errors, fn(): array => ['text' => implode("\n", [
-            sprintf("⚠️ <b>پرداخت آنلاین برای بررسی پشتیبانی نگه داشته شد</b> · پرداخت \u{200E}#%d", $payment->id),
-            ...self::onlinePayment($payment, $gatewayId),
-            '❗️ علت: ' . self::field((string) $payment->note),
-            '🔎 پاسخ درگاه: ' . self::field($detail),
-            ...($by === null ? [] : [$this->bySupport($by, 'استعلام توسط پشتیبانی')]),
-            // Opened under a code or key its method no longer has, still waiting: the old credential's panel shows it.
-            ...(OnlinePayments::awaitsSupport($payment) && OnlinePayments::foundMoved($payment) ? [self::OLD_CREDENTIAL . '.'] : []),
-            // Its order, still open, waits for support (Payments\Services\Checkout, PaymentService::expire()).
-            ...(OnlinePayments::awaitsSupport($payment) ? ['تا پشتیبانی آن را در پنل درگاه بررسی نکند، سفارشش پرداخت دیگری نمی‌گیرد و خودکار لغو نمی‌شود؛ در صفحه «پرداخت‌ها» پنل می‌شود آن را لغو کرد.'] : []),
-            ...(!OnlinePayments::awaitsSupport($payment) && OnlinePayments::awaitsDecision($payment) ? [self::heldAfterClosing($payment)] : []),
-        ]), 'keyboard' => self::managing($payment->order->user)]);
+        $this->report($payment->shop(), Topic::Errors, function () use ($payment, $gatewayId, $detail, $by, $seen): array {
+            $coin = $this->coin($payment);
+            $onChain = $coin !== null;
+            $place = $this->place($payment);
+
+            return ['text' => implode("\n", [
+                sprintf("⚠️ <b>پرداخت آنلاین برای بررسی پشتیبانی نگه داشته شد</b> · پرداخت \u{200E}#%d", $payment->id),
+                ...self::onlinePayment($payment, $gatewayId, $coin, $place),
+                '❗️ علت: ' . self::field((string) PaymentService::noteWords($payment->note, $place)),
+                ...array_map(static fn(string $hash): string => '🔢 هش ثبت‌شده: <code>' . self::field($hash) . '</code>', $onChain ? OnlinePayments::named($payment) : []),
+                ...self::seen($seen),
+                self::answer($place) . self::field($detail),
+                ...($by === null ? [] : [$this->bySupport($by, 'استعلام توسط پشتیبانی')]),
+                // Opened under a code or key its method no longer has, still waiting: the old credential's panel shows it.
+                ...(OnlinePayments::awaitsSupport($payment) && OnlinePayments::foundMoved($payment) ? [self::oldCredential($place) . '.'] : []),
+                ...match (true) {
+                    $payment->note === PaymentService::NOTE_HELD_UNCLAIMED => [self::UNCLAIMED],
+                    $payment->note === PaymentService::NOTE_HELD_CAME_LATE => [self::CAME_LATE],
+                    $onChain => [self::HASH_IS_PUBLIC],
+                    default => [],
+                },
+                ...($payment->note !== PaymentService::NOTE_HELD_CAME_LATE && self::sentLate($payment, $seen) ? [self::OWN_MONEY_LATE] : []),
+                ...($seen?->heldFirst === null ? [] : [sprintf(self::HELD_FIRST, $seen->heldFirst)]),
+                // Its order, still open, waits for support (Payments\Services\Checkout, PaymentService::expire()).
+                ...(OnlinePayments::awaitsSupport($payment) ? [self::heldWhileOpen($payment, $place)] : []),
+                ...(!OnlinePayments::awaitsSupport($payment) && OnlinePayments::awaitsDecision($payment) ? [self::heldAfterClosing($payment, $place)] : []),
+            ]), 'keyboard' => self::managing($payment->order->user)];
+        });
+    }
+
+    /** Where support sees the payment's money (Enums\MoneyPlace). */
+    private function place(Payment $payment): MoneyPlace
+    {
+        return MoneyPlace::of($payment->method->driver, $this->gateways);
+    }
+
+    /** What a report says before the words of whoever answered about the payment. */
+    private static function answer(MoneyPlace $place): string
+    {
+        return match ($place) {
+            MoneyPlace::Panel => '🔎 پاسخ درگاه: ',
+            MoneyPlace::Network => '🔎 جزئیات: ',
+            MoneyPlace::Telegram => '🔎 پاسخ تلگرام: ',
+        };
+    }
+
+    /** OLD_CREDENTIAL — of Telegram Stars, whose only credential is the bot itself, OLD_BOT. */
+    private static function oldCredential(MoneyPlace $place): string
+    {
+        return $place === MoneyPlace::Telegram ? self::OLD_BOT : self::OLD_CREDENTIAL;
     }
 
     /**
-     * What support does about a payment held once its order had closed (dropped unpaid, or paid another way): its money may
-     * be the customer's, to give by hand — unless its gateway hands it back (PaymentService::NOTE_HELD_MONEY_BACK). One
-     * opened under a merchant code or key changed since was never asked: no gateway's word of money.
+     * The transfer a payment made straight on a blockchain is held for, as its network counts it: how much came, what that
+     * is worth now where the shop can say, when, and its hash — and, of one held since it came late, what the payment was
+     * worth as it was opened beside what came is worth now.
+     *
+     * @return list<string>
      */
-    private static function heldAfterClosing(Payment $payment): string
+    private static function seen(?SeenTransfer $seen): array
     {
-        return sprintf("سفارش \u{200E}#%d پیش‌تر بسته شده بود (مهلت پرداختش تمام شده یا با روش دیگری پرداخت شده)", $payment->order_id) . match (true) {
-            $payment->note === PaymentService::NOTE_HELD_MONEY_BACK => ' و درگاه پول این پرداخت را به مشتری برمی‌گرداند. آن را در پنل درگاه بررسی کنید',
-            OnlinePayments::foundMoved($payment) => ' و ' . self::OLD_CREDENTIAL . '، اگر پرداخت شده است حق مشتری را دستی بدهید (کیف پول یا سفارش دستی)',
-            default => '، ولی درگاه برای این پرداخت از پولی خبر داده است؛ مشتری اگر پیگیری کند می‌شنود که پرداختش به بررسی پشتیبانی رسیده است. آن را در پنل درگاه بررسی کنید، حق مشتری را دستی بدهید (کیف پول یا سفارش دستی)',
-        } . ' و در صفحه «پرداخت‌ها» پنل «لغو پرداخت» را بزنید تا از فهرست «نگه داشته شده» بیرون برود.';
+        return $seen === null ? [] : [
+            sprintf('📦 آنچه رسیده است: <code>%s</code> %s', self::field($seen->amount), Text::isolated($seen->coin->unit()))
+                . ($seen->worthThen !== null || $seen->worthNow === null ? '' : ' · ارزش امروز: ' . Money::format($seen->worthNow))
+                . ' · ' . Persian::date($seen->at, withTime: true),
+            '🔗 هش این واریز: <code>' . self::field($seen->transaction) . '</code>',
+            ...($seen->worthThen === null ? [] : [sprintf(
+                '💱 ارزش آن: هنگام باز شدن پرداخت %s · حالا %s',
+                Money::format($seen->worthThen),
+                $seen->worthNow === null ? 'معلوم نیست (نرخ این ارز در «نرخ ارز» الان قابل استفاده نیست یا نرخ پایین‌تری نگه داشته شده است)' : Money::format($seen->worthNow),
+            )]),
+        ];
+    }
+
+    /** Whether a transfer was sent after its payment's time: its coin may have fallen since the payment was opened. */
+    private static function sentLate(Payment $payment, ?SeenTransfer $seen): bool
+    {
+        return $seen !== null && OnlinePaymentsTask::askedUntil($payment)?->lessThan($seen->at) === true;
+    }
+
+    /**
+     * What support does about a held payment whose order is still open: it waits for them, and «لغو پرداخت» ends both. Its
+     * customer's due is given first — not of money its gateway hands back, nor said twice of money that came late (CAME_LATE).
+     */
+    private static function heldWhileOpen(Payment $payment, MoneyPlace $place): string
+    {
+        $due = in_array($payment->note, [PaymentService::NOTE_HELD_MONEY_BACK, PaymentService::NOTE_HELD_CAME_LATE], true)
+            ? '،'
+            : '، اگر پول پیش شماست و مال همین مشتری است، حقش را دستی بدهید (کیف پول یا سفارش دستی)؛ بعد';
+
+        return sprintf('تا پشتیبانی آن را در %s بررسی نکند، سفارشش پرداخت دیگری نمی‌گیرد و خودکار لغو نمی‌شود. پس از بررسی%s در صفحه «پرداخت‌ها» پنل «لغو پرداخت» را بزنید که سفارش را هم می‌بندد.', $place->name(), $due);
+    }
+
+    /**
+     * What support does about a payment held once its order had closed (dropped unpaid, paid another way, or cancelled by
+     * support themselves): its money may be the customer's, to give by hand — unless its gateway hands it back
+     * (PaymentService::NOTE_HELD_MONEY_BACK), and only once seen where it would be (`$place`) when nobody confirmed it
+     * (NOTE_HELD_UNCONFIRMED) or what was named on it was never answered about (NOTE_UNFOLLOWED, its returns' too). One
+     * opened under a merchant code or key changed since may carry those notes too, and was never asked: no gateway's word
+     * of money, so its own words come first. A transfer that may be anyone's (NOTE_HELD_UNCLAIMED) is given to nobody
+     * before that is known; what is due of one that came late is said above (CAME_LATE).
+     */
+    private static function heldAfterClosing(Payment $payment, MoneyPlace $place): string
+    {
+        $who = $place->teller();
+        $unseen = sprintf('مشتری اگر پیگیری کند می‌شنود که پرداختش به بررسی پشتیبانی رسیده است. تا پولش را در %s ندیده‌اید چیزی به مشتری ندهید؛ اگر رسیده بود، حقش را دستی بدهید (کیف پول یا سفارش دستی). پس از بررسی،', $place->name());
+
+        return sprintf("سفارش \u{200E}#%d پیش‌تر بسته شده بود (مهلت پرداختش تمام شده، لغو شده یا با روش دیگری پرداخت شده)", $payment->order_id) . match (true) {
+            $payment->note === PaymentService::NOTE_HELD_UNCLAIMED => '؛ مشتری اگر پیگیری کند می‌شنود که پرداختش به بررسی پشتیبانی رسیده است. اگر مطمئن شدید واریز از همین مشتری است، حقش را دستی بدهید (کیف پول یا سفارش دستی)؛ وگرنه چیزی ندهید. پس از بررسی،',
+            $payment->note === PaymentService::NOTE_HELD_CAME_LATE => '؛ مشتری اگر پیگیری کند می‌شنود که پرداختش به بررسی پشتیبانی رسیده است. پس از بررسی،',
+            $place === MoneyPlace::Network => '؛ مشتری اگر پیگیری کند می‌شنود که پرداختش به بررسی پشتیبانی رسیده است. واریز را در شبکه یا کیف پول فروشگاه بررسی کنید؛ اگر رسیده و از همین مشتری است، حقش را دستی بدهید (کیف پول یا سفارش دستی). پس از بررسی،',
+            $payment->note === PaymentService::NOTE_HELD_MONEY_BACK => ' و درگاه پول این پرداخت را به مشتری برمی‌گرداند. آن را در پنل درگاه بررسی کنید و',
+            OnlinePayments::foundMoved($payment) => ' و ' . self::oldCredential($place) . '، اگر پرداخت شده است حق مشتری را دستی بدهید (کیف پول یا سفارش دستی) و',
+            $payment->note === PaymentService::NOTE_HELD_UNCONFIRMED => sprintf('، ولی %s این پرداخت را تایید نکرده یا روشن نگفته است که تایید کرده است؛ ', $who) . $unseen,
+            in_array($payment->note, [PaymentService::NOTE_UNFOLLOWED, PaymentService::NOTE_UNFOLLOWED_RETURNS], true) => sprintf('، ولی فروشگاه نتوانست نتیجه آن را از %s بگیرد؛ ', $who) . $unseen,
+            default => sprintf('، ولی %s برای این پرداخت از پولی خبر داده است؛ مشتری اگر پیگیری کند می‌شنود که پرداختش به بررسی پشتیبانی رسیده است. آن را در %s بررسی کنید، حق مشتری را دستی بدهید (کیف پول یا سفارش دستی) و', $who, $place->name()),
+        } . ' در صفحه «پرداخت‌ها» پنل «لغو پرداخت» را بزنید تا از فهرست «نگه داشته شده» بیرون برود.';
     }
 
     /**
      * An online payment settled already whose gateway has more money on it (Payments\Services\OnlinePayments): another of
      * the gateway's payments on its invoice paid, to hold or with money in when it was settled, or paid or held after —
      * never settled nor held by the shop, the customer told nothing. Who, for what, how much on which method, its id at
-     * the gateway (`$gatewayId`) and what the gateway said (`$detail`, no secret in it).
+     * the gateway (`$gatewayId`) and what the gateway said (`$detail`, no secret in it); for one made straight on a
+     * blockchain, more than its sum in the very transfer that paid it, or another transfer (`$seen`, when it came short) —
+     * of which this may be the `$last` report of a small one, with more still coming (NO_MORE_SMALL). Or one held for
+     * support that they cancelled, whose gateway says something else of its money since: their decision stands, and what
+     * they do about it is theirs (AFTER_CANCEL).
      */
-    public function paidBesides(Payment $payment, string $gatewayId, string $detail): void
+    public function paidBesides(Payment $payment, string $gatewayId, string $detail, ?SeenTransfer $seen = null, bool $last = false): void
     {
-        $this->report($payment->shop(), Topic::Errors, fn(): array => ['text' => implode("\n", [
-            sprintf("⚠️ <b>پول دیگری روی پرداخت آنلاین تسویه‌شده</b> · پرداخت \u{200E}#%d", $payment->id),
-            ...self::onlinePayment($payment, $gatewayId),
-            '🔎 پاسخ درگاه: ' . self::field($detail),
-            'این پرداخت پیش‌تر تایید و تسویه شده است، ولی درگاه از پول دیگری روی همان پرداخت خبر می‌دهد که فروشگاه خودکار به حساب نمی‌گذارد. آن را در پنل درگاه بررسی کنید و اگر حق مشتری است، دستی بدهید (کیف پول یا سفارش دستی).',
-        ]), 'keyboard' => self::managing($payment->order->user)]);
+        $this->report($payment->shop(), Topic::Errors, function () use ($payment, $gatewayId, $detail, $seen, $last): array {
+            $coin = $this->coin($payment);
+            $place = $this->place($payment);
+            $cancelled = $payment->status === PaymentStatus::Cancelled;
+
+            return ['text' => implode("\n", [
+                sprintf(match (true) {
+                    $cancelled => "⚠️ <b>خبر تازه از پول پرداختی که پشتیبانی لغو کرده بود</b> · پرداخت \u{200E}#%d",
+                    // More in the very transfer that paid it, maybe.
+                    $place === MoneyPlace::Network => "⚠️ <b>پول بیشتری روی پرداخت آنلاین تسویه‌شده</b> · پرداخت \u{200E}#%d",
+                    default => "⚠️ <b>پول دیگری روی پرداخت آنلاین تسویه‌شده</b> · پرداخت \u{200E}#%d",
+                }, $payment->id),
+                ...self::onlinePayment($payment, $gatewayId, $coin, $place),
+                ...self::seen($seen),
+                self::answer($place) . self::field($detail),
+                ...match (true) {
+                    $cancelled => [sprintf(self::AFTER_CANCEL, $place->teller(), $place->name())],
+                    $place !== MoneyPlace::Network => [
+                        sprintf('این پرداخت پیش‌تر تایید و تسویه شده است، ولی %s از پول دیگری روی همان پرداخت خبر می‌دهد که فروشگاه خودکار به حساب نمی‌گذارد. آن را در %s بررسی کنید و اگر حق مشتری است، دستی بدهید (کیف پول یا سفارش دستی).', $place->teller(), $place->name()),
+                    ],
+                    default => [
+                        self::HASH_IS_PUBLIC,
+                        'این پرداخت تایید و تسویه شده است، ولی بیشتر از مبلغ آن به کیف پول فروشگاه رسیده است: در همان واریز یا با واریز دیگری. فروشگاه مقدار بیشتر را خودکار به حساب نمی‌گذارد؛ آن را در شبکه یا کیف پول فروشگاه ببینید و اگر از همین مشتری است، دستی بدهید (کیف پول یا سفارش دستی). حقش به اندازه ارزش امروز همان مقدار بیشتر است (' . self::WORTH_TODAY . ')، نه به اندازه ارزش پرداخت.',
+                    ],
+                },
+                ...($last ? [self::NO_MORE_SMALL] : []),
+            ]), 'keyboard' => self::managing($payment->order->user)];
+        });
+    }
+
+    /**
+     * Money that is a held payment's own by its amount or its comment came after it was held (Payments\Services\
+     * OnlinePayments::moneyCame()), made straight on a blockchain: the shop settles nothing on it and lifts no hold —
+     * support may have given its customer their due by hand —, so what came is for support to weigh. Who, for what, what it
+     * asked, why it is held — while its note is still the hold's —, and the transfer (`$seen`) — `$small`: less than it
+     * asked — as its wallet's list has it, to be looked up before anything is given, and what is due of one sent after the
+     * payment's time (OWN_MONEY_LATE: its coin may have fallen since); that support had cancelled the payment, which waits
+     * for their word anew (`$anew`); `$last` as paidBesides()'s.
+     */
+    public function heldMoneyCame(Payment $payment, string $gatewayId, SeenTransfer $seen, bool $small, bool $anew, bool $last): void
+    {
+        $this->report($payment->shop(), Topic::Errors, function () use ($payment, $gatewayId, $seen, $small, $anew, $last): array {
+            $place = $this->place($payment);
+
+            return ['text' => implode("\n", [
+                sprintf("⚠️ <b>واریز پرداخت نگه‌داشته‌شده رسید</b> · پرداخت \u{200E}#%d", $payment->id),
+                ...self::onlinePayment($payment, $gatewayId, $this->coin($payment), $place),
+                // Support's cancel wrote its own note over the hold's: what stands there then is no reason for the hold.
+                ...(in_array($payment->note, PaymentService::HELD_NOTES, true) ? ['❗️ علت نگه داشتن: ' . self::field((string) PaymentService::noteWords($payment->note, $place))] : []),
+                ...self::seen($seen),
+                $small ? self::OWN_MONEY_SMALL : self::OWN_MONEY,
+                self::LOOK_AGAIN,
+                ...(self::sentLate($payment, $seen) ? [self::OWN_MONEY_LATE] : []),
+                ...($seen->heldFirst === null ? [] : [sprintf(self::HELD_FIRST, $seen->heldFirst)]),
+                ...($anew ? [self::HELD_ANEW] : []),
+                ...($last ? [self::NO_MORE_SMALL] : []),
+            ]), 'keyboard' => self::managing($payment->order->user)];
+        });
     }
 
     /**
@@ -431,51 +632,85 @@ final class ShopReports
      * ask its gateway about again (Payments\Services\OnlinePayments): dropped for newer ones, not kept, or its gateway out
      * of reach as it was asked about once more. Who, for what, how much on which method, its id at the gateway
      * (`$gatewayId`), what was named, why and where it came from (`$detail`, no secret in it) — and, where support may give
-     * it by hand (`$byHand`), that they may («ثبت شماره تراکنش»).
+     * it by hand (`$byHand`), that they may («ثبت شماره تراکنش»); for one made straight on a blockchain, the transfer's hash
+     * («ثبت هش تراکنش»).
      */
     public function unaskedReturn(Payment $payment, string $gatewayId, string $named, string $detail, bool $byHand): void
     {
-        $this->report($payment->shop(), Topic::Errors, fn(): array => ['text' => implode("\n", [
-            sprintf("⚠️ <b>شماره تراکنش پرداخت آنلاین از درگاه پرسیده نشد</b> · پرداخت \u{200E}#%d", $payment->id),
-            ...self::onlinePayment($payment, $gatewayId),
-            '🔢 شماره تراکنش: <code>' . self::field($named) . '</code>',
-            '🔎 علت: ' . self::field($detail),
-            'فروشگاه این شماره را دیگر از درگاه نمی‌پرسد. اگر این پرداخت هنوز تایید نشده است، '
-                . ($byHand ? 'شماره را در پنل درگاه بررسی کنید و در صفحه «پرداخت‌ها» پنل با «ثبت شماره تراکنش» ثبت کنید.' : 'آن را در پنل درگاه بررسی کنید.'),
-        ]), 'keyboard' => self::managing($payment->order->user)]);
+        $this->report($payment->shop(), Topic::Errors, function () use ($payment, $gatewayId, $named, $detail, $byHand): array {
+            $coin = $this->coin($payment);
+
+            return ['text' => implode("\n", [
+                sprintf($coin === null ? "⚠️ <b>شماره تراکنش پرداخت آنلاین از درگاه پرسیده نشد</b> · پرداخت \u{200E}#%d" : "⚠️ <b>هش تراکنش پرداخت آنلاین از شبکه پرسیده نشد</b> · پرداخت \u{200E}#%d", $payment->id),
+                ...self::onlinePayment($payment, $gatewayId, $coin, $this->place($payment)),
+                ($coin === null ? '🔢 شماره تراکنش: ' : '🔢 هش تراکنش: ') . '<code>' . self::field($named) . '</code>',
+                '🔎 علت: ' . self::field($detail),
+                $coin === null
+                    ? 'فروشگاه این شماره را دیگر از درگاه نمی‌پرسد. اگر این پرداخت هنوز تایید نشده است، '
+                        . ($byHand ? 'شماره را در پنل درگاه بررسی کنید و در صفحه «پرداخت‌ها» پنل با «ثبت شماره تراکنش» ثبت کنید.' : 'آن را در پنل درگاه بررسی کنید.')
+                    : 'فروشگاه این هش را دیگر از شبکه نمی‌پرسد. اگر این پرداخت هنوز تایید نشده است، هش را در شبکه بررسی کنید و در صفحه «پرداخت‌ها» پنل با «ثبت هش تراکنش» ثبت کنید.',
+            ]), 'keyboard' => self::managing($payment->order->user)];
+        });
     }
 
     /**
      * An online payment the shop gave up on while its gateway could not say what came of it (Payments\Services\
      * OnlinePayments::close(); its note PaymentService::NOTE_UNANSWERED): closed, its customer free to pay again, though its
      * money may be at the gateway. Who, for what, how much on which method, its id at the gateway (`$gatewayId`) and what
-     * went wrong as it was asked last (`$detail`, no secret in it).
+     * went wrong as it was asked last (`$detail`, no secret in it). One made straight on a blockchain is settled by its
+     * transfer's hash, once support has it.
      */
     public function unansweredPayment(Payment $payment, string $gatewayId, string $detail): void
     {
-        $this->report($payment->shop(), Topic::Errors, fn(): array => ['text' => implode("\n", [
-            sprintf("⚠️ <b>درگاه نتیجه پرداخت آنلاین را نگفت</b> · پرداخت \u{200E}#%d", $payment->id),
-            ...self::onlinePayment($payment, $gatewayId),
-            '🔎 آخرین خطا: ' . self::field($detail),
-            'مهلت این پرداخت تمام شد و فروشگاه آن را بست، ولی شاید مشتری پولش را داده باشد. آن را در پنل درگاه بررسی کنید؛ اگر پرداخت شده است، وقتی درگاه جواب داد در صفحه «پرداخت‌ها» پنل «استعلام از درگاه» را بزنید تا ثبت شود.',
-            'از هر روش پرداخت، روزی چند مورد اول گزارش می‌شود؛ بقیه با همین توضیح در صفحه «پرداخت‌ها» هستند.',
-        ]), 'keyboard' => self::managing($payment->order->user)]);
+        $this->report($payment->shop(), Topic::Errors, function () use ($payment, $gatewayId, $detail): array {
+            $coin = $this->coin($payment);
+            $place = $this->place($payment);
+
+            return ['text' => implode("\n", [
+                sprintf(match ($place) {
+                    MoneyPlace::Panel => "⚠️ <b>درگاه نتیجه پرداخت آنلاین را نگفت</b> · پرداخت \u{200E}#%d",
+                    MoneyPlace::Network => "⚠️ <b>نتیجه پرداخت آنلاین از شبکه گرفته نشد</b> · پرداخت \u{200E}#%d",
+                    MoneyPlace::Telegram => "⚠️ <b>تلگرام نتیجه پرداخت با ستاره را نگفت</b> · پرداخت \u{200E}#%d",
+                }, $payment->id),
+                ...self::onlinePayment($payment, $gatewayId, $coin, $place),
+                '🔎 آخرین خطا: ' . self::field($detail),
+                $place !== MoneyPlace::Network
+                    ? sprintf('مهلت این پرداخت تمام شد و فروشگاه آن را بست، ولی شاید مشتری پولش را داده باشد. آن را در %1$s بررسی کنید؛ اگر پرداخت شده است، وقتی %2$s جواب داد در صفحه «پرداخت‌ها» پنل «استعلام از %2$s» را بزنید تا ثبت شود.', $place->name(), $place->teller())
+                    : 'مهلت این پرداخت تمام شد و فروشگاه آن را بست، ولی شاید مشتری پولش را فرستاده باشد. واریزها را در شبکه یا کیف پول فروشگاه ببینید؛ اگر رسیده است، هش آن را در صفحه «پرداخت‌ها» پنل با «ثبت هش تراکنش» ثبت کنید.',
+                'از هر روش پرداخت، روزی چند مورد اول گزارش می‌شود؛ بقیه با همین توضیح در صفحه «پرداخت‌ها» هستند.',
+            ]), 'keyboard' => self::managing($payment->order->user)];
+        });
     }
 
     /**
      * What a report about an online payment opens with: whose, for what, how much on which method, and its id at the
-     * gateway.
+     * gateway — for one made straight on a blockchain (`$coin`), whose id is the shop's own until it is paid, what it asked
+     * to be sent, exactly, and where, and the hash that paid it, if any.
      *
      * @return list<string>
      */
-    private static function onlinePayment(Payment $payment, string $gatewayId): array
+    private static function onlinePayment(Payment $payment, string $gatewayId, ?CoinTransfer $coin, MoneyPlace $place): array
     {
         return [
             '👤 ' . self::customer($payment->order->user),
             self::purpose($payment->order),
             sprintf('💳 مبلغ: %s · %s', ForeignAmount::paymentSum($payment), self::inLine($payment->method->label)),
-            '🔖 شناسه در درگاه: <code>' . self::field($gatewayId) . '</code>',
+            ...($coin === null ? ['🔖 شناسه در ' . $place->teller() . ': <code>' . self::field($gatewayId) . '</code>'] : [
+                sprintf('🪙 مقدار دقیقی که باید می‌رسید: <code>%s</code> %s · شبکه %s', self::field($coin->amount), Text::isolated($coin->coin->unit()), Text::isolated(self::field($coin->network))),
+                '📥 آدرس: <code>' . self::field($coin->address) . '</code>',
+                ...($coin->memo === null ? [] : ['📝 کامنت: <code>' . self::field($coin->memo) . '</code>']),
+                ...($payment->reference === null ? [] : ['🔖 هش واریز تاییدشده: <code>' . self::field($payment->reference) . '</code>']),
+            ]),
         ];
+    }
+
+    /**
+     * What a payment made straight on a blockchain asked (Payments\Services\CoinTransfers::of(), which needs these reports
+     * made before it): null for any other, and for one whose driver is no longer installed.
+     */
+    private function coin(Payment $payment): ?CoinTransfer
+    {
+        return $this->gateways->namedByPayer($payment->method->driver) ? $this->gateways->forPayment($payment)->initiate($payment)->link?->coin : null;
     }
 
     /** The receipt was accepted — by the admin, or by the timer when nobody looked inside the method's window. */

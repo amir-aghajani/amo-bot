@@ -119,7 +119,7 @@ final class RatesScreen
      */
     public function accept(array $input): void
     {
-        $currency = Currency::tryFrom(Input::text($input, 'currency'));
+        $currency = Currency::listed(Input::text($input, 'currency'));
         if ($currency === null || $currency->isBase()) {
             throw RateRefusedException::noSuchCurrency();
         }

@@ -71,6 +71,8 @@ final class Payments
     private const NO_DRIVER = 'درگاه %s؛ این فروشگاه چنین درگاهی ندارد';
     private const MISSING = 'درگاه %s؛ %s آن در ربات قبلی نبود، خودتان در «روش‌های پرداخت» بسازیدش';
     private const CANNOT = 'درگاه %s؛ %s';
+    /** CANNOT's reason for a way of paying the shop has too, whose settings are not brought. */
+    private const ANEW = 'این فروشگاه هم این روش را دارد، ولی تنظیمش از ربات قبلی نمی‌آید؛ خودتان در «روش‌های پرداخت» بسازیدش';
     private const AUTO_APPROVE = 'تایید خودکار رسیدهای کارت به کارت بعد از %s؛ اینجا خاموش می‌آید';
     private const HELP_MEDIA = 'راهنمای عکس یا ویدیوی کارت به کارت';
     private const HELP_LONG = 'راهنمای کارت به کارت بلندتر از ۱۰۰۰ کاراکتر';
@@ -145,10 +147,10 @@ final class Payments
             new Gateway('aqayepardakht', 'آقای پرداخت', 'statusaqayepardakht', 'onaqayepardakht', AqayePardakhtGateway::key(), ['pin' => ['merchant_id_aqayepardakht']], [], 'aqayepardakht', 'chashbackaqaypardokht'),
             new Gateway('zarinpal', 'زرین‌پال', 'zarinpalstatus', 'onzarinpal', ZarinpalGateway::key(), ['merchant_id' => ['merchant_zarinpal']], [], 'zarinpal', 'chashbackzarinpal'),
             new Gateway('variza', 'واریزا', 'variza_status', 'onvariza', VarizaGateway::key(), ['api_key' => ['variza_api_token'], 'webhook_secret' => ['variza_webhook_secret']], ['webhook_secret'], 'variza', 'chashbackvariza'),
-            new Gateway('digitaltron', "پرداخت مستقیم ترون (\u{2068}TRX\u{2069})", 'digistatus', 'ondigi', null, ['address' => ['walletaddress']]),
+            new Gateway('digitaltron', "پرداخت مستقیم ترون (\u{2068}TRX\u{2069})", 'digistatus', 'ondigi', null, ['address' => ['walletaddress']], more: static fn(): string => self::ANEW),
             new Gateway('iranpay1', "\u{2068}Tetra98\u{2069}", 'statusSwapWallet', 'onSwapinoBot', null, ['key' => ['marchent_floypay']]),
             new Gateway('iranpay3', "درگاه پرداخت ریالی (\u{2068}melorinabeauty\u{2069})", 'statusiranpay3', 'oniranpay3', null, ['key' => ['apiiranpay']]),
-            new Gateway('star', "\u{2068}Telegram Stars\u{2069}", 'statusstar', '1', null),
+            new Gateway('star', "\u{2068}Telegram Stars\u{2069}", 'statusstar', '1', null, more: static fn(): string => self::ANEW),
             self::unverified(),
         ], false, 'payment_report');
     }
@@ -174,8 +176,8 @@ final class Payments
             new Gateway('tonpay', 'تون‌پی', 'statustonpay', 'ontonpay', null, ['key' => ['apitonpay']]),
             new Gateway('tetraminator', 'تترامیناتور', 'statustetraminator', 'ontetraminator', null, ['key' => ['apitetraminator']]),
             new Gateway('blupal', "بلوپال (\u{2068}blupal.net\u{2069})", 'statusblupal', 'onblupal', null, ['key' => ['apiblupal']], more: static fn(): string => "«بلو پال» این فروشگاه (\u{2068}bluepal.ir\u{2069}) سرویس دیگری است"),
-            new Gateway('digitaltron', 'واریز رمزارز ترون', 'digistatus', 'ondigi', null, ['address' => ['walletaddress']]),
-            new Gateway('star', "\u{2068}Telegram Stars\u{2069}", 'statusstar', '1', null),
+            new Gateway('digitaltron', 'واریز رمزارز ترون', 'digistatus', 'ondigi', null, ['address' => ['walletaddress']], more: static fn(): string => self::ANEW),
+            new Gateway('star', "\u{2068}Telegram Stars\u{2069}", 'statusstar', '1', null, more: static fn(): string => self::ANEW),
             self::unverified(),
         ], true, 'Payment_report');
     }

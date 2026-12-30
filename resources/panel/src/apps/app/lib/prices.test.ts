@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  coinWay,
   CURRENCY_NAMES,
   currencyAmount,
   debtOf,
@@ -17,7 +18,7 @@ import {
   typedPriced,
   typedPriceHint,
 } from '@/apps/app/lib/prices'
-import type { CurrencyCode } from '@/lib/api-types'
+import type { PaymentCurrencyCode } from '@/lib/api-types'
 import { formatAmount, formatBalance, formatMoney, MONEY_UNIT } from '@/lib/format'
 import { CANONICAL_PRICE_STYLE, latinPriceUnit, priceUnit, readPrice, withPriceUnit, type PriceStyleData } from '@/lib/prices'
 import { fixture, phpSource } from '@/test/php'
@@ -129,6 +130,12 @@ describe('a Rial amount typed that is not a whole Toman', () => {
   })
 })
 
+it('a way to pay in a coin or in Stars names what is paid with, and speaks of no gateway', () => {
+  expect(coinWay('USDT')).toBe('پرداخت با تتر')
+  expect(coinWay('XTR')).toBe('پرداخت با ستاره تلگرام')
+  for (const money of ['IRT', 'USD', 'TRY'] as const) expect(coinWay(money)).toBeNull()
+})
+
 describe('a way to pay whose gateway asks in another currency', () => {
   const DOLLARS = { currency: 'USD', currency_amount: '5.02' } as const
 
@@ -168,9 +175,10 @@ describe('a way to pay whose gateway asks in another currency', () => {
     expect(methodAsks({ currency: 'IRT', currency_amount: '120000' }, {})).toBeNull()
   })
 
-  it('writes what it asks as the API does, its code after it, to be read left to right', () => {
+  it('writes what it asks as the API does, its unit after it, to be read left to right', () => {
     expect(currencyAmount('5.00', 'USD')).toBe('5.00 USD')
     expect(currencyAmount('0.00012000', 'BTC')).toBe('0.00012000 BTC')
+    expect(currencyAmount('250', 'XTR')).toBe('250 Stars')
   })
 
   it('names each currency as the shop’s catalog does (Currency::title())', () => {
@@ -178,6 +186,6 @@ describe('a way to pay whose gateway asks in another currency', () => {
     if (titles === undefined) throw new Error('Currency.php no longer has title()')
     const catalog = Object.fromEntries([...titles.matchAll(/self::([A-Z]+) => '([^']+)'/g)].map(([, code = '', title = '']) => [code, title]))
 
-    expect(catalog).toEqual(CURRENCY_NAMES satisfies Record<CurrencyCode, string>)
+    expect(catalog).toEqual(CURRENCY_NAMES satisfies Record<PaymentCurrencyCode, string>)
   })
 })

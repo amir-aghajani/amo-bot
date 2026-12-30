@@ -82,15 +82,17 @@ final class ApiDescriptionTest extends TestCase
     private const STORE_EITHER = ['get /plans', 'get /plans/{id}', 'get /sales', 'post /reviews'];
 
     /**
-     * The fields of the answers that come only sometimes: an error's field errors, and its trace while debugging; a custom
-     * panel's recipe as its owner wrote it; the areas the reader may see; what only some connectors do; what only the main
-     * shop has; what a restore could not bring back whole; an account to merge with, after a sign-in by SMS that found one.
+     * The fields of the answers that come only sometimes: an error's field errors, the facts one refusal alone has, and its trace
+     * while debugging; a custom panel's recipe as its owner wrote it; the areas the reader may see; what only some
+     * connectors do; what only the main shop has; what a restore could not bring back whole; an account to merge with,
+     * after a sign-in by SMS that found one.
      */
-    private const SOMETIMES = '/^(ErrorResponse\.(errors|now|debug)'
+    private const SOMETIMES = '/^(ErrorResponse\.(errors|now|kept|debug)'
         . '|CustomPanel(Auth|Request|Login|Recipe|Requests|User|List|Packages|Balance|Match|Errors)\..+'
         . '|ChangesResponse\.versions\..+'
         . '|(ServerRow|Probe)\.capabilities\.(no_links|packages|add_days|credentials|no_quota)|Probe\.capabilities|PlanOptionServer\.no_quota'
         . '|BotSettingsData\.(claim_enabled|report_agency|custom_(enabled|traffic_(tiers|min|max|options)|days_(tiers|min|max|options)|devices|servers|currency))'
+        . '|BscChainGatewayConfig\.node_url'
         . '|BackupRestoreResponse\.restore\.(left_out|unlinked)'
         . '|StoreSignInResponse\.merge)\z/';
 

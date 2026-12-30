@@ -224,17 +224,19 @@ final class Context
 
     /**
      * Answer the tap: a toast, or with `$alert` a popup; without text it only stops the spinner. Only the first answer
-     * is sent — Telegram takes one per tap.
+     * is sent — Telegram takes one per tap. False when nobody saw `$text`: it was not the first, no button was tapped, or
+     * Telegram took it no more (a tap too old).
      */
-    public function answer(?string $text = null, bool $alert = false): void
+    public function answer(?string $text = null, bool $alert = false): bool
     {
         $id = $this->update->callbackId();
         if ($id === null || $this->answered) {
-            return;
+            return false;
         }
 
         $this->answered = true;
-        $this->api->answerCallbackQuery($id, $text, $alert);
+
+        return $this->api->answerCallbackQuery($id, $text, $alert);
     }
 
     /**

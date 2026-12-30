@@ -151,6 +151,31 @@ final class SalesForeignPaymentsTest extends BotTestCase
         self::assertStringNotContainsString('همین مبلغ از کیف پولش کم می‌شود', $question, 'never the top-up\'s Toman');
     }
 
+    /** The Star is no currency of the catalog, and a payment's all the same: said as Telegram calls it, never by its code. */
+    public function testAPaymentInStarsSaysTheStarsOnItsCardAndInItsRefundsQuestion(): void
+    {
+        $order = $this->topUpOrder($this->ali, '51000.00', ['status' => OrderStatus::Fulfilled]);
+        $payment = $this->cardPayment($order, $this->starsMethod(), [
+            'status' => PaymentStatus::Paid,
+            'paid_at' => now(),
+            'currency' => Currency::XTR,
+            'currency_amount' => '39',
+            'currency_rate' => '1300',
+            'worth' => '50700.00',
+        ]);
+
+        $this->tapAs(Nav::to('pyv', 'show', $payment->id));
+        $card = $this->said()[0];
+        self::assertStringContainsString("مبلغ ارزی: <b>\u{2068}39 Stars\u{2069} · هر ستاره تلگرام ۱٬۳۰۰ تومان</b>", $card);
+        self::assertStringContainsString('ارزش به تومان: <b>۵۰٬۷۰۰ تومان</b>', $card);
+        self::assertStringNotContainsString('XTR', $card);
+
+        $this->tapAs(Nav::to('pyv', 'rf', $payment->id));
+        $question = $this->said()[0];
+        self::assertStringContainsString("این پرداخت \u{2068}39 Stars\u{2069} بوده، هر ستاره تلگرام ۱٬۳۰۰ تومان، و ارزش آن ۵۰٬۷۰۰ تومان است", $question);
+        self::assertStringContainsString("\u{2068}39 Stars\u{2069} را خودتان بیرون از فروشگاه به او برگردانید.", $question);
+    }
+
     public function testAPaymentInTomanSaysNothingOfACurrency(): void
     {
         $payment = $this->receipt($this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->cardMethod()));

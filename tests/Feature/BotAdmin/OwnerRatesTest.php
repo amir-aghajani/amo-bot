@@ -83,6 +83,15 @@ final class OwnerRatesTest extends BotTestCase
         self::assertFalse($this->currency(Currency::USDT)->enabled, 'a button of the main shop\'s changes nothing from another');
     }
 
+    /** A coin shown under another name than the code its rows keep — TON's is GRAM — is called that on its own page too. */
+    public function testACurrencysPageNamesItAsAnAmountOfItIsWritten(): void
+    {
+        $this->tapAs(Nav::to('fxc', 'show', 'TON'));
+
+        self::assertStringContainsString('(' . Currency::TON->unit() . ')', $this->said()[0]);
+        self::assertStringNotContainsString('(TON)', $this->said()[0]);
+    }
+
     public function testACurrencyIsTurnedOnItsSourcesChainedAndOffOnAYes(): void
     {
         $this->tapAs(Nav::to('fxc', 'show', 'USDT'));

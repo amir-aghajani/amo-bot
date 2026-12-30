@@ -48,6 +48,29 @@ final class PaymentRateTest extends DatabaseTestCase
         self::assertSame('1', $rates->paymentRate(Currency::IRT));
     }
 
+    /** The accepted rate stands over one held back for the owner's word, but it is no worth of the currency once that one is lower. */
+    public function testARateIsTrustedUnlessALowerOneIsHeldBack(): void
+    {
+        $updater = $this->service(RateUpdater::class);
+        $rates = $this->service(ExchangeRates::class);
+        $sources = $this->outgoingFake(FakeRates::class);
+        $updater->configure(['currencies' => ['USDT' => ['enabled' => true, 'sources' => ['wallex', 'nobitex']]]]);
+        $seen = [];
+        foreach (['296112', '200000', '400000', '290000'] as $last) {
+            $sources->edit('wallex', static function (array $json) use ($last): array {
+                $json['result']['symbols']['USDTTMN']['stats']['lastPrice'] = $last;
+
+                return $json;
+            });
+            $updater->run();
+            $seen[] = [$rates->state(Currency::USDT)->heldRate, $rates->paymentRate(Currency::USDT), $rates->trustedRate(Currency::USDT)];
+        }
+        self::assertSame([[null, '296112', '296112'], ['200000', '296112', null], ['400000', '296112', '296112'], [null, '290000', '290000']], $seen);
+
+        $updater->configure(['currencies' => ['USDT' => ['enabled' => false]]]);
+        self::assertSame([null, null, '1'], [$rates->trustedRate(Currency::USDT), $rates->trustedRate(Currency::EUR), $rates->trustedRate(Currency::IRT)], 'none where a payment has none');
+    }
+
     public function testAManualRateIsItsOwn(): void
     {
         $this->service(RateUpdater::class)->configure(['currencies' => ['USDT' => ['enabled' => true, 'sources' => ['manual'], 'manual_rate' => '101500.50']]]);

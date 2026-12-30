@@ -6,7 +6,8 @@ namespace App\Modules\Telegram\Update;
 
 /**
  * Read-only view over one raw Telegram update, with the accessors the handlers need. The bot subscribes to messages,
- * button presses and its own membership changes (config/telegram.php), so those are the shapes read here.
+ * button presses, its own membership changes and the question before a payment in its chat (config/telegram.php), so
+ * those are the shapes read here.
  */
 final class Update
 {
@@ -80,6 +81,7 @@ final class Update
         return self::fields($this->raw['callback_query']['from']
             ?? $this->raw['message']['from']
             ?? $this->raw['my_chat_member']['from']
+            ?? $this->raw['pre_checkout_query']['from']
             ?? null);
     }
 
@@ -237,6 +239,30 @@ final class Update
         $id = $this->raw['callback_query']['id'] ?? null;
 
         return is_scalar($id) ? (string) $id : null;
+    }
+
+    /** Whether it is about a payment made in Telegram: its question before the money moves, or its word that it moved. */
+    public function isPayment(): bool
+    {
+        return $this->preCheckout() !== null || $this->successfulPayment() !== null;
+    }
+
+    /**
+     * @return array<string, mixed>|null Telegram's question before it takes a payer's money ({id, from, currency,
+     *                                   total_amount, invoice_payload}); it names no chat.
+     */
+    public function preCheckout(): ?array
+    {
+        return self::fields($this->raw['pre_checkout_query'] ?? null);
+    }
+
+    /**
+     * @return array<string, mixed>|null What a message says was paid ({currency, total_amount, invoice_payload,
+     *                                   telegram_payment_charge_id, …}).
+     */
+    public function successfulPayment(): ?array
+    {
+        return self::fields($this->raw['message']['successful_payment'] ?? null);
     }
 
     /** @return array<string, mixed>|null The attached photo, its largest size. */

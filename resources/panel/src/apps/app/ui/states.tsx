@@ -67,16 +67,18 @@ const NOTICE = {
   danger: { color: 'var(--app-danger)', icon: CircleAlert },
 } as const
 
-/** A line of warning or news inside a screen: a card tinted by its tone, its tone's icon — or its own — at its start. */
+/**
+ * A line of warning or news inside a screen: a card tinted by its tone, its tone's icon — or its own — at its start. The
+ * words are in the page's own text colour: the tone's own (Telegram's, an amber on a light page) is too faint to read.
+ */
 export function Notice({ tone = 'info', icon: Icon = NOTICE[tone].icon, children }: { tone?: keyof typeof NOTICE; icon?: ComponentType<{ className?: string }>; children: ReactNode }) {
   const { color } = NOTICE[tone]
 
   return (
-    <div
-      className="flex items-start gap-3 rounded-2xl px-4 py-3 text-footnote"
-      style={{ background: `color-mix(in srgb, ${color} 12%, transparent)`, color: `color-mix(in srgb, ${color} 80%, var(--app-text))` }}
-    >
-      <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
+    <div className="text-text flex items-start gap-3 rounded-2xl px-4 py-3 text-footnote" style={{ background: `color-mix(in srgb, ${color} 12%, transparent)` }}>
+      <span className="mt-0.5 shrink-0" style={{ color: `color-mix(in srgb, ${color} 60%, var(--app-text))` }}>
+        <Icon aria-hidden className="size-4" />
+      </span>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   )
@@ -117,7 +119,7 @@ export function NotRefreshed({ of }: { of: Pick<Read, 'error' | 'refetch'> }) {
     <div ref={useFocusReturn()} role="status">
       <Notice tone="warning">
         {`${readProblemOf(of.error)} `}
-        <button type="button" className="text-accent-text font-semibold" onClick={() => void of.refetch()}>
+        <button type="button" className="font-semibold underline underline-offset-4" onClick={() => void of.refetch()}>
           تلاش دوباره
         </button>
       </Notice>

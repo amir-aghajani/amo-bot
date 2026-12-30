@@ -384,14 +384,18 @@ was pressed; and after the gateway's key was changed at Rikhtam, the new one was
 
 ## A method that asks in another currency
 
-A gateway may take its payments in another currency than Toman: NOWPayments asks in US dollars ([below](#nowpayments));
-every other method asks in Toman. The order and its payment stay in Toman, and so do the method's least and most amount,
+A gateway may take its payments in another currency than Toman: [NOWPayments](#nowpayments), [OxaPay](#oxapay), [Crypto
+Pay](#crypto-pay) and [CoinPayments](#coinpayments) ask in US dollars, and [Telegram Stars](#telegram-stars) in Stars,
+at a rate worked out of the dollar's. The three methods that take a coin [straight to your own
+wallet](#straight-to-your-own-wallet) ask in that coin: Tether, TRX or GRAM. The other gateways told on this page, and
+card to card, ask in Toman. The order and its payment stay in Toman, and so do the method's least and most amount,
 judged on the order's Toman. Such a method:
 
 - **Asks a price written exactly in its currency as it is** — a plan priced in dollars, a plan's fixed dollar price
   («قیمت ثابت ارزی», [Plans](Plans.md#fixed-prices-in-other-currencies)), an extras list or the builder priced in
   dollars —, after the order's discounts, which take the same share: a plan of 5.00 dollars at a 20% sale asks 4.00. A
-  price in Tether is no dollars: it is converted.
+  method that asks in Tether does the same with a price written in Tether. A price in Tether is no dollars, nor one in
+  dollars Tether: it is converted.
 - **Converts anything else** — a Toman price, a Tether one, a wallet top-up, an agent's traffic — at the currency's
   rate: the method's own, if it has one, else the shop's in [«نرخ ارز»](Exchange-Rates.md) **without your markup** (the
   markup raises prices, never lowers what a payment asks), rounded up to the currency's decimals — a 123,456-Toman order
@@ -400,7 +404,7 @@ judged on the order's Toman. Such a method:
   is left off the checkout ([Exchange rates](Exchange-Rates.md#while-a-currency-cannot-be-used)); tapped on a checkout
   drawn before, it says ««…» به دلار آمریکا پرداخت می‌شود و نرخ آن فعلا در دسترس نیست؛ روش دیگری انتخاب کنید.».
 - **Says what it asks before the customer pays** — on the checkout beside it (in the bot a line under the checkout,
-  «💵 NOWPayments: 5.00 USD»; at the end of its row in the mini app), and on its pay page
+  «💵 NOWPayments: 5.00 USD»; under its name in the mini app), and on its pay page
   ([Bot guide](Bot-Guide.md#paying-online), [Mini app](Mini-App.md#what-customers-do-in-it)). A converted sum follows
   the rate until the payment is made: should the rate move between the checkout and the tap, the pay page says the sum
   then asked. Once the gateway's page is open, its sum stays.
@@ -411,10 +415,13 @@ commission and the shop's takings count that worth ([Orders and payments](Orders
 
 ## Every online gateway
 
-The online gateways are CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit,
-Rikhtam's crypto payments, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar and PayPing — each below. The customer pays on the gateway's page (or to the card it gives to show), the
-gateway confirms it, and the order is delivered with no receipt and nobody to approve it. What follows holds for each of
-them.
+The online gateways are CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's
+crypto payments, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar, PayPing, PayStar, OxaPay, Crypto Pay, CoinPayments and
+Telegram Stars (Telegram itself in the gateway's place) — each below. The three methods [straight to your own
+wallet](#straight-to-your-own-wallet) have no gateway at all: these rules hold for them too, their network in the
+gateway's place, but for what that section says of them. The customer pays on the gateway's page (or to the card it
+gives to show), the gateway confirms it, and the order is delivered with no receipt and nobody to approve it. What
+follows holds for each of them.
 
 **Try each one with a small real payment before your customers do.** How the shop judges a gateway's answers follows what
 the gateway publishes of its API and is tested against stand-ins of it, not against live services, so a gateway may
@@ -424,8 +431,8 @@ then refund it.
 
 **Its notes.** The method's form lists the gateway's notes under its fields — when you add the method and when you edit
 it: what the gateway needs of the shop (an address on `https://`, a domain registered with it), how long its page takes
-money, its least and most amount, and, for Variza and Rialit, the webhook address to give it (NOWPayments' address, which
-the shop gives it with each invoice, too).
+money, its least and most amount, and, for Variza, Rialit and Crypto Pay, the webhook address to give it (NOWPayments'
+address, which the shop gives it with each invoice, too).
 
 **Its secret** — the token, code or key — is kept encrypted and never shown again: a blank field keeps it, a new one
 replaces it, and it is never cleared. One that can no longer be read (the shop's `APP_KEY` changed) reads as none:
@@ -442,8 +449,21 @@ the page with the exact sum and copy buttons, protected as a card transfer's mes
 two taps at the same moment too: the shop keeps one page a payment. After that, the gateway is first asked about the old
 page, since a bank's text can reach it minutes after the transfer. Paid there, the order is delivered and no new page
 opens; otherwise a new payment opens a new page. A page is never shown again once it was opened in the other mode — test
-or live — than its method is in now, or, for Zarinpal, Zibal and BitPay.ir, under a merchant code or key changed since: a new one
-opens.
+or live — than its method is in now, or, for Zarinpal, Zibal, BitPay.ir, PayStar, OxaPay, Crypto Pay, CoinPayments and
+Telegram Stars, under a merchant code, key, account or bot changed since: a new one opens.
+
+**With money in, no second page.** Once a gateway says money came in on a payment it has not settled yet (below, "Money
+in, not settled yet"), paying the order again with the same method opens no other page, so nobody pays twice:
+
+- the customer reads that the payment is being reviewed, and not to pay again. On a gateway whose page takes a sum in
+  parts — AbanGateway, AtlasPay, CoinPayments —, and while that page is open, «💳 پرداخت» leads back to it: «اگر فقط بخشی
+  از مبلغ را پرداخت کرده‌اید، بقیه آن را با دکمه زیر در همان صفحه پرداخت کنید.»;
+- where the page opens only once and the customer was led on to it ([Vandar](#vandar), [PayStar](#paystar)), they read
+  «⏳ پرداخت سفارش #… به درگاه رسیده و در حال تایید است؛ دوباره پرداخت نکنید.»;
+- where the payment was opened under a merchant code or key changed since, they are sent to support, as below.
+
+It ends by itself: the payment is settled, closed, or [held for you](#a-payment-held-for-you). Another way to pay stays
+open to the customer meanwhile.
 
 **The gateway's word, never a call's.** A gateway may call the shop's address the moment it confirms a payment. The shop
 never takes the call as proof: it asks the gateway itself, then delivers the order and tells the customer — once,
@@ -451,41 +471,50 @@ however many times it is told. Calls about one payment make it ask six times a m
 answered with what the shop already knows. Rialit's webhook, which nothing signs, and Rikhtam's word that a crypto
 invoice was paid are such calls too: each only names a payment for the shop to ask about. NOWPayments' notice is
 believed only signed with your IPN secret, and only that far: it names which of NOWPayments' payments the shop asks
-about ([below](#nowpayments)). A payment opened in a gateway's test mode (Zarinpal's sandbox, Zibal's test account,
-AbanGateway's or BitPay's test key, AqayePardakht's `sandbox` pin) is never asked once its method is live: it is closed
-at once, its note «در حالت آزمایشی باز شده بود» — no money moved on it, and a test service's "paid" would deliver its
-order for nothing. The shop also asks:
+about ([below](#nowpayments)). Crypto Pay's webhook is believed only signed with your token, and is only such a reason
+to ask. A payment opened in a gateway's test mode (Zarinpal's sandbox, Zibal's test account, AbanGateway's or BitPay's
+test key, AqayePardakht's `sandbox` pin, OxaPay's sandbox, Crypto Pay's testnet) is never asked once its method is live:
+it is closed at once, its note «در حالت آزمایشی باز شده بود» — no money moved on it, and a test service's "paid" would
+deliver its order for nothing. The shop also asks:
 
 - when the customer taps «🔄 بررسی پرداخت» (a website can ask too);
 - when support presses «استعلام از درگاه» on the payments screen;
-- by itself: every few minutes while a page is open — for NextPay, PayPing and Vandar, until the time they give the shop
-  to verify a payment has passed too (below) —, then every quarter of an hour for two hours after that — the
-  defaults of [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule); a
-  payment failed or cancelled meanwhile too. Each run asks those still at the first pace first, and keeps two of its ten
-  asks for the others. So a lost call delays nothing for long (with the cron or the poller
-  running: [Running in production](Running-In-Production.md#the-scheduler)) — but for
-  [BitPay.ir](#bitpayir), which can be asked only with what the customer's return brings (below).
+- by itself: every few minutes while a page is open — for NextPay, PayPing, PayStar and Vandar, until the time they give
+  the shop to verify a payment has passed too (below) —, then every quarter of an hour for two hours after that — the
+  defaults of [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule); a payment failed or cancelled meanwhile
+  too. Each run asks those still at the first pace first, and keeps two of its ten asks for the others. So a lost call
+  delays nothing for long (with the cron or the poller running: [Running in
+  production](Running-In-Production.md#the-scheduler)) — but for [BitPay.ir](#bitpayir), which can be asked only with
+  what the customer's return brings (below).
+- by itself, about a transaction named on the payment — by the customer's return (BitPay.ir, PayPing, PayStar), by a
+  signed notice (Crypto Pay, NOWPayments) or Telegram's word of a payment in Stars, or given by hand —, until the gateway
+  has answered about it and for 24 hours at most, counted from the last one named, whatever became of the order and
+  however long ago the page closed. A hash given on a payment [straight to your wallet](#straight-to-your-own-wallet) is
+  asked about for the whole 24 hours. This does not keep the order open: money found once it closed goes to the
+  customer's wallet.
 
-**Gateways that hand the money back.** NextPay and PayPing give the customer's money back when the shop has not verified
-a payment within 10 minutes, Vandar after 20 minutes — counted from when the payment was opened or from when the
-customer reached the bank's page: its documentation says both. The shop verifies the moment the customer comes back; for
-one who does not, the scheduler asks at «بررسی پرداخت‌های آنلاین»'s «فاصله پرسیدن، صفحه پرداخت باز» not only while the
-page is open but until that window has passed for a payment made in the page's last moment: 12 minutes past the page's
-end for NextPay and PayPing, 42 minutes after the payment was opened for Vandar. So keep «فاصله پرسیدن، صفحه پرداخت باز»
-at a few minutes (3 by default) — «فاصله پرسیدن، صفحه بسته» starts only once that window is over —, and keep the cron or
-the poller running ([«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)). The hours the shop still asks
-after a page closed, and those its order is kept, count from the window's end too. Money a gateway handed back never
-reached you: the payment closes, and the customer pays again — but one the gateway had said money came in on, or one
-paid another amount than asked that the shop therefore never verified, is [held for you](#a-payment-held-for-you) with a
-note saying the gateway gives the money back.
+**Gateways that hand the money back.** NextPay, PayPing and PayStar give the customer's money back when the shop has not
+verified a payment within 10 minutes, Vandar after 20 minutes — counted from when the payment was opened or from when
+the customer reached the bank's page: its documentation says both. The shop verifies the moment the customer comes back;
+for one who does not, the scheduler asks at «بررسی پرداخت‌های آنلاین»'s «فاصله پرسیدن، صفحه پرداخت باز» not only while
+the page is open but until that window has passed for a payment made in the page's last moment: 12 minutes past the
+page's end for NextPay, PayPing and PayStar, 42 minutes after the payment was opened for Vandar. So keep «فاصله پرسیدن،
+صفحه پرداخت باز» at a few minutes (3 by default) — «فاصله پرسیدن، صفحه بسته» starts only once that window is over —, and
+keep the cron or the poller running ([«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)). The hours the
+shop still asks after a page closed, and those its order is kept, count from the window's end too. Money a gateway
+handed back never reached you: the payment closes, and the customer pays again — but one the gateway had said was paid,
+or that money came in on, or one paid another amount than asked that the shop therefore never verified, is [held for
+you](#a-payment-held-for-you) with a note saying the gateway gives the money back.
 
 **A gateway asked only with what the customer's return brings.** BitPay.ir answers about a payment only by the
 transaction id it writes in the address it sends the customer back to, and cannot look a payment up by the shop's id.
 The shop keeps what each return names on the payment — the newest five ids; a newer one takes the oldest one's place,
 which is asked about once more as it goes, and a return to a payment already paid answers paid — then «🔄 بررسی پرداخت»,
-support's «استعلام از درگاه» and the scheduler ask with it too. An id a return named, or support gave, that nothing will
-ask about again — dropped while the shop's asks are held back, not kept, or its gateway out of reach as it was asked
-once more — is named in the log and in the report group's «خطاها» («⚠️ شماره تراکنش پرداخت آنلاین از درگاه پرسیده نشد»,
+support's «استعلام از درگاه» and the scheduler ask with it too, until the gateway has answered about it, 24 hours from
+the last one named at most. Should the gateway give no answer at all in that time, the payment is [held for
+you](#a-payment-held-for-you), still waiting or closed. An
+id a return named, or support gave, that nothing will ask about again — dropped while the shop's asks are held back, not
+kept, or its gateway out of reach as it was asked once more — is named in the log and in the report group's «خطاها» («⚠️ شماره تراکنش پرداخت آنلاین از درگاه پرسیده نشد»,
 saying where the id came from; three times a payment a day at most), for support to give by hand («ثبت شماره تراکنش»). A
 customer who pays and closes BitPay's page without coming back leaves the shop nothing to ask with, and the shop never
 takes that for "not paid": while the page is open, «🔄 بررسی پرداخت» says the gateway was not asked; once it closed, the
@@ -494,6 +523,8 @@ payment fails with a note of its own — «مهلت پرداخت در درگاه
 ثبت می‌کند» —, and the customer is told to write to support rather than pay again. Support reads the transaction id in
 BitPay's panel and gives it with «ثبت شماره تراکنش» ([BitPay.ir](#bitpayir)). PayPing's return names what its verify
 takes too: the shop keeps it and verifies with it first, and asks PayPing's report for a customer who never comes back.
+PayStar's return names what confirming its payment needs: for a customer who never comes back the shop learns that money
+came in, but cannot confirm it, and PayStar gives it back ([PayStar](#paystar)).
 
 **A gateway that answers no question.** Variza cannot be asked about a payment. Its one word is the webhook it signs with
 a secret only it and the shop know, sent to the shop's one address for it ([below](#variza)). The shop believes a
@@ -507,26 +538,28 @@ itself. The time the update took is left out of the hours below, so no payment i
 be heard after ten tries, whose kept file cannot be read, or that had no room, is said in «خطاها» ([Upgrading](Upgrading.md#from-the-panel)).
 
 **A page that closed unpaid** fails its payment («مهلت پرداخت در درگاه تمام شد»), and the customer starts again. Two
-hours after its page closed (by default, «پرسیدن پس از بسته شدن صفحه»; for NextPay, PayPing and Vandar, after their
-window above), the shop stops asking about it. **Until then its
-order is kept**: an order whose page still takes money, or whose page the shop still asks its gateway about once it
-closed — within those hours, and a payment still waiting after that until the shop's last ask closes it —, never
-expires, not by «مهلت سفارش پرداخت‌نشده»
-nor by a discount code's hold — keeping what it holds meanwhile, a code's use among them —, so money the gateway
-confirms late still delivers it instead of going to the wallet. An
-online order may so outlive a short «مهلت سفارش پرداخت‌نشده» by its page's time and those hours; a card-to-card order
-follows the setting alone.
+hours after its page closed (by default, «پرسیدن پس از بسته شدن صفحه»; for NextPay, PayPing, PayStar and Vandar, after
+their window above), the shop stops asking about it. **Until then its order is kept**: an order whose page still takes
+money, or whose page the shop still asks its gateway about once it closed — within those hours, and a payment still
+waiting after that until the shop's last ask closes it —, never expires, not by «مهلت سفارش پرداخت‌نشده» nor by a
+discount code's hold — keeping what it holds meanwhile, a code's use among them —, so money the gateway confirms late
+still delivers it instead of going to the wallet. An online order may so outlive a short «مهلت سفارش پرداخت‌نشده» by its
+page's time and those hours; a card-to-card order follows the setting alone.
 
 **Money in, not settled yet.** A gateway may say money came in on a payment it has not settled yet: AtlasPay with a
 receipt in review, or an underpayment whose rest the customer said they would pay; AbanGateway with an invoice split
-into parts and paid in part; NOWPayments with a coin being confirmed, or on its way to you; PayPing with a paid payment
-it is still confirming. The shop does not give
-up on such a payment: it asks every quarter of an hour until 48 hours after its page closed (by default; for PayPing,
-after its window above), and settles it
-as soon as the gateway does. Meanwhile its order never expires — not by a discount code's hold nor by the unpaid limit
-—, so a payment settled late delivers it. Still unsettled then, the payment is [held for you](#a-payment-held-for-you).
-Should the gateway close it unsettled before — AtlasPay rejecting the receipt, AbanGateway's invoice paid in part
-expiring —, it is held for you at once: money may have left the customer's account.
+into parts and paid in part, whose page then stays open for the rest as long as AbanGateway's own; NOWPayments, OxaPay
+and CoinPayments with a coin being confirmed, or on its way to you; PayPing with a paid payment it is still confirming;
+PayStar with one whose customer has not come back yet; Zarinpal, Zibal, Vandar, PayPing, PayStar and AbanGateway with
+one they say is paid but do not confirm — the answer to the shop's verify lost, refused or an error; Telegram Stars with
+one the bot's list does not show yet; a payment straight to your wallet with a transfer its network has not made final.
+The shop does not give up on such a payment: it asks every quarter of an hour until 48 hours after its page closed (by
+default; for PayPing, PayStar and Vandar, after their window above), and settles it as soon as the gateway does.
+Meanwhile its order never expires — not by a discount code's hold nor by the unpaid limit —, so a payment settled late
+delivers it. Still unsettled then, the payment is [held for you](#a-payment-held-for-you). Should the gateway close it
+unsettled before — AtlasPay rejecting the receipt, AbanGateway's invoice paid in part expiring, a gateway that had said
+"paid" calling it failed, expired, cancelled or given back —, it is held for you at once, never closed as unpaid: money
+may have left the customer's account.
 
 **No money is lost.** Money a gateway takes for an order that is no longer waiting — paid another way, cancelled, or
 expired, its page asked about no more — goes to the customer's wallet («پرداخت آنلاین #… پس از بسته شدن سفارش #…»); a
@@ -536,23 +569,25 @@ and the report group's «شارژ کیف پول» are told
 a service's money goes to the customer's wallet, a top-up comes back out of it.
 
 **A gateway that will not open a page** — out of reach, a secret it does not take, an account not ready — refuses the
-checkout. The customer reads «درگاه پرداخت الان در دسترس نیست؛ …» and picks another way, the order is left open, and the
-log says what the gateway said, your key masked in it. A gateway that cannot be asked about a payment — out of reach, or
-answering a server's error or a page that is not its own — changes nothing: the customer is told to
-try again a little later («درگاه الان جواب نمی‌دهد؛ …»), and the scheduler asks again. A payment opened under a
-[Zarinpal](#zarinpal) or [Zibal](#zibal) merchant code or [BitPay.ir](#bitpayir) key changed since is not asked at all: the customer reads that
-the shop does not get its result from the gateway by itself, and, should they have paid, not to pay again but to write
-to support («فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ …»; in the bot a text you may reword, «پرداخت با کد
-قبلی درگاه»), and it is [held for you](#a-payment-held-for-you) once the shop's asks of it end — unless its gateway had
-already said, under the code or key it was opened with, that it was not paid.
+checkout. The customer reads «درگاه پرداخت الان در دسترس نیست؛ …» — for Telegram Stars and a payment straight to your
+wallet, «این روش پرداخت الان در دسترس نیست؛ …» — and picks another way, the order is left open, and the log says what the
+gateway said, your key masked in it. A gateway that cannot be asked about a payment — out of reach, or
+answering a server's error or a page that is not its own — changes nothing: the customer is told to try again a little
+later («نتیجه پرداخت الان معلوم نشد. …»), and the scheduler asks again. A payment opened under a [Zarinpal](#zarinpal) or
+[Zibal](#zibal) merchant code or [BitPay.ir](#bitpayir) key changed since — or under another PayStar gateway id, OxaPay
+key, Crypto Pay app, CoinPayments account or Stars bot than the shop has now — is not asked at all: the customer reads
+that the shop does not get its result from the gateway by itself, and, should they have paid, not to pay again but to
+write to support («فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ …»; in the bot a text you may reword, «پرداخت
+با کد قبلی درگاه»), and it is [held for you](#a-payment-held-for-you) once the shop's asks of it end — unless its
+gateway had already said, under the code or key it was opened with, that it was not paid.
 
 **The page a customer comes back to.** Zarinpal, AbanGateway, AqayePardakht, Variza, Bluepal, NOWPayments, Zibal,
-NextPay, BitPay.ir, Vandar and PayPing — and
-Rikhtam's crypto payments, on a shop whose address begins with `https://` — send the customer's browser back to the
-shop's address, by a link or by a form their page posts (Rialit sends no one back: the customer returns to the bot or
-the website themselves). That visit, too, only makes the shop ask the gateway (or, for Variza, read what its webhook
-said; for BitPay.ir and PayPing, keep the id it names and ask with it). The browser is shown a small page of what came
-of it, under the shop's name:
+NextPay, BitPay.ir, Vandar, PayPing, PayStar, OxaPay, Crypto Pay and CoinPayments — and Rikhtam's crypto payments, on a
+shop whose address begins with `https://` — send the customer's browser back to the shop's address, by a link or by a
+form their page posts (Rialit sends no one back, and a payment in Stars is made in Telegram itself: the customer returns
+to the bot or the website themselves). That visit, too, only makes the shop ask the gateway (or, for Variza, read what
+its webhook said; for BitPay.ir, PayPing and PayStar, keep what it names and ask with it). The browser is shown a small
+page of what came of it, under the shop's name:
 
 - «✅ پرداخت شما تایید شد» — the order paid; or «💰 مبلغ به کیف پول شما اضافه شد» — money that came once its order had
   closed, in their wallet;
@@ -561,14 +596,23 @@ of it, under the shop's name:
   they have paid, they message support with the order's number; or, for a payment opened under a merchant code or key
   changed since, that the shop does not get its result from the gateway by itself: should they have paid, not to pay
   again — support checks it at the gateway;
+- «⏳ پرداخت شما رسیده و در حال بررسی است» — money came in and is not settled yet: not to pay again. While a gateway's
+  page is open for the rest of a sum paid in part (AbanGateway, AtlasPay, CoinPayments), it says to pay the rest there;
+- «⚠️ واریز شما کامل نیست» — a coin sent to [your own wallet](#ton) came to less than the sum: the whole of it is to be
+  sent again while the payment's time lasts, and after that they write to support;
 - «❌ پرداخت انجام نشد» — not paid: should money have left their account, they message support with the order's
   number;
 - «🎧 پرداخت شما به بررسی پشتیبانی رسید» — [held for support](#a-payment-held-for-you): not to pay again; or «↩️ مبلغ
-  پرداخت به حساب شما برمی‌گردد» for one its gateway never verified and gives the money back;
-- «⏳ نتیجه پرداخت هنوز معلوم نیست» — the gateway not answering now: it is asked again by itself;
-- «🔄 صفحه تازه‌ای برای این سفارش باز شد» — the old «💳 پرداخت» of a payment whose page opens once ([Vandar](#vandar)),
-  replaced by a new one: they pay from the new message; paid on the old page, it is settled once the gateway confirms
-  it, and the gateway gives the money back if it does not.
+  پرداخت به حساب شما برمی‌گردد» for one its gateway never verified and gives the money back — on a gateway asked in
+  another currency (NOWPayments, OxaPay, CoinPayments) «↩️ مبلغ پرداخت برمی‌گردد», which tells them to look at the email
+  they gave on the gateway's page;
+- «⏳ نتیجه پرداخت هنوز معلوم نیست» — the gateway not answering now: should they have paid, not to pay again but to open
+  the page again in a few minutes, and to message support with the order's number if it is still not confirmed;
+  for a coin of which less than the sum came, that it is not known now whether the whole has: one who sent it is not to
+  send it again, and the way back to the address stays while the time lasts;
+- «🔄 صفحه تازه‌ای برای این سفارش باز شد» — the old «💳 پرداخت» of a payment whose page opens once ([Vandar](#vandar),
+  [PayStar](#paystar)), replaced by a new one: they pay from the new message; paid on the old page, it is settled once
+  the gateway confirms it, and the gateway gives the money back if it does not.
 
 A customer with a Telegram account gets «بازگشت به ربات» under it, and is told the result comes in the bot (or, had they
 bought on the website, to go back there). A customer of the website alone is never told of the bot: the page says to
@@ -577,11 +621,12 @@ look at their account on the shop's site.
 **A gateway that did not answer to the end.** When the shop's last ask gets no answer it can read — the gateway out of
 reach, its key expired or refused, a state the shop does not know —, the payment is closed all the same and the customer
 may pay again, but nobody says it was not paid. Its note reads «مهلت پرداخت در درگاه تمام شد و درگاه جواب نداد؛ معلوم
-نیست پرداخت انجام شده است یا نه. اگر انجام شده است، پشتیبانی آن را در پنل درگاه بررسی و ثبت می‌کند», and the report group's
-«خطاها» hears of it («⚠️ درگاه نتیجه پرداخت آنلاین را نگفت») with what went wrong — the first five of a method
-a day; the rest have the note alone. Look it up in the gateway's panel: if it was paid, «استعلام از درگاه» settles it once
-the gateway answers. A PayPing token without the read permission brings this for every page left unpaid
-([PayPing](#payping)).
+نیست پرداخت انجام شده است یا نه. اگر انجام شده است، پشتیبانی آن را در پنل درگاه بررسی و ثبت می‌کند», and the report
+group's «خطاها» hears of it («⚠️ درگاه نتیجه پرداخت آنلاین را نگفت») with what went wrong — the first five of a method a
+day; the rest have the note alone. For Telegram Stars the report is headed «⚠️ تلگرام نتیجه پرداخت با ستاره را نگفت»,
+for a payment straight to your wallet «⚠️ نتیجه پرداخت آنلاین از شبکه گرفته نشد». Look it up in the gateway's panel: if
+it was paid, «استعلام از درگاه» settles it once the gateway answers. A PayPing token without the read permission brings
+this for every page left unpaid ([PayPing](#payping)).
 
 ### A payment held for you
 
@@ -589,26 +634,39 @@ A payment the shop cannot take at its gateway's word is **held for support**: on
 order or amount (an underpayment AtlasPay accepted, among them), one paid another amount than asked that the gateway
 would not verify — or whose verify answered a code that does not say —, one on which the gateway kept money unsettled
 for 48 hours (by default: [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)), one the gateway closed or
-gave back after it said money had come in on it (above), one whose gateway's signed notices named payments of its own
-the shop could not follow up — more than it follows, or still unanswered by then ([NOWPayments](#nowpayments)) —, one
-whose customer's returns named transactions the gateway still could not answer about by then ([BitPay.ir](#bitpayir)
-after a key change), one opened under a [Zarinpal](#zarinpal) or [Zibal](#zibal) merchant code or BitPay.ir key changed since that the shop could
-not ask about while asking it — whatever became of it meanwhile: waiting, failed, or cancelled as its order was paid on
-a new page —, once its late hours passed (a failed or cancelled one only within a day of that; never one its gateway had
-said was not paid under the code or key it was opened with — closed «مهلت پرداخت در درگاه تمام شد», or cancelled already
-(its order paid on another page) when it said so —, nor one closed as opened in test mode), and one still waiting on a
-gateway no longer installed, once it is asked about ([below](#a-method-no-longer-installed)). The payments screen's note
-says which, and whether the gateway confirmed it:
+gave back after it said it was paid or money had come in on it (above), one whose gateway's signed notices named payments
+of its own the shop could not follow up — more than it follows, or still unanswered by the end of the time it asks
+([NOWPayments](#nowpayments), [Crypto Pay](#crypto-pay)) —, one whose customer's returns, or support, named transactions
+the gateway gave no answer about while the shop asked with them (above; [BitPay.ir](#bitpayir) after a key change, say),
+one a transfer was found for in your own wallet that does not fit it ([below](#what-is-held-for-you)), or that was sent
+late and is worth less by then ([below](#money-that-comes-late)), one opened under a [Zarinpal](#zarinpal) or
+[Zibal](#zibal) merchant code or
+BitPay.ir key — or a PayStar, OxaPay, Crypto Pay, CoinPayments or Stars credential (above) — changed since that the shop
+could not ask about while asking it — whatever became of it meanwhile: waiting, failed, or cancelled as its order was
+paid on a new page —, once its late hours passed (a failed or cancelled one only within a day of that; never one its
+gateway had said was not paid under the code or key it was opened with — closed «مهلت پرداخت در درگاه تمام شد», or
+cancelled already (its order paid on another page) when it said so —, nor one closed as opened in test mode), and one
+still waiting on a gateway no longer installed, once it is asked about ([below](#a-method-no-longer-installed)). The
+payments screen's note says which, and whether the gateway confirmed it:
 
 - «درگاه این پرداخت را با سفارش یا مبلغ دیگری تایید کرد؛ پشتیبانی باید آن را در درگاه بررسی کند» — the gateway confirmed
   it: the money is at the gateway, for another order or amount;
 - «درگاه این پرداخت را تایید نکرد و پولش را به مشتری برمی‌گرداند؛ پشتیبانی نباید آن را دستی تایید کند» — never verified,
   and the gateway gives the money back to the payer (Vandar paid another amount than asked, NextPay's or PayPing's
-  another amount, PayPing giving back a payment it had said was being confirmed): nothing of it is yours to deliver;
+  another amount, one Zarinpal, Zibal, Vandar or PayPing had said was paid and then gave back — for Vandar, called failed
+  or expired too —, PayStar's not confirmed in time or for another sum, one OxaPay is giving back, a CoinPayments invoice
+  closed with money on it): nothing of it is yours to deliver;
+- «درگاه این پرداخت را بست، با اینکه پیش‌تر گفته بود پولی برای آن رسیده است؛ پشتیبانی باید آن را در درگاه بررسی کند» — the
+  gateway had said that it was paid or that money had come in on it, and then called it unpaid (failed, cancelled,
+  expired or unknown to it): its panel shows where the money is;
 - «درگاه این پرداخت را تایید نکرد یا روشن نگفت که تایید کرده است؛ پشتیبانی تا پولش را در پنل درگاه نبیند نباید آن را
   دستی تایید کند» — the shop never verified it, or the gateway would not say whether it had (Zarinpal, AqayePardakht and
   Zibal paid another amount, NextPay's «done before» and «repeated», a Zarinpal, Zibal or BitPay.ir payment opened under a
   merchant code or key changed since, as above): its panel shows what came of the money.
+
+**Where you look.** These notes speak of the gateway's panel. For Telegram Stars the note and the report name the bot's
+Star transactions in Telegram instead («تراکنش‌های ستاره ربات در تلگرام»), and for a payment straight to your wallet its
+network and your wallet: there is no panel to look in.
 
 Whatever its note:
 
@@ -619,18 +677,31 @@ Whatever its note:
   paid with it: look it up in the gateway's panel under the old one.
 - While it still waits — pending, or failed with its page —, its order never expires by itself and is paid no other
   way: its page is no longer offered, and paying the order again — by any method — pays nothing, so the customer never
-  pays twice.
+  pays twice. Where the order has another page still open that opens only once ([Vandar](#vandar), [PayStar](#paystar)),
+  its «💳 پرداخت» leads nobody on either: it says that support has the payment, until you cancel it.
 - The customer who asks about it or pays its order again is sent to support. The bot says «پرداخت شما برای بررسی به
   پشتیبانی رسید؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.» (a text you may reword) with «💬 پیام به
   پشتیبانی». The website and the page a gateway sends them back to say the same, naming the order («پرداخت سفارش #… برای
   بررسی به پشتیبانی رسیده است؛ …»); the website also shows it as the payment's note. One its gateway never verified and
   gives the money back (the second note above) is told so in place of «دوباره پرداخت نکنید» — «درگاه این پرداخت را تایید
   نکرد و مبلغ آن را به حساب شما برمی‌گرداند؛ …», in the bot a text of its own you may reword («پرداخت آنلاین برگشتی»),
-  on the website and the page a gateway sends them back to under «↩️ مبلغ پرداخت به حساب شما برمی‌گردد».
+  on the website and the page a gateway sends them back to under «↩️ مبلغ پرداخت به حساب شما برمی‌گردد». On a gateway
+  asked in another currency (NOWPayments, OxaPay, CoinPayments) the words are «… مبلغ آن را برمی‌گرداند. اگر در صفحه درگاه
+  ایمیل داده‌اید، ایمیلتان را ببینید؛ شاید باید پول را از آنجا پس بگیرید. …» («پرداخت آنلاین برگشتی با ایمیل» in the bot,
+  «↩️ مبلغ پرداخت برمی‌گردد» on the page).
+- **The customer is told by a message too**, once, when the shop holds the payment by itself — a scheduled ask, a
+  gateway's call, support's «استعلام از درگاه» — and not in an answer the customer is reading. Where money came: «🎧
+  پرداخت شما برای سفارش #… برای بررسی به پشتیبانی رسید؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.» (a
+  bot text, «پرداخت آنلاین به بررسی پشتیبانی رسید»). Where nobody knows that it did — the gateway gave no answer, or a
+  payment still waiting was opened under an old code or key —: «🎧 فروشگاه نتوانست پرداخت سفارش #… را خودش تایید کند و
+  بررسی آن به پشتیبانی رسید. …» («پرداخت آنلاین تایید نشد و به پشتیبانی رسید»). Where the gateway gives the money back:
+  «↩️ درگاه پرداخت سفارش #… را تایید نکرد و مبلغ آن را به حساب شما برمی‌گرداند؛ …» («پول پرداخت آنلاین
+  برمی‌گردد»), or, on a gateway asked in another currency, the words above about the email («پول پرداخت آنلاین با ایمیل
+  برمی‌گردد»). Each has the way to support's chat, and is kept on the website as a notice.
 - The payments screen marks it and says why
   ([Orders and payments](Orders-And-Payments.md#a-payment-held-for-support)): check it at the gateway and settle it with
-  the customer yourself — only «لغو پرداخت» is offered for it. Cancelled, it holds nothing more: the customer's check
-  answers as for any closed page.
+  the customer yourself — only «لغو پرداخت» is offered for it, which first asks you to give the customer what is theirs,
+  should the money be with you. Cancelled, it holds nothing more: the customer's check answers as for any closed page.
 
 **Held after its order closed.** A gateway's answer may hold a payment whose order had closed already — dropped unpaid
 in time, or paid another way — and was cancelled with it: an underpayment AtlasPay accepts late, say. Nothing else would
@@ -638,22 +709,37 @@ tell anyone the money arrived, so:
 
 - it is listed with the held payments — the tab «نگه داشته شده», the dashboard's count — until you decide it, and the
   report group's note says its order had closed;
-- the customer is told at once that their payment reached support's review: «🎧 پرداخت شما برای سفارش #… بعد از بسته شدن
-  سفارش، برای بررسی به پشتیبانی رسید؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.» (a bot text, «پرداخت در
-  بررسی پشتیبانی پس از بسته شدن سفارش»), with the way to support's chat, and on the website as a notice;
+- the customer gets the message above that fits, where money came, and where a transaction was named on the payment;
+  otherwise they are told nothing unprompted (below);
 - check it at the gateway and give the customer what is theirs by hand — their wallet, or an order you make for them —,
   then press «لغو پرداخت»: on such a payment it cancels and moves nothing and tells nobody — your name and note go on
   it («پرداخت #… تسویه‌شده ثبت شود؟», «ثبت تسویه», «تسویه‌شده ثبت شد») and it leaves the held list.
 
 One the gateway gives the money back on (the second note above) is listed the same way, but the customer is told
-nothing — no money of theirs reached the shop —, and the report group's line says the gateway is giving the money back:
-check it in the gateway's panel, then press «لغو پرداخت».
+nothing, unless a transaction was named on it — no money of theirs reached the shop —, and the report group's line says
+the gateway is giving the money back: check it in the gateway's panel, then press «لغو پرداخت».
 
 So is one opened under a merchant code or key changed since, cancelled with its order (paid on a new page, say) and held
 as the shop's asks of it end: it may have been paid without anyone knowing, but its customer is told nothing unprompted
 — most never paid that page. The report group's line says its order had closed, that the shop never asks the gateway
 about it with that code or key and the customer may have paid with it: look it up in the gateway's panel under the old
 one, give the customer what is theirs by hand should it have been paid, then press «لغو پرداخت».
+
+**News of money after you cancelled it.** You may press «لغو پرداخت» on a payment, and money be heard of on it
+afterwards. What the shop does depends on whether you had decided on it as a held payment already:
+
+- **it was not held when you cancelled it**: an answer that would have held it holds it now. It comes back to «نگه داشته
+  شده» and to the dashboard's count, for you to decide on what is new;
+- **it was held, and you cancelled it**: your word stands. With Crypto Pay, NOWPayments and Telegram Stars the payment
+  stays cancelled, its customer is told nothing, and what is new about its money is told to «خطاها» once («⚠️ خبر تازه از
+  پول پرداختی که پشتیبانی لغو کرده بود»): look it up and give the customer what is theirs by hand, if you had not. Any
+  other gateway is not asked about it again;
+- **it was held, you cancelled it, and it was made straight to your wallet**: when a transfer of its own comes for it, it
+  is held again, and its card says so: «پس از آنکه پشتیبانی این پرداخت را لغو کرد، واریز تازه‌ای برای آن رسیده و دوباره
+  نگه داشته شده است؛ …».
+
+Press «لغو پرداخت» once more on one that came back when you have settled it: until then the customer who asks is told
+that support has it, and after that no more.
 
 ## CubePay
 
@@ -745,8 +831,9 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   before coming back loses nothing: the scheduler asks Zarinpal too.
 - Zarinpal's fee is yours by default. When you set Zarinpal to have the buyer pay it («کارمزد بر عهده خریدار» in its
   panel), the customer is shown the sum with it and the fee apart.
-- A payment the bank refused, or the customer cancelled, fails at once; one paid another amount than asked, which
-  Zarinpal will not verify, is [held for you](#a-payment-held-for-you), its note saying the gateway did not confirm it.
+- A payment the bank refused, or the customer cancelled, fails at once — but one Zarinpal had said was paid, and then
+  calls failed, unknown or given back, is held for you, and so is one paid another amount than asked, which Zarinpal will
+  not verify ([held for you](#a-payment-held-for-you)), its note saying the gateway did not confirm it.
   A code Zarinpal does not take — a wrong code, a domain not
   registered, a gateway not active yet — refuses the checkout, the log saying what Zarinpal said.
 
@@ -827,10 +914,12 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   paid for another order or amount than asked is [held for you](#a-payment-held-for-you), and never claimed.
 - A sum above a card's daily ceiling (about 15 million Toman) is split by AbanGateway into parts on its page, each
   transferred apart; the bot and the site show the card for sums up to 10 million Toman — the shop's own limit —, only
-  the page above it. A split invoice paid in part is [money in, not settled yet](#every-online-gateway): waited for, up
-  to 48 hours (by default) after its page closed, AbanGateway giving it more time.
-- An invoice that expired or was cancelled fails its payment, and the customer starts again — but one paid in part is
-  [held for you](#a-payment-held-for-you) at once.
+  the page above it. A split invoice paid in part is [money in, not settled yet](#every-online-gateway). AbanGateway
+  gives it more time, and the shop's page then stays open until that later end (48 hours ahead at the most), so a
+  customer who comes back is led to the same page to pay the rest. Not finished by then, it is waited for up to 48 hours
+  (by default) after that end.
+- An invoice that expired or was cancelled fails its payment, and the customer starts again — but one paid in part, or
+  that AbanGateway had said was paid, is [held for you](#a-payment-held-for-you) at once.
 - An empty fee wallet, a key AbanGateway does not take, no card registered there, or no distinct sum free on your cards
   just now (add another card) refuses the checkout, the log saying what AbanGateway said.
 
@@ -1085,7 +1174,7 @@ Setting it up:
 | «نام روش» | What the checkout's button says |
 | «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
 | «کلید امنیتی درگاه» | The gateway's «کلید امنیتی» from Rikhtam's panel, «درگاه‌ها» — the same key you give «اتصال ریختم» |
-| «ارز پرداخت» | «انتخاب مشتری در صفحه ریختم» (the default): the customer picks the coin on Rikhtam's page; or one coin — «گرم (GRAM)», «تتر روی شبکه TON», «تتر روی شبکه ترون (TRC20)» or «ترون (TRX)». The list shows it («ارز: تتر روی شبکه TON») |
+| «ارز پرداخت» | «انتخاب مشتری در صفحه ریختم» (the default): the customer picks the coin on Rikhtam's page; or one coin — «گرام (GRAM)», «تتر روی شبکه TON», «تتر روی شبکه ترون (TRC20)» or «ترون (TRX)». The list shows it («ارز: تتر روی شبکه TON») |
 | «فعال» | Whether the checkout offers it |
 
 How a payment goes ([every online gateway](#every-online-gateway) has the rest):
@@ -1227,8 +1316,8 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   customer who closes the page before coming back loses nothing: the scheduler asks Zibal too, and so can «🔄 بررسی
   پرداخت». The payment's reference is Zibal's track id, then the bank's reference once paid.
 - Zibal takes its fee itself (its panel says how much); the page asks the order's own sum. Not paid yet
-  is waited for while the page takes money; cancelled, refused by the bank, refunded or reversed closes the payment. One
-  Zibal says was paid another amount than asked is [held for you](#a-payment-held-for-you), never verified — its note
+  is waited for while the page takes money; cancelled, refused by the bank, refunded or reversed closes the payment — or,
+  when Zibal had said it was paid, holds it for you. One Zibal says was paid another amount than asked is [held for you](#a-payment-held-for-you), never verified — its note
   saying the gateway did not confirm it —, and so is one Zibal verified without naming its amount anywhere.
 - A merchant code Zibal does not know, a gateway not active there or its contract not signed, the shop's address not
   on the gateway's website, the shop's server not among the gateway's IPs, no return address reaching Zibal (the
@@ -1385,7 +1474,9 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   page. The closed one is still asked of Vandar a while, so money paid on it after all still settles the order; its note
   says so («صفحه تازه‌ای برای این سفارش باز شد؛ اگر با این صفحه پرداخت شده باشد، با تایید درگاه ثبت می‌شود و اگر تایید
   نشود، درگاه مبلغ را برمی‌گرداند»), and its old «💳 پرداخت» shows a page saying a new page was opened, to pay from the
-  new message — and that one paid on the old page is settled once Vandar confirms it, its money given back if not.
+  new message — and that one paid on the old page is settled once Vandar confirms it, its money given back if not. While
+  another payment of the order is [held for you](#a-payment-held-for-you), or money is in on the old page, the new
+  page's «💳 پرداخت» leads nobody on: it shows what became of that payment.
 - The bank sends the customer's browser back to the shop, paid or not: that visit only makes the shop ask Vandar and
   verify the payment, and the browser is shown [what came of it](#every-online-gateway). **Vandar holds a paid payment
   for the shop's verify for 20 minutes, then gives the money back** — counted from when the payment was opened or from
@@ -1397,7 +1488,8 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
 - The amount Vandar says was paid is checked before its verify, which Vandar answers once: paid less than asked, or more
   than Vandar's fee on top, it is never verified — [held for you](#a-payment-held-for-you), its note saying Vandar gives
   the money back to the customer. Another factor number on it (the id the shop sent with the payment) is only written in
-  the log: the token binds the payment. Expired or failed closes the payment at once, and the customer pays again on a new page; not paid yet is
+  the log: the token binds the payment. Expired or failed closes the payment at once, and the customer pays again on a new
+  page — but one Vandar had said was paid is held for you, its note saying Vandar gives the money back; not paid yet is
   waited for while the page is open and closes after; any other refusal is waited for, and the hours after the page
   closed decide. The payment's reference is Vandar's token, then its `transId` once paid.
 - A wrong key, the shop's server not the IP registered at Vandar, the shop's address not on the gateway's domain — or
@@ -1443,8 +1535,8 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
 - PayPing's fee, on its base plan, is 1% (at most 5,000 Toman) plus 500 Toman and VAT; who pays it is the business's
   fee setting at PayPing. When the payer does, the customer is shown the sum with it and the fee apart, as for Zarinpal.
 - A paid payment PayPing is still confirming is [money in, not settled yet](#every-online-gateway); failed closes it,
-  and so does given back — but one PayPing had said it was confirming is held for you, its note saying the money goes
-  back to the customer. One paid another amount, which PayPing will not verify, is [held for you](#a-payment-held-for-you)
+  and so does given back — but one PayPing had said was paid, or that it was confirming, is held for you: given back, with
+  a note saying the money goes back to the customer. One paid another amount, which PayPing will not verify, is [held for you](#a-payment-held-for-you)
   the same way, PayPing giving the money back; one verified for another amount or order, and one PayPing calls verified
   that its verify then refuses, are held as confirmed. «Verified before» is taken only with an amount — the verify's, or
   else the report's — that is the payment's. The payment's reference is PayPing's payment code, then the paid try's
@@ -1453,15 +1545,694 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   the shop's address off the business's domain, a business blocked or with no active gateway, a test token past its
   limits, or an amount above PayPing's refuses the checkout; the log says what PayPing said and what it means.
 
+## PayStar
+
+«افزودن روش پرداخت» › «پی‌استار»: an [online gateway](#every-online-gateway) for Iran's bank cards. The customer pays
+with any card on PayStar's page, comes back to the shop, and the order is delivered with no receipt and nobody to
+approve it.
+
+**Try this one with a small payment before anything else.** PayStar's own documentation is closed to the network this
+gateway was written from, so it was written from second-hand descriptions of PayStar's API: what a search engine shows
+of the documentation, and other projects' code. No other gateway here rests on so little. If you have PayStar's payer
+pay the fee, try a payment with that setting on too.
+
+Setting it up:
+
+1. Open an account at my.paystar.ir and, in its payment gateway section, register a gateway whose website is the shop's:
+   the domain of the shop's address («آدرس سایت», `APP_URL`, [Panel settings](Panel-Settings.md#the-app)). PayStar sends
+   the customer back there and takes no other return address. Wait for the gateway to be approved.
+2. Copy the gateway's id and its sign key from the panel. Some of PayStar's guides call the sign key «کلید رمزنگاری».
+3. Here: «افزودن روش پرداخت» › «پی‌استار», a label, the two values, and the bounds — PayStar's documentation gives
+   10,000 to 50,000,000 Toman a payment, and PayStar may have set your gateway a lower limit.
+4. Keep «بررسی پرداخت‌های آنلاین» running every few minutes or oftener, and its «فاصله پرسیدن، صفحه پرداخت باز» at a few
+   minutes ([«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)): PayStar gives the shop 10 minutes (below).
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
+| «شناسه درگاه» | The payment gateway's id in PayStar's panel. A payment is asked only with the id it was opened with: after you change it, those opened with the old one are not asked until it is back, and once the shop's asks of them end they are [held for you](#a-payment-held-for-you) |
+| «کلید امضا» | The key PayStar gave as the gateway was made: it signs what the shop sends. Changed alone, open payments are still asked about, but PayStar will probably refuse to confirm them until the old key is back — so let open payments finish before you change either value |
+| «فعال» | Whether the checkout offers it |
+
+PayStar documents no test service, so the method has no test mode: try it with a real payment.
+
+How a payment goes ([every online gateway](#every-online-gateway) has the rest):
+
+- «💳 پرداخت» opens a short page on the shop's own address — the order, the sum PayStar will ask, and «ورود به درگاه
+  پرداخت» —, and that button opens PayStar's page. The shop keeps a page for 20 minutes (PayStar says nothing of its own
+  limit). The page may open only once, so a customer who was led on to it and taps the method again gets a new page, as
+  with [Vandar](#vandar); while another payment of the order is held for you, or money is in on the old page, the new
+  one leads nobody on either.
+- PayStar sends the customer's browser back to the shop. **What that return names is needed to confirm the payment**:
+  the shop keeps it, never believing it, has PayStar confirm the payment with it at once, and then asks PayStar again;
+  only that last answer delivers the order. The browser is shown [what came of it](#every-online-gateway).
+- **A customer who pays and does not come back within 10 minutes gets the money back** — on their card, within 72 hours
+  by PayStar's documentation —, and the order is not delivered. The shop sees that money came in but cannot confirm it
+  without the return. It waits for a late one, and once PayStar says the money goes back the payment is [held for
+  you](#a-payment-held-for-you), its note saying so, and the report group hears of it. Look the payment up in PayStar's
+  panel before you give the customer a service or money.
+- Meanwhile such a customer who pays the order again with this method gets no second page: the bot says «⏳ پرداخت سفارش
+  #… به درگاه رسیده و در حال تایید است؛ دوباره پرداخت نکنید.» (a text you may reword, «پرداخت آنلاین رسیده و در حال
+  تایید»), and to go back to the shop from PayStar's page if it is still open.
+- When PayStar does not answer at the moment of the return, the scheduler tries again: until 12 minutes after the page's
+  end at the open page's pace, then at «فاصله پرسیدن، صفحه بسته» ([gateways that hand the money
+  back](#every-online-gateway)).
+- PayStar takes its fee itself. When your setting at PayStar has the payer pay it, the customer is shown the sum with it
+  and the fee apart, as for Zarinpal; the order is still credited at its own price.
+- Not paid yet is waited for while the page is open and closes after; cancelled closes the payment, and so does failed
+  or reversed, unless PayStar had said that money came in on it: that one is held for you. A payment PayStar names
+  another sum or order for is never confirmed by the shop — held, PayStar giving the money back —, and one PayStar calls
+  already paid for another sum or order is held as confirmed.
+- The payment's reference is PayStar's `ref_num`, then the bank's tracking code once paid.
+- A wrong id or sign key, a gateway not active, the shop's address off the gateway's domain, an amount above the
+  gateway's limit, or too little in the wallet PayStar takes its fee from refuses the checkout; the log says what
+  PayStar said and what it means.
+
+## OxaPay
+
+«افزودن روش پرداخت» › «OxaPay»: an [online gateway](#every-online-gateway) of crypto payments. The customer picks a coin
+and its network on OxaPay's page and sends it; once OxaPay confirms it, the order is delivered with no receipt and
+nobody to approve it. The money stays in your balance at OxaPay until you withdraw it.
+
+Setting it up:
+
+1. Open an account at app.oxapay.com. We could not read OxaPay's terms while writing this page: read them yourself, for
+   your country and your trade, before you rely on it.
+2. In its dashboard open **Merchant Service**, fill in the form — the coins you accept there are the ones a customer may
+   pick —, and press **Generate Merchant API Key**. Copy that key: the Payout key and the General key are others, and do
+   not work here. If you hold the key to some IPs there, add the shop's server's IP.
+3. In [«نرخ ارز»](Exchange-Rates.md), switch «دلار آمریکا» on and see its rate accepted. The method has no rate of its
+   own: without that one it is not offered.
+4. Here: «افزودن روش پرداخت» › «OxaPay», a label, the key, and the bounds.
+
+There is no address to enter at OxaPay: the shop sends its own with each payment. OxaPay calls only a public `https://`
+address, so a shop on `http://` hears of a payment only when it asks by itself, a few minutes later.
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)); each coin may have a least of its own at OxaPay |
+| «کلید Merchant API» | The key from Merchant Service. A payment is asked only with the key it was opened with, a new key of the same OxaPay account counting as another: put the old one back and those payments are asked about again; otherwise they are [held for you](#a-payment-held-for-you) once the shop's asks of them end, and you look them up in OxaPay's dashboard. A payment opened in test mode is never held for a changed key. Let open payments finish before you change it |
+| «حالت آزمایشی (sandbox)» | OxaPay's test pages, with the same key: no money moves — but a payment there still delivers its order. Only for trying it out; the list says «حالت آزمایشی: پولی جابه‌جا نمی‌شود» while it is on. A payment opened in test mode is closed without asking once the switch is off, its note «در حالت آزمایشی باز شده بود», and delivers nothing; one opened live is still asked about while you try the test mode out. A page opened in the other mode is not shown again: a new one opens |
+| «فعال» | Whether the checkout offers it |
+
+How a payment goes ([every online gateway](#every-online-gateway) has the rest):
+
+- OxaPay is asked in US dollars ([a method that asks in another currency](#a-method-that-asks-in-another-currency)): a
+  price written exactly in dollars as it is, anything else at the shop's rate without your markup, a cent rounded up.
+  The bot, the mini app and the website show the order's Toman and the dollars; the coin's amount and its address are on
+  OxaPay's page.
+- «💳 پرداخت» opens OxaPay's page, which takes money for 60 minutes. After paying, the customer may come back to the shop
+  from it and is shown [what came of it](#every-online-gateway); one who does not come back loses nothing: OxaPay's
+  notice, «🔄 بررسی پرداخت» and the scheduler each make the shop ask OxaPay.
+- A coin seen on its network and not confirmed yet is [money in, not settled yet](#every-online-gateway), even once the
+  page's time is over. Paid is delivered once. Expired with nothing on it closes the payment, and so does refunded.
+- **Paid short is never delivered by itself**: it is [held for you](#a-payment-held-for-you). The shop asks OxaPay for
+  no shortfall at all, whatever your dashboard allows, and holds a payment OxaPay calls paid with a shortfall allowed.
+- **One you accept by hand in OxaPay's dashboard** is held too, since that says nothing of the full sum: approve or
+  settle it in the shop yourself.
+- Held as well: a payment OxaPay is giving back (its note says so), one that expired with money on it, one with money on
+  it in a state the shop does not know, and an answer naming another payment, order, currency or number of dollars.
+- OxaPay's fee comes out of what reaches you, not out of the customer.
+- A wrong key, the shop's server not among the key's IPs, or an amount OxaPay does not take refuses the checkout; the
+  log says what OxaPay said and what it means.
+- **Watch out for:** nobody has seen yet that OxaPay holds to the shop's «no shortfall» over your dashboard's setting.
+  Set the underpaid cover in Merchant Service to 0 as well, then no short payment can pass for a full one.
+
+## Crypto Pay
+
+«افزودن روش پرداخت» › «کریپتوبات (Crypto Pay)»: an [online gateway](#every-online-gateway) of crypto payments inside
+Telegram. The customer pays an invoice in the bot `@CryptoBot` from the balance they keep there, and the order is
+delivered with no receipt and nobody to approve it. The money reaches your own balance in the same bot.
+
+**Before you switch it on, weigh two of Crypto Bot's own rules:**
+
+- **Iran is on its list of regions it does not serve.** By that rule, somebody who lives in one of those regions or is a
+  citizen of one may only withdraw. Your account or a customer's may be limited, or asked for identity documents. The
+  risk is to the money already gathered there too, not only to new payments.
+- **It refuses deposits from some services**, and names the exchanges Nobitex, Wallex, Bitpin and Ramzinex among them.
+  Tell your customers not to send coins from these to their Crypto Bot account.
+
+Setting it up:
+
+1. In `@CryptoBot`, open **Crypto Pay**, press **Create App**, and copy the app's **API Token**. It is not the token of
+   the shop's bot, which `@BotFather` gives, though the two look alike.
+2. In [«نرخ ارز»](Exchange-Rates.md), switch «دلار آمریکا» on and see its rate accepted. The method has no rate of its
+   own: without that one it is not offered.
+3. Here: «افزودن روش پرداخت» › «کریپتوبات (Crypto Pay)», a label, the token, the coins if you wish, and the bounds.
+4. For payments to be confirmed at once, give Crypto Bot the shop's address, once: **Crypto Pay › My Apps**, your app,
+   **Webhooks › Enable Webhooks**, and paste `https://<the shop's address>/payments/webhooks/cryptopay` — the method's
+   form shows it in its notes. It must begin with `https://`. Without it payments are confirmed all the same, a little
+   later: the shop asks by itself every few minutes, and whenever the customer taps «🔄 بررسی پرداخت».
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)); Crypto Bot has a least it does not publish, and an amount under it refuses the checkout |
+| «حالت آزمایشی (testnet)» | Crypto Bot's test network, in the bot `@CryptoTestnetBot`: no money moves — but a payment there still delivers its order. Only for trying it out; the list says «حالت آزمایشی: پولی جابه‌جا نمی‌شود» while it is on. It has a token of its own, made in that bot: changing the switch asks for that network's token. A payment opened in test mode is closed without asking once the switch is off, its note «در حالت آزمایشی باز شده بود», and delivers nothing |
+| «توکن API» | The app's token. A payment is asked only on the network and with the app it was opened with: with the test mode switched on, or another app's token entered, the live payments opened before are not asked, and their pages are not shown again. Put the earlier network and token back and they are asked again; otherwise they are [held for you](#a-payment-held-for-you) once the shop's asks of them end. Let open payments finish first |
+| «رمزارزها» | Optional: the coins an invoice may be paid in, a comma between («USDT,TON»), among USDT, TON, BTC, ETH, LTC, BNB, TRX and USDC; blank for every coin Crypto Bot takes. The list shows them |
+| «فعال» | Whether the checkout offers it |
+
+How a payment goes ([every online gateway](#every-online-gateway) has the rest):
+
+- Crypto Bot is asked in US dollars ([a method that asks in another currency](#a-method-that-asks-in-another-currency)):
+  a price written exactly in dollars as it is, anything else at the shop's rate without your markup, a cent rounded up.
+  The bot, the mini app and the website show the order's Toman and the dollars; Crypto Bot turns them into the coin the
+  customer picks.
+- «💳 پرداخت» opens the invoice in `@CryptoBot`. The customer needs Telegram, also when they buy on the website, and a
+  balance in Crypto Bot. The invoice is open for 60 minutes and ends at Crypto Bot then too; the customer then starts
+  again.
+- Once paid, the bot shows the customer a button that opens the shop's page of [what came of it](#every-online-gateway).
+  Pressing it is up to them: Crypto Bot's webhook, «🔄 بررسی پرداخت» and the scheduler each make the shop ask Crypto Bot.
+  The webhook is taken only with your token's signature, and even then only as a reason to ask.
+- Paid is final at once: coins move inside Crypto Bot, with no network to wait for, and its API knows no payment made
+  in part. One Crypto Bot calls paid for another order, currency or number of dollars than asked is [held for
+  you](#a-payment-held-for-you), and so is one its webhook called paid when Crypto Bot, asked for up to 24 hours after
+  that, never answers about it.
+- Crypto Bot sets its own fee, and you withdraw in the same bot, by its rules.
+- A wrong token or the other network's, an app or an account suspended at Crypto Bot, or too small an amount refuses the
+  checkout; the log says what Crypto Bot said and what it means.
+- **Watch out for:** when many tries to reach the shop's webhook fail over some days, Crypto Bot switches the app's
+  webhooks off: after a long test or a long outage, see in `@CryptoBot` that they are still on. And nobody has seen yet
+  whether Crypto Bot still tells the shop of an invoice that ended unpaid. If the report group says «⚠️ درگاه نتیجه
+  پرداخت آنلاین را نگفت» for payments customers only left, it does not: no money is lost, but look each up in
+  `@CryptoBot`.
+
+## CoinPayments
+
+«افزودن روش پرداخت» › «CoinPayments»: an [online gateway](#every-online-gateway) of crypto payments. The customer picks
+a coin on CoinPayments' page and sends it; once CoinPayments credits it to you, the order is delivered with no receipt
+and nobody to approve it.
+
+**Who can use it.** By CoinPayments' own terms, residents and citizens of a list of countries that has Iran in it cannot
+have an account there, and payments are taken only with a verified **Business** account. Its site also says it serves no
+clients in the EU and the EEA since July 2026. If you do not meet its terms, this method is not for you.
+
+**Only its new platform is supported.** An account opened before 2025 is on the platform CoinPayments calls *Legacy*,
+with API keys of another kind (`api.php`): those do not work here.
+
+Setting it up:
+
+1. In the dashboard of the new CoinPayments: **Integrations › Add Integration › API Integrations**. Allow the
+   integration to create and to find invoices, and copy its **Client ID** and its **Client Secret** — the secret is
+   shown once. If you fill in **Allowed IPs**, add the shop's server's IP.
+2. In **Payment Settings**, switch on the coins you take; keep the payout mode at **To Balance**, since a scheduled one
+   may hold deliveries back until the payout; **switch the test coin LTCT off** (below); and set the shortfall you
+   accept, 0 for none.
+3. In [«نرخ ارز»](Exchange-Rates.md), switch «دلار آمریکا» on and see its rate accepted. The method has no rate of its
+   own: without that one it is not offered.
+4. Here: «افزودن روش پرداخت» › «CoinPayments», a label, the three values, and the bounds.
+
+The shop's address («آدرس سایت», `APP_URL`, [Panel settings](Panel-Settings.md#the-app)) must begin with `https://`, or
+no page opens. There is no address to enter at CoinPayments: the shop sends its own with each payment. The clock of the
+shop's server must be right too: CoinPayments refuses a request more than a minute off.
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)); CoinPayments has a least it does not publish |
+| «سرور حساب» | A, B or C: the first letter of your dashboard's address once you sign in. For `a-dashboard.coinpayments.net` it is A (the default) |
+| «شناسه Client ID» | The integration's Client ID |
+| «کلید Client Secret» | The same integration's secret |
+| «فعال» | Whether the checkout offers it |
+
+A payment is asked only under the account it was opened with, told by «سرور حساب» and the Client ID. After you change
+either, the payments opened before are not asked until the old ones are back, and are [held for
+you](#a-payment-held-for-you) once the shop's asks of them end: let open payments finish first. The method has no test
+mode.
+
+How a payment goes ([every online gateway](#every-online-gateway) has the rest):
+
+- CoinPayments is asked in US dollars ([a method that asks in another
+  currency](#a-method-that-asks-in-another-currency)): a price written exactly in dollars as it is, anything else at the
+  shop's rate without your markup, a cent rounded up. The bot, the mini app and the website show the order's Toman and
+  the dollars; the coin's amount and its address are on CoinPayments' page.
+- «💳 پرداخت» opens CoinPayments' page. It asks the customer's name and e-mail, since CoinPayments gives money back by
+  e-mail alone, and gives them 60 minutes from when it is opened. **The coin must be confirmed on its network within
+  those 60 minutes too**, not only sent. An invoice with nothing on it that is cancelled or deleted at CoinPayments
+  closes its payment at once; one whose time ran out there closes with the shop's page.
+- The customer's browser comes back to the shop and is shown [what came of it](#every-online-gateway); that visit,
+  CoinPayments' notices, «🔄 بررسی پرداخت» and the scheduler each make the shop ask CoinPayments. A coin seen, or
+  confirmed and not credited to you yet, is [money in, not settled yet](#every-online-gateway); only credited is paid.
+- **A coin that comes too late never reaches the shop**: CoinPayments gives it back to the customer, and the order is
+  not delivered. The payment is [held for you](#a-payment-held-for-you), its note saying the money goes back. The
+  customer has to claim it from the e-mail CoinPayments sends them, less the network's fee, and one who gave a wrong
+  e-mail never hears of it. Tell a customer who asks for their money to look at their e-mail.
+- **Paid short** is your setting's to judge: the shop delivers what CoinPayments calls complete, within the shortfall
+  you accept there.
+- CoinPayments takes a fee of its own. The shop adds nothing to the order's sum for it and tells CoinPayments nothing
+  about who pays it, so what your account there is set to holds. Look at CoinPayments' own fee page before you set your
+  prices.
+- **The test coin LTCT is worth nothing, and while it is on anyone can pay a real invoice with it.** The shop takes it
+  for no money: a payment in LTCT alone is not delivered and closes as unpaid, with a line in the log and nothing in the
+  report group; beside a real coin, the payment is held for you.
+- Held as well: a payment CoinPayments completed and then refunded before the shop settled it — see in its dashboard
+  whether the order's sum is still there, or only what was paid over it went back —; one completed without saying in
+  which coin; one with money on it in a state the shop does not know; and an answer naming another invoice, currency or
+  number of dollars.
+- A wrong Client ID, secret or letter, the server's clock off, a business not verified, or the server's IP left out
+  refuses the checkout. CoinPayments answers all of these alike, so the log names them all.
+
+## Telegram Stars
+
+«افزودن روش پرداخت» › «ستاره‌های تلگرام (Telegram Stars)»: payment in Telegram's own unit, the Star, inside the shop's
+own bot. The customer pays in Telegram's payment sheet, and the order is delivered with no receipt and nobody to approve
+it. There is no gateway company, no account to open and no key: the shop's bot asks for the Stars itself, and nothing is
+set at `@BotFather`. The rules of [every online gateway](#every-online-gateway) hold for it, Telegram in the gateway's
+place.
+
+**Read [getting the money out](#getting-stars-out-of-telegram) before you count on it**: an owner in Iran may be unable
+to.
+
+Setting it up:
+
+1. In [«نرخ ارز»](Exchange-Rates.md), switch «دلار آمریکا» on and see its rate accepted — a manual rate will do. Without
+   a usable dollar rate the method is not offered.
+2. Here: «افزودن روش پرداخت» › «ستاره‌های تلگرام (Telegram Stars)», a label, the worth of a Star, and the bounds.
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)). Telegram has a most it does not publish: should it refuse a large payment, the checkout is refused, the log says so, and you lower «بیشترین مبلغ» |
+| «ارزش هر ستاره به دلار» | What Telegram pays a bot's owner for one Star as they withdraw, in dollars: `0.013` (the default; 1000 Stars are $13). From 0.001 to 0.1, six decimals at most. The list shows it («هر ستاره ۰٫۰۱۳ دلار به نرخ «نرخ ارز»») |
+| «فعال» | Whether the checkout offers it |
+
+**The Star's price** in Toman is that worth times the shop's rate of «دلار آمریکا», without your markup, and an order is
+asked in whole Stars, rounded up. With the dollar at 100,000 Toman a Star is 1,300 Toman, and an order of 50,000 Toman
+asks 39 Stars. A plan priced in dollars is asked by its Toman too: nothing is ever priced in Stars. Write a smaller
+worth to ask more Stars, for the cost of withdrawing, say; change it when Telegram changes what it pays. A customer pays
+Telegram more for a Star than you get for it.
+
+How a payment goes:
+
+- **In the bot** the checkout has a line with the Stars, «💵 …: 39 Stars», and the pay message says «💵 مبلغ به ستاره
+  تلگرام: 39 Stars». «💳 پرداخت» opens Telegram's own payment sheet. The customer pays with the Stars they have or buys
+  some there.
+- **In the mini app** the same sheet opens over the app, and the shop looks for the payment as it closes. On an old
+  Telegram it opens as a link.
+- **On the website** nothing is paid: the link opens Telegram, and the customer pays there, with a Telegram account. No
+  bank card is taken by the shop on this way.
+- A link is open for 60 minutes, and its number of Stars does not change meanwhile. **Anyone with a Telegram account may
+  pay it**; the order is still its own customer's.
+- **Telegram asks the shop before it moves any Star**, and the shop refuses what should not be paid, with nothing taken:
+  a link whose time is over or whose order closed («مهلت این پرداخت تمام شده یا سفارش بسته شده است؛ در فروشگاه دوباره
+  سفارش بدهید.»), an order paid already («این سفارش قبلا پرداخت شده است؛ دوباره پرداخت نکنید.»), one whose payment is
+  with support or was just made («پرداخت این سفارش در حال بررسی پشتیبانی است؛ دوباره پرداخت نکنید.»), and a second payer
+  within a minute of the first.
+- Paid, the shop looks the payment up in the bot's own list of Star transactions, and delivers by that alone. A payment
+  Telegram told the bot of and the list does not show yet is [money in, not settled yet](#every-online-gateway). A lost
+  message delays nothing for long: the scheduler and «🔄 بررسی پرداخت» read the list too.
+- Another number of Stars than asked is [held for you](#a-payment-held-for-you). A second payment of one order is
+  neither settled nor given back: the report group's «خطاها» says so with Telegram's id of it and of the account that paid
+  it («⚠️ پول دیگری روی پرداخت آنلاین تسویه‌شده»), for you to settle with whoever paid, who may not be
+  the order's customer. Should Telegram's word of it never reach the shop, the group may not hear of it: the bot's Star
+  transactions in Telegram show every payment.
+- **`/paysupport`** — Telegram asks every bot that sells for Stars to answer this command, where a buyer goes with a
+  trouble over a payment. The shop's bot answers it with «پشتیبانی», as the menu's button does. Telegram's own support
+  does not help with purchases made in a bot, so these complaints are yours to answer.
+- **`/terms`** — Telegram asks such a bot for this one as well, and that the buyer accept the shop's terms before
+  paying. Every invoice in Stars says so, and so do the pay message in the bot and the pay screen in the mini app:
+  «پرداخت یعنی پذیرش شرایط فروشگاه؛ شرایط را در ربات با /terms ببینید.» A website says it only if its developer put it
+  there. The bot answers `/terms` with the text «شرایط فروشگاه», in every shop and whatever it is paid with. What it
+  says at first is general: write your own terms in it, in «متن‌های ربات» ([Bot texts and
+  keyboards](Bot-Texts-And-Keyboards.md)). An agent words their own.
+- **Refunds.** A refund in the shop puts the money in the customer's wallet in the shop, in Toman, as for every gateway.
+  The shop never gives Stars back, and has no button for it.
+- **Agents' shops.** Stars paid in an agent's bot are the agent's: they reach the Telegram account that owns that bot,
+  never yours. An agent adds the method in their own shop, at your dollar rate.
+- **Another bot.** Payments opened by the shop's earlier bot are not asked about once you put another bot's token in:
+  they are held for you once the shop's asks of them end. A new token of the same bot changes nothing.
+
+**Telegram's own rule.** Its terms for bot developers say that sales of digital goods and services inside its apps "must
+be executed exclusively through the exchange of Telegram Stars".
+
+Watch out for:
+
+- **Money taken back.** A buyer who gets their money back from Apple or Google has the Stars taken from your bot's
+  balance, even after the service was delivered, and nobody tells the shop. Look at the bot's balance and Star
+  transactions in Telegram now and then, and switch such a service off.
+- **Leave Topics off** in the bot's private chat: Telegram takes 15% of the Stars of a bot that has them, and its
+  payments may then be held for you.
+- **Set up no Affiliate Program** for the bot: the referrer's commission may come out of each payment, and one recorded
+  for fewer Stars than asked is held, not delivered.
+- **After the shop moved to another domain**, or once you put another bot's token in, press «ثبت دوباره Webhook» in
+  «تنظیمات پنل › ربات تلگرام». The shop does not notice a move by itself: until you press it, Telegram asks the old
+  address before a payment, so unless that one still leads to the shop, a link opens and cannot be paid.
+- **A bot that does not hear Telegram opens no Star payment**: another bot whose webhook is not this shop's yet, one whose
+  webhook you took down («برداشتن Webhook») with no `bot:poll` running, or an agent's bot whose webhook could not be
+  registered. The customer reads «این روش پرداخت الان در دسترس نیست؛ …», and the log says why; the same card's «ثبت
+  Webhook», which registers every bot's, puts it right.
+
+### Getting Stars out of Telegram
+
+Telegram, not the shop, pays you for the Stars. By its terms for bots:
+
+- it pays through **Fragment**, in cryptocurrency, to the Telegram account that owns the bot;
+- you can withdraw from **1000 Stars** up, and a Star may have to wait up to **21 days** after it came before it can be
+  withdrawn;
+- it may change what a Star is worth, and Stars left unused for three years are lost;
+- Fragment may be unable to pay some users, or in some countries.
+
+**For an owner in Iran**: it is reported, not confirmed by Telegram, that Fragment asks for identity verification and
+takes no Iranian phone number. Make sure you can withdraw before you count on this method. Until you do, the money of
+every order paid in Stars stays in Telegram.
+
+## Straight to your own wallet
+
+Three methods take a coin straight to a wallet of your own, with no gateway between: [TON](#ton) (Tether or GRAM),
+[TRON](#tron) (Tether or TRX) and [BNB Smart Chain](#bnb-smart-chain) (Tether). The customer sends the coin to your
+address. The shop reads the network, finds the transfer by itself, and delivers the order with no receipt and nobody to
+approve it.
+
+**What this is, and what it is not:**
+
+- There is no company in between: no account to open, no approval to wait for, and no gateway's fee. The network's fee
+  is the sender's.
+- **So there is also no one to call.** A coin sent to a wrong address, or on another network, cannot be called back by
+  anybody, and the shop cannot return it.
+- The shop knows your wallet's address alone. It can look at what comes in, and can send nothing. It never asks for a
+  private key or recovery words: enter them nowhere.
+- What tells the shop that money came is the network's own public record, read through a public service (toncenter,
+  TronGrid, the nodes of BNB Smart Chain). While that service does not answer, the shop confirms nothing.
+- A refund goes to the customer's wallet in the shop, in Toman, as every refund does; never back on the network.
+
+**None of the three has been tried on a live network or with real money.** Each was written from what its network's
+services publish, and tested against stand-ins made from that. Before customers use one, make one small payment of your
+own: see the coin reach your wallet, and the order delivered. Each one's form says so before anything else.
+
+Setting one up:
+
+1. Have a wallet of your own on that network. **Never an exchange's deposit address**: an exchange may change it, refuse
+   a small deposit, or not write a transfer between its own customers on the network at all.
+2. In [«نرخ ارز»](Exchange-Rates.md), switch the coin on — «تتر», «گرام» or «ترون» — and see its rate accepted. These
+   methods have no rate of their own: without it, customers are not offered them.
+3. Have the shop's scheduled tasks run every minute ([Running in production](Running-In-Production.md#the-scheduler)):
+   it is how transfers are found when nobody taps anything.
+4. «افزودن روش پرداخت» › «واریز مستقیم روی شبکه …»: a label, your address, and the bounds. Exchanges send no less than a
+   least amount of their own (for Tether usually a few), so set «کمترین مبلغ (تومان)» above it.
+5. Make that small payment.
+
+### What the customer is shown
+
+The order is asked in the coin ([a method that asks in another currency](#a-method-that-asks-in-another-currency)): a
+price written exactly in it as it is, anything else at the shop's rate without your markup. The customer sees, in the
+bot, in the mini app and on the shop's page:
+
+- the order's Toman, and until when to pay: 60 minutes;
+- the coin and the network by name;
+- the exact amount, and your address, each with a way to copy it;
+- on TON, a comment (memo) of eight digits, which the transfer must carry;
+- the address's QR code. It holds the address alone, not the amount.
+
+**Why the amount is not round.** Every customer sends to the same address, so the amount is what tells one payment from
+another. The shop adds a few digits below the last decimal it asks in, different for every payment: an order of 10
+Tether may ask 10.0023. That is always less than 0.01 of a Tether or a TRX, and less than 0.0001 of a GRAM; the order is
+credited at its own price.
+
+**That exact amount must arrive**, to the last digit and on that network. Some exchanges take their fee out of the
+amount, so less arrives: the message tells the customer to add the fee on top. What the customer sees on each side is
+told in the [Bot guide](Bot-Guide.md#paying-with-a-coin), [Mini app](Mini-App.md#what-customers-do-in-it) and
+[Website](Website.md#paying-with-a-coin).
+
+### How a payment is found
+
+The shop reads your wallet, for all its payments at once:
+
+- at «فاصله پرسیدن، صفحه پرداخت باز» (3 minutes by default) while the payment's 60 minutes run, and for 30 minutes more,
+  since an exchange may send some time after it is asked to;
+- then at «فاصله پرسیدن، صفحه بسته» (15 minutes) for «پرسیدن پس از بسته شدن صفحه» (2 hours);
+- whenever the customer taps «🔄 بررسی پرداخت», or support «استعلام از شبکه».
+
+A transfer pays a payment by itself only when all of these hold: it is of exactly the amount asked (on TON, with no other
+eight-digit comment — or it carries the payment's own and is no less than the order's price), it was made after the payment
+was opened, and the network says it is final. One sent long after the payment's time must also [still be
+worth the sum](#money-that-comes-late). It is then taken for that payment, and pays no other.
+
+- **Found, not final yet**: the customer reads that their transaction was found and not to pay again. The address is
+  shown no more, and paying the order again with this method opens no other payment.
+- **Found, and less than the sum** (TON alone, by the payment's comment): the address is shown again, for the whole sum to
+  be sent anew while the payment's time lasts ([TON](#ton)).
+- **Nothing found**: about an hour and a half after it was opened, the payment closes as unpaid («مهلت پرداخت تمام شد و
+  واریزی برای آن پیدا نشد»), but only once the shop has read the wallet past that time. The order stays open for the
+  hours above, and the customer may pay it again.
+- **The network could not be read**: the shop never says that nothing was paid. Once its hours are over it closes the
+  payment with a note that it does not know, and the report group hears «⚠️ نتیجه پرداخت آنلاین از شبکه گرفته نشد». Look
+  at your wallet; if the coin is there, give its hash (below).
+
+### When it is not found by itself
+
+A transfer of another amount — an exchange took its fee off it, say — is no payment's as far as the shop can tell. The
+customer then gives the transaction's **hash** (TxID), which their wallet or exchange shows in the details of the
+transfer, or a link to it in a network explorer: «🔎 ثبت هش تراکنش» under the payment in the bot, «ثبت هش تراکنش» in the
+mini app, and on a website that offers it. You can give it for them on the payment ([Orders and
+payments](Orders-And-Payments.md#giving-a-transactions-hash)). It is taken while the payment is neither paid nor held,
+even after its time is up or its order was cancelled: five in ten minutes at the most, and a payment keeps its newest
+five. One hash at a time: words with two different hashes in them name none.
+
+The shop looks that one transaction up on the network and judges it by the same rules:
+
+| What the hash names | What happens |
+|---|---|
+| A transfer that fits the payment | It is paid: the order is delivered, or, once the order closed, the money goes to the customer's wallet |
+| A transfer not final yet | The shop waits for it, and the customer reads not to pay again |
+| A transfer to your wallet that is nobody's amount | The payment is held for you: at once, or as soon as the shop could read the whole wallet too, since the payment's own money may be in it |
+| Another payment's transfer; one made before this payment was opened; a failed one; another coin's; one to another wallet | It counts for nothing: to the customer it is as if nothing was found |
+| Nothing the network knows, yet | The hash stays on the payment, and the shop goes on looking: for five minutes after it is given it asks the network again no sooner than a minute later, and after that no sooner than 20 minutes later |
+| Anything, while the network does not answer | The same; the customer is told that the network does not answer now |
+
+**The shop goes on looking with a hash for 24 hours** from the moment it was given, whatever became of the order, and
+sends the customer a message if it finds the transfer. The customer is told so, and to write to support with the same
+hash should they hear nothing by then. If the network answered and nothing fitted, the looking simply ends, and nobody
+is told. If the network gave no answer in the whole day, the payment is held for you, still waiting or closed, and the
+customer is told. If you set «پرسیدن پس از بسته شدن صفحه» above 24 hours, that hold waits until those hours end.
+A hash does not keep the order open.
+
+**A hash shows that a transfer was made, never who made it.** Every transfer to an address is public, so anyone can copy
+the hash of somebody else's.
+
+### What is held for you
+
+The rules of [a payment held for you](#a-payment-held-for-you) hold here too. These are the cases of your own wallet:
+
+| What came | What the shop does | What you find out |
+|---|---|---|
+| The payment's own transfer, sent long after its time and worth less than its sum by then ([below](#money-that-comes-late)) | Holds the payment: «واریز این پرداخت پس از پایان مهلت آن فرستاده شده و ارزش امروز آن از مبلغ پرداخت کمتر است یا فروشگاه نرخی برای آن ندارد؛ …» | What it is worth today: that is the customer's due, not the payment's sum |
+| A transfer named by its hash, of an amount no payment asked — or on TON of the exact amount, with another eight-digit comment | Holds the payment: «واریزی با هشی که برای این پرداخت ثبت شده به کیف پول فروشگاه رسیده است، ولی مبلغ یا زمانش با هیچ پرداختی جور نیست و معلوم نیست واریز چه کسی است؛ …» | Whether this customer made it, and what it is worth |
+| On TON, a transfer with the payment's comment, less than the order's price | Waits for a whole one until an hour and a half after the payment was opened, then holds it: «واریزی که برای این پرداخت پیدا شد با مبلغ یا زمان آن جور نیست؛ …» | Whether to give the customer what came. Parts are never added up |
+| The same transfer, named on two payments | Holds both. The second one's report says so: «⛔️ همین واریز پیش‌تر پرداخت #… را هم نگه داشته است …» | Whose it is. **Give it once** |
+| A transfer seen, and still not final by «مهلت پول تسویه‌نشده» (48 hours) | Holds the payment | Whether it is in your wallet now |
+| A hash the network gave no answer about ([above](#when-it-is-not-found-by-itself)) | Holds the payment | Whether it is in your wallet |
+
+The report group's «خطاها» says what was asked and what arrived, its worth today («ارزش امروز») while the shop has a rate
+to go by, when, and the hash. Then:
+
+1. Look the hash up in your wallet, or in an explorer of that network, and compare the amount with the one asked.
+2. Have the customer show that they sent it: their wallet's or exchange's own page of the transfer, with its hash and
+   its time.
+3. If it is theirs, give them their due by hand: their wallet in the shop, or an order you make for them. If it is not,
+   give nothing. The due of a transfer sent after the payment's time is [what it is worth today](#money-that-comes-late),
+   when that is less than the payment's sum.
+4. Press «لغو پرداخت» on the payment: it is the one thing a held payment offers. It cancels the order too, when that is
+   still open.
+
+**More money on a payment already paid** — a second transfer of its amount, or more than was asked with its comment on
+TON — is not given to anyone by the shop. The report group hears of it («⚠️ پول بیشتری روی پرداخت آنلاین تسویه‌شده»): of
+a whole second sum always, of small transfers four times a payment at the most, the fourth report saying that the next
+small ones are not reported. Up to 1% over the sum in the transfer that paid it is not told: a customer rounds up. What
+came on top is due, if it is this customer's, at [what it is worth today](#money-that-comes-late), not at the payment's
+rate.
+
+**Money that comes for a payment already held.** A customer names a wrong hash, say, the payment is held, and then their
+real transfer arrives. The shop settles nothing and lifts no hold, since you may have given them their due already; it
+tells the report group once for each such transfer («⚠️ واریز پرداخت نگه‌داشته‌شده رسید»), but of small ones four times a
+payment at the most, as above. Look its hash up, and look at the payment again, before you give or refuse anything. One
+you had cancelled comes back to «نگه داشته شده», and says why ([news of money after you cancelled
+it](#a-payment-held-for-you)).
+
+### Money that comes late
+
+A payment's amount stays its own for 48 hours after its 60 minutes, and is given to no other customer until then. In
+that time the shop looks for a late transfer by itself, about every quarter of an hour even if «فاصله پرسیدن، صفحه بسته»
+is set longer — somewhat later in a shop with many wallet methods whose networks answer slowly:
+
+- the order still open: it is paid and delivered;
+- the order closed meanwhile: the money goes to the customer's wallet in the shop, and they are told.
+
+**One sent more than 30 minutes after the 60 must still be worth the sum.** A coin may fall while a payment waits, so
+such a transfer does either of these only while what was sent is worth the payment's Toman at the shop's rate at that
+moment, up to 3% less being taken. That is the rate of [«نرخ ارز»](Exchange-Rates.md), without your markup. A coin that
+rose settles for the sum agreed, and the shop keeps the difference. A transfer sent in time pays whenever it is found.
+Otherwise the payment is [held for you](#what-is-held-for-you):
+
+- the coin is worth less by then;
+- the shop has no usable rate for it;
+- a lower rate of it is [held back](Exchange-Rates.md#a-rate-held) in «نرخ ارز» for your word.
+
+The customer's due is then what the coin is worth today: the amount that came times the coin's «نرخ خوانده‌شده» in «نرخ
+ارز», or times the lower rate held back there («نرخ نگه‌داشته»); if you see no fresh rate there, its price of the day at an
+exchange. The shop goes by the newest rate it has: a fall none of your sources has told it of yet is not seen. The rates
+are read minutes apart, and while the sources do not answer, the last one stands for up to «حداکثر عمر نرخ»
+([The rules of the rates](Exchange-Rates.md#the-rules-of-the-rates)).
+
+**After those 48 hours a transfer is not found by itself.** It is in your wallet all the same. Its amount may be another
+payment's by then, and the money may settle that one: the shop gives an amount that already came to nobody else while
+another is free, but it cannot know of a transfer still to come. If it settled none, the payment is held for you once the
+customer or you give its hash on it.
+
+### The limits
+
+- **20 unpaid amounts a customer** at one wallet and coin, over those same two days. The next one is refused: «در دو روز
+  گذشته پرداخت‌های زیادی با این روش باز کرده‌اید که هنوز پولی برای آن‌ها نرسیده است. یکی از همان پرداخت‌ها را انجام دهید
+  یا روش دیگری را انتخاب کنید.»
+- **3,000 amounts a shop** at one wallet and coin over the two days, paid or not: about 1,500 payments a day. There are
+  9,999 for all the shops that share the wallet. Past either, customers read «این روش الان پرداخت تازه‌ای نمی‌پذیرد؛ روش
+  دیگری را انتخاب کنید.» Room comes back as amounts end; another wallet address gives it at once.
+
+Watch out for:
+
+- **One address, one installation.** Your agents' shops may use the same address as yours. But never enter it in another
+  AmoBot, or any other bot, installed apart: each would find the same transfer, and one payment might deliver two
+  orders. Better use the wallet for nothing else.
+- **The clock of the shop's server must be right.** Running more than two minutes ahead, it opens no payment on TON or
+  BNB Smart Chain; on BNB Smart Chain, more than 90 seconds behind does the same. The log says so.
+- **A payment that will not open.** At every opening the shop asks the network first, so that no address is shown that
+  it cannot read. No answer, and the customer reads «این روش پرداخت الان در دسترس نیست؛ …», picks another way, and the log
+  says why. Whether your host reaches these services at all, your own small payment shows.
+- **Another address.** After you change the method's address, payments already open are followed at the old one: keep
+  that wallet. The shop checks how an address is written, not whose it is.
+- **What strangers send.** Anyone may send dust to a public address. It pays nothing. Rarely, something among it cannot
+  be read: the shop steps over it and says so in the log, and a payment opened before that moment, if it is not found,
+  needs its hash. Many such in one read, and the log says that the network's answers may have changed and that a newer
+  version of the shop may be needed: look for an update then.
+- **Moving the coins.** You need a little of the network's own coin in the wallet to send Tether out of it: GRAM, TRX or
+  BNB.
+
+## TON
+
+«افزودن روش پرداخت» › «واریز مستقیم روی شبکه TON»: Tether or GRAM [straight to your own
+wallet](#straight-to-your-own-wallet) on TON. GRAM is the network's own coin, the former Toncoin. The customer reads the
+network as «TON (The Open Network)».
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
+| «آدرس کیف پول» | Your address on TON, from your wallet's Receive page: 48 characters, `UQ…` or `EQ…`. One that begins with `EQ` is kept and shown in its `UQ` form: it is the same wallet. A test network's address and a `.ton` name are refused |
+| «ارز» | «تتر (USDT) روی شبکه TON» (the default) or «گرام (GRAM)، همان تون‌کوین سابق». One a method: for both, make two methods. The address may be the same |
+| «کلید toncenter (اختیاری)» | The shop reads TON through toncenter. Without a key it may ask once a second, which on shared hosting you probably share with your neighbours. A free key is made in Telegram's `@toncenter` bot: Manage API Keys, for Mainnet. Kept encrypted; a blank field keeps it |
+| «فعال» | Whether the checkout offers it |
+
+What is TON's own:
+
+- **Every payment has a comment** (memo) of eight digits, and the customer must write it on the transfer. In some
+  wallets the field is called Comment. A transfer with it settles the payment as long as it is no less than the order's
+  price. One without it settles only when it is of the exact amount shown. One with another eight-digit comment does not
+  settle it, exact as it may be: unless that comment is another payment's, it is nobody's until its hash is given, and the
+  payment is then held for you. Any other words in the comment, an exchange's own say, do not matter.
+- **The whole sum in one transfer, with no trial first.** Parts are not added up. After a short one, the shop waits for
+  a whole one until an hour and a half after the payment was opened, then holds the payment for you. While the payment's 60
+  minutes last, the customer is asked to pay again: the bot, the mini app and the shop's page show the exact amount, the
+  address and the comment once more, under a warning that what came is not the whole sum. They send the whole sum at once,
+  not the rest, or write to support. Once it comes, the order is delivered, and the report group is told of the first
+  transfer («⚠️ پول بیشتری روی پرداخت آنلاین تسویه‌شده»), for you to give them their due by hand. If
+  toncenter does not answer meanwhile, nothing changes: the address stays, and a customer who checks is told that one who
+  sent the whole sum already is not to send it again. After the 60 minutes no address is shown, and they are sent to
+  support.
+- **An exchange's deposit address loses money here.** On TON an exchange has one address for all its customers and tells
+  them apart by a comment of its own. Your customer would write the shop's comment, and the exchange would credit
+  nobody.
+- The shop's page and the mini app have «باز کردن در کیف پول», which opens the customer's wallet with the transfer
+  filled in. It has not been tried with a real wallet.
+- The network itself is done within seconds. A hash given right after sending may take the shop up to five minutes to
+  judge, and up to an hour to say that it brought nothing: what the wallet got is looked for up to an hour before and
+  after that transaction.
+- No payment opens while toncenter's last block is more than two minutes old.
+- **A transaction too large to read.** Rarely, one in your wallet's list is larger than the shop can read; anyone may send
+  one. The shop looks at those after it one by one, and steps over it once anything later has come. While it is the
+  newest in the wallet the reading waits there, and no payment is called unpaid: those nobody paid close, some hours
+  later, as payments the network did not answer about. Any later transfer moves the reading on, a small one of your own
+  too. A hash is never said to have brought nothing where one of these is in the way, and in a long row of them a
+  transfer between may be stepped over as well: its hash settles it.
+- Exchanges usually send no less than 1 to 5 Tether, and some do not send Tether on this network at all.
+
+## TRON
+
+«افزودن روش پرداخت» › «واریز مستقیم روی شبکه ترون»: Tether (USDT-TRC20) or TRX [straight to your own
+wallet](#straight-to-your-own-wallet) on TRON. The customer reads the network as «TRON (TRC20)» for Tether, and «TRON»
+for TRX.
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
+| «آدرس کیف پول» | Your address on TRON, from your wallet's Receive page: 34 characters beginning with `T`. A mistyped one is refused, and so is the address of Tether's own contract |
+| «ارز» | «تتر (USDT-TRC20)» (the default) or «ترون (TRX)». One a method: for both, make two methods. The address may be the same |
+| «کلید TronGrid (اختیاری)» | The shop reads TRON through TronGrid. Without a key it may ask about once a second, which on shared hosting you share with your neighbours. **Beyond a few payments a day you need one**: without it confirmations fall behind, and the bot waits some seconds at each check. Sign in at trongrid.io, make a free key, leave its security settings empty, and enter it here. Kept encrypted; a blank field keeps it |
+| «فعال» | Whether the checkout offers it |
+
+What is TRON's own:
+
+- There is no comment: the exact amount alone tells whose a transfer is, so one that differs in the last digit is not
+  found by itself.
+- A transfer usually takes two to three minutes to be confirmed.
+- While TronGrid's own records stand still — its newest is more than 15 minutes old —, no payment opens, and none is
+  closed as unpaid.
+- The customer gets no button to open a wallet: they copy the amount and the address, or scan the code.
+
+## BNB Smart Chain
+
+«افزودن روش پرداخت» › «واریز مستقیم روی شبکه BNB Smart Chain»: Tether (USDT-BEP20) [straight to your own
+wallet](#straight-to-your-own-wallet). It takes this one coin, so its form asks for none. The customer reads the network
+as «BNB Smart Chain (BEP20)».
+
+| Field | What it is |
+|---|---|
+| «نام روش» | What the checkout's button says |
+| «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
+| «آدرس کیف پول» | Your address, from your wallet's Receive page and not from a list of transactions: `0x` and 40 digits and letters. It is kept and shown in small letters: the same address. A mistyped one is refused where its capitals tell, and so is the address of Tether's own contract |
+| «آدرس نود اختصاصی (اختیاری)» | In the main shop's form alone: a node of your own (below) |
+| «فعال» | Whether the checkout offers it |
+
+What is BNB Smart Chain's own:
+
+- There is no key: the shop reads the network from public nodes, and has each transfer borne out by a node of BNB Chain
+  itself.
+- There is no comment: the exact amount alone tells whose a transfer is.
+- **The scheduler must not stop for long.** The public nodes list only about the last hour's transfers. Should the
+  shop's tasks not run for more than an hour, it does not find that time's transfers by itself: those customers give
+  their hash. The shop does not call their payments unpaid.
+- **That nothing came is one node's word.** A transfer settles a payment only once a node of BNB Chain bears it out, but
+  a list with nothing in it comes from the one public node that gave it. Should that node leave a transfer out, the
+  payment closes as unpaid; its hash still settles it.
+- **The same address is yours on other networks too** (Ethereum, Polygon), but the shop sees BNB Smart Chain alone.
+  Tether sent to it on another one is not found: it is yours to settle.
+- Exchanges usually send no less than 5 Tether on this network.
+
+**A node of your own** («آدرس نود اختصاصی (اختیاری)») is for a host that does not reach the public nodes, or a busy
+shop. Get a **BSC Mainnet** address from a service such as NodeReal: it begins with `https://`, and must answer
+`eth_getLogs` for 4,000 blocks a request. Your key is part of the address, so it is kept encrypted. What it changes:
+
+- payments are opened by this node alone, and the wallet is read from it first, from the public nodes while it fails;
+- whenever neither of the two BNB Chain nodes the shop asks answers, **it settles payments on this node's word alone**,
+  and says so in the log. Enter only the address of a service you trust;
+- it is not tried when you save. While it is wrong, no customer can pay with this method: make a small payment of your
+  own right after.
+
+Only you may set it. An agent's form has no such field, and their payments are read from the public nodes.
+
 ## The list
 
 - **▲▼** — the order of the checkout's buttons.
 - **«جزئیات»** — for a card method, its cards: each masked with its holder and bank, the groups it is shown to alone (a
-  badge each — [cards for some customer groups](#cards-for-some-customer-groups)), «(خاموش)» when switched off, and
-  what it took today against its cap («امروز ۲۵۰٬۰۰۰ تومان از ۳۰۰٬۰۰۰ تومان»; «پر شده» once full); under them, the
-  review window when there is one, and the amounts it is offered for. For an online method: «پرداخت در صفحه CubePay،
-  بدون رسید و با تایید خود درگاه» (with its own gateway's name), and its summary — the fee passed on, the test mode,
-  the dollar's rate, the destination card or the coin.
+  badge each — [cards for some customer groups](#cards-for-some-customer-groups)), «(خاموش)» when switched off, and what
+  it took today against its cap («امروز ۲۵۰٬۰۰۰ تومان از ۳۰۰٬۰۰۰ تومان»; «پر شده» once full); under them, the review
+  window when there is one, and the amounts it is offered for. For an online method: «پرداخت در صفحه CubePay، بدون رسید
+  و با تایید خود درگاه» (with its own gateway's name; for Telegram Stars «پرداخت در خود تلگرام، بدون رسید و با تایید
+  تلگرام», and for a method straight to your wallet «واریز به کیف پول خود شما، بدون رسید و با تایید شبکه»), and its
+  summary — the fee passed on, the test mode, the dollar's rate, a Star's worth, the destination card or the coin, or
+  the coin and your wallet's address with its middle left out.
 - **«نوع»** — «تسویه آنی» (the wallet), «تایید دستی» (a card), «درگاه آنلاین» (any online gateway), or «درایور نصب
   نیست» for a method of a kind this installation no longer has. No checkout offers that one, switched on or not («به
   مشتری پیشنهاد نمی‌شود؛ درایورش نصب نیست.»), and it can only be switched off or deleted — its second line
@@ -1524,5 +2295,7 @@ different amount, and its receipt is told apart at a glance.
   payment was made, so one made before midnight and paid after it counts for the day before —, not what the bank
   received.
 - **CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit, Rikhtam's crypto payments,
-  NOWPayments, Zibal, NextPay, BitPay.ir, Vandar and PayPing are the online gateways so far** ([Roadmap](Roadmap.md));
-  another way to pay is a driver ([Drivers](Drivers.md#a-payment-gateway)).
+  NOWPayments, Zibal, NextPay, BitPay.ir, Vandar, PayPing, PayStar, OxaPay, Crypto Pay, CoinPayments and Telegram Stars
+  are the online gateways so far**, and TON, TRON and BNB Smart Chain the networks a coin is taken on [straight to your
+  own wallet](#straight-to-your-own-wallet) ([Roadmap](Roadmap.md)); another way to pay is a driver
+  ([Drivers](Drivers.md#a-payment-gateway)).

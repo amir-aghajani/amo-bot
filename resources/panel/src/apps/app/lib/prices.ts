@@ -1,4 +1,5 @@
-import type { CurrencyCode, StorePayment, StorePaymentMethod } from '@/lib/api-types'
+import type { PaymentCurrencyCode, StorePayment, StorePaymentMethod } from '@/lib/api-types'
+import { formatForeign } from '@/lib/currencies'
 import { toLatinDigits } from '@/lib/format'
 import { timesAmount } from '@/lib/money'
 import { CANONICAL_PRICE_STYLE, priceUnit, readPrice, showsFullToman, formatPrice as strictFormatPrice, priceNumber as strictPriceNumber, type PriceStyleData } from '@/lib/prices'
@@ -91,11 +92,11 @@ export function notWholeToman(typed: string, style: PriceStyleData): boolean {
   return rial !== null && rial % 10 !== 0
 }
 
-/** The Toman's own code (`CurrencyCode`): a way to pay asked in it asks the Toman shown, nothing else. */
-const TOMAN: CurrencyCode = 'IRT'
+/** The Toman's own code (`PaymentCurrencyCode`): a way to pay asked in it asks the Toman shown, nothing else. */
+const TOMAN: PaymentCurrencyCode = 'IRT'
 
-/** Each currency's name as the shop's catalog writes it (Currency::title()): what a way to pay asks in, before an amount is known. */
-export const CURRENCY_NAMES: Readonly<Record<CurrencyCode, string>> = {
+/** Each currency's name as the server writes it (Currency::title()): what a way to pay asks in, before an amount is known. */
+export const CURRENCY_NAMES: Readonly<Record<PaymentCurrencyCode, string>> = {
   IRT: 'تومان',
   USD: 'دلار آمریکا',
   EUR: 'یورو',
@@ -107,18 +108,31 @@ export const CURRENCY_NAMES: Readonly<Record<CurrencyCode, string>> = {
   BTC: 'بیت‌کوین',
   ETH: 'اتریوم',
   TRX: 'ترون',
-  TON: 'تون‌کوین',
+  TON: 'گرام',
   LTC: 'لایت‌کوین',
   DOGE: 'دوج‌کوین',
+  XTR: 'ستاره تلگرام',
+}
+
+/** The currencies that are money of a country: a way to pay asked in one is a gateway's page. */
+const COUNTRY_MONEY: readonly PaymentCurrencyCode[] = ['IRT', 'USD', 'EUR', 'GBP', 'AED', 'TRY']
+
+/**
+ * What a way to pay asked in a coin, or in Telegram's Stars, says under its label: «پرداخت با تتر». It may have no
+ * gateway's page at all — a transfer from the customer's own wallet, an invoice in Telegram — so none is spoken of. Null
+ * for one asked in a country's money.
+ */
+export function coinWay(currency: PaymentCurrencyCode): string | null {
+  return COUNTRY_MONEY.includes(currency) ? null : `پرداخت با ${CURRENCY_NAMES[currency]}`
 }
 
 /**
  * An amount of a currency other than Toman as a customer reads it beside Persian words: as the API writes it — Latin
- * digits, every decimal of its currency — with its code after it, «5.00 USD», «0.00012000 BTC». Read left to right: a
- * screen sets it apart in a <bdi>.
+ * digits, every decimal of its currency — with its unit after it, «5.00 USD», «0.00012000 BTC», «250 Stars». Read left
+ * to right: a screen sets it apart in a <bdi>.
  */
-export function currencyAmount(amount: string, currency: CurrencyCode): string {
-  return `${amount} ${currency}`
+export function currencyAmount(amount: string, currency: PaymentCurrencyCode): string {
+  return formatForeign(amount, currency)
 }
 
 /**

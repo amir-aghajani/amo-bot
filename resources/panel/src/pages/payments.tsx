@@ -211,7 +211,8 @@ function PaymentsTable({
   onOpen: (payment: PaymentRow) => void
 }) {
   return (
-    <Table>
+    // 10px beside a cell in place of 12 below `lg`: amounts of eight digits then fit a small tablet's width beside a scrollbar.
+    <Table className="md:max-lg:[--cell-x:0.625rem]">
       <TableHeader>
         <TableRow>
           <TableHead>
@@ -230,7 +231,7 @@ function PaymentsTable({
             زمان
           </SortableHead>
           {/* Its button says «بررسی» or «جزئیات», by the payment: the column is named for both. */}
-          <ActionsHead className="md:w-24" />
+          <ActionsHead className="md:w-18 xl:w-24" />
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -243,12 +244,15 @@ function PaymentsTable({
                   <Checkbox checked={isSelected} onCheckedChange={(value) => selection.set([payment], value === true)} aria-label={`انتخاب رسید پرداخت #${payment.id}`} className="touch-target" />
                 )}
               </TableCell>
-              <TableCell>
+              {/* On a phone the payment's number and its amount share a line: under a method's name of one line the badge would run into an amount in the middle. */}
+              <TableCell className="max-md:align-baseline">
                 <div className="grid">
                   <RowTitleButton onClick={() => onOpen(payment)}>
                     <span dir="ltr">#{payment.id}</span>
                   </RowTitleButton>
-                  <span className="max-w-44 truncate text-footnote text-muted-foreground">{payment.method}</span>
+                  {/* Wrapped, never cut: two methods may differ in the label's last word alone (the network a coin is sent on) —
+                      in 136px at least where a tablet's columns press on it: two lines for a network's name, not a word each. */}
+                  <span className="max-w-44 text-footnote wrap-break-word whitespace-normal text-muted-foreground md:min-w-34">{payment.method}</span>
                 </div>
                 <PhoneFacts>
                   <PaymentStatusCell payment={payment} decided />
@@ -256,13 +260,14 @@ function PaymentsTable({
                 </PhoneFacts>
               </TableCell>
               <TableCell className="hidden md:table-cell">
-                <UserIdentity user={payment.user} />
+                <UserIdentity user={payment.user} narrow />
               </TableCell>
               <TableCell className="hidden whitespace-normal xl:table-cell">
                 <PaidFor order={payment.order} />
               </TableCell>
-              <TableCell className="tabular">{formatMoney(payment.amount)}</TableCell>
-              <TableCell className="hidden md:table-cell">
+              <TableCell className="tabular max-md:align-baseline">{formatMoney(payment.amount)}</TableCell>
+              {/* The words under the badge («نگه داشته شده برای پشتیبانی») wrap on a tablet, leaving their room to the method's label. */}
+              <TableCell className="hidden whitespace-normal md:table-cell xl:whitespace-nowrap">
                 <PaymentStatusCell payment={payment} decided />
               </TableCell>
               <TableCell className="hidden text-muted-foreground xl:table-cell">

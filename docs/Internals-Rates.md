@@ -14,7 +14,10 @@ What a change here must keep:
   rate, and a payment method whose gateway asks in it is asked the order's sum there.
 - **No floats**: every rate and amount in a currency is decimal text, worked with bcmath (`Support\Decimal`,
   `Support\Converter`); a rate is kept to eight decimals, as text in the database too
-  ([Database](Database.md#kinds-of-data)).
+  ([Database](Database.md#kinds-of-data)). A number a source or a gateway answers in JSON is a float by the time PHP has
+  read it: `Decimal::of()` writes it as its shortest exact digits (8.03, never 8.0299999999999994) whatever the host's
+  `serialize_precision` is, by a precision of its own. `Core\Application` sets that setting to -1 at boot as well, so the
+  JSON the shop itself writes has the same digits.
 - **Rounding never costs the shop**: up, to Toman and to a currency alike.
 - **Only `RateUpdater` asks a source**, one run at a time under a lock; a page or a checkout never waits on one.
 - **No single source is believed**: a first rate needs a second source or the owner, and one that jumps is held for the
@@ -27,7 +30,7 @@ What a change here must keep:
 
 | Piece | What it is |
 | --- | --- |
-| `Enums\Currency` | the catalog: `IRT` (the Toman, the base, scale 0); fiat `USD`, `EUR`, `GBP`, `AED`, `TRY` (scale 2); crypto `USDT`, `USDC`, `TRX`, `DOGE` (2), `TON` (4), `BTC`, `ETH`, `LTC` (8). `title()` (its Persian name), `symbol()`, `scale()`, `kind()` (`CurrencyKind`), `isBase()`, `wholeDigits()`, `foreign()`. The cash dollar (`USD`) and Tether (`USDT`) are two currencies. Not `Support\Prices\PriceCurrency`, which is how a Toman amount is shown (Toman or Rial) |
+| `Enums\Currency` | the catalog: `IRT` (the Toman, the base, scale 0); fiat `USD`, `EUR`, `GBP`, `AED`, `TRY` (scale 2); crypto `USDT`, `USDC`, `TRX`, `DOGE` (2), `TON` (4), `BTC`, `ETH`, `LTC` (8); and, outside the catalog, `XTR`, the Telegram Star (0, [below](#the-telegram-star)). `title()` (its Persian name), `symbol()`, `unit()` (what follows an amount: the code, but «Stars» and «GRAM»), `scale()`, `kind()` (`CurrencyKind`: `Base`, `Fiat`, `Crypto`, `InApp`), `isBase()`, `isListed()`, `listed($code)`, `wholeDigits()`, `catalog()`, `foreign()`. The cash dollar (`USD`) and Tether (`USDT`) are two currencies. Not `Support\Prices\PriceCurrency`, which is how a Toman amount is shown (Toman or Rial) |
 | `Contracts\RateSource`, `Drivers\*` | where rates are read from, the `rates.drivers` family ([below](#the-sources)) |
 | `Services\RateSettings` | the owner's settings ([below](#the-settings)) |
 | `Services\RateUpdater` | the only code that asks a source: the task's run, «دریافت دوباره», «تست», a save, «پذیرفتن» ([below](#a-run)) |
@@ -43,6 +46,31 @@ Rates names only Bots, Settings and Telegram (its alerts); Catalog, Orders, Paym
 and Admin name Rates — `tests/Unit/Core/LayersTest` holds the map. The Store module does not: the website reads a
 currency's words through the services that throw them.
 
+### The Telegram Star
+
+`Currency::XTR` is a payment's currency only: what a method of Telegram Stars asks in
+([Drivers](Drivers.md#telegram-stars)). Its kind, `CurrencyKind::InApp`, is an app's own unit, which has no market; so
+it is not of the catalog (`isListed()` false), the owner never switches it on, nothing is priced in it, and
+`ExchangeRates` never finds it usable (its `state()` is off, the reason saying its method works its rate out). That rate
+is `StarsDriver::ownRate()`: the dollar's payment rate × the method's `star_usd`, to eight decimals; while the dollar is
+not usable, null.
+
+So a currency's code is read one of two ways:
+
+- **a price's, or a rate's, sent by the owner: `Currency::listed($code)`** — null for `XTR` as for a code there is none of;
+  the API's `CurrencyCode`;
+- **a payment's: `Currency::tryFrom($code)`** — `XTR` included; the API's `PaymentCurrencyCode`.
+
+`StarIsNeverPricedInTest` tries it at the panels' API's doors that take a price or a rate.
+
+### The coin of TON
+
+Its network renamed Toncoin to Gram in June 2026. **The code stays `TON`** — in the database, the settings and the API
+—, while `title()` is «گرام» and `symbol()` and `unit()` are `GRAM`, so write an amount or a name with those, never with
+`value`. Each source is read by the name it lists the coin by: Wallex's `GRAMTMN` and Nobitex's `gram-rls`, whose
+markets of the old name are dead, and Sarfe's `TON/IRT` still — which reads `GRAM/IRT` as well, should an owner type it
+because Sarfe renamed it (`SarfeSource::read()` takes a currency's code and its ticker).
+
 ## The sources
 
 A source is a driver of the [kernel](Drivers.md#the-kernel), `Contracts\RateSource`, in the `rates.drivers` registry
@@ -55,7 +83,7 @@ it, whatever symbol the owner reads Tether by. A source that priced nothing it w
 
 | Key | Source | What it reads |
 | --- | --- | --- |
-| `wallex` | Wallex, an exchange | its whole market list, `GET /v1/markets` (about 430 KB): Toman markets (`TMN`) and Tether markets crossed with `USDTTMN`; `"-"` is no price, so it offers no Toncoin |
+| `wallex` | Wallex, an exchange | its whole market list, `GET /v1/markets` (about 430 KB): Toman markets (`TMN`) and Tether markets crossed with `USDTTMN`; `"-"` is no price |
 | `nobitex` | Nobitex, an exchange | `GET /market/stats` with `dstCurrency=rls` (Rial, divided by ten) and — only while a symbol asks one in Tether — `dstCurrency=usdt`, crossed with `usdt-rls`; a closed market is no price; `status: failed` with HTTP 200 and a `429`'s `backOff` are read as such, and the Tether call failing costs only the Tether markets |
 | `tgju` | tgju-live-prices-api, a server the owner runs | `GET {base_url}/api/prices?symbols=…` (its form is the address, `base_url`): unit «تومان» as it is, «دلار» crossed with `crypto-tether-toman`; an item stale, suspicious or in error is no price, and an answer of its demo mode, or not `success`, none at all; its times read in UTC |
 | `sarfe` | Sarfe | one flat object, `GET /api/prices`: «BTC/IRT» Toman, «BTC/USDT» crossed with «USDT/IRT»; money as two unnamed numbers («usd1», «usd2») read by value — the higher, the lower (`RateSide::Higher`, `Lower`) and their middle |
@@ -152,13 +180,16 @@ currency's state is judged against the clock at every read, so a rate grows too 
   `stale` — the row keeps missing, waiting, fresh or held; off, stale and base are worked out here), the owner's
   `reason`, the live, pricing and held rates, their times and when it goes stale (`staleAt`). A first rate waiting is
   reported ahead of an older rate the row still keeps.
-- `usable($currency)` — Toman always; another while switched on and `fresh` or `held` (the accepted rate stands). A
-  currency switched off is answered without reading a row.
+- `usable($currency)` — Toman always; another while switched on and `fresh` or `held` (the accepted rate stands); the
+  Telegram Star never. A currency switched off is answered without reading a row.
 - `pricingRate($currency)` — Toman per unit that prices written in it come to: the pricing rate **with** the owner's
   markup (`ExchangeRates::priced()`; a manual rate as it is); null while not usable.
 - `paymentRate($currency)` — Toman per unit a payment asked in it is converted at, and what an exact price in it is
   worth: the pricing rate **without** the markup — the markup raises prices written in a currency, and must never lower
   what a payment in it asks —; `"1"` for Toman; null while not usable.
+- `trustedRate($currency)` — `paymentRate()`, as what an amount of the currency already sent is worth today ([a coin sent
+  late](Payment-Methods.md#money-that-comes-late)); null too while a lower rate is held back from a spike: the accepted
+  one still sells until the owner says, but nobody knows which of the two the currency is worth.
 - `states()` — every currency's state. What an amount comes to in Toman is Catalog's to ask: a plan's prices
   `PlanRepricer::inToman()` at `SellingCurrencies::now()` (the rate and `rounding_step`), an extra's or the builder's
   `SellingCurrencies::wholeToman()` — both by `Converter::toToman()`.
@@ -209,10 +240,11 @@ of each plan in that currency last priced at another rate or step, stamping `pri
 ## Tests
 
 `tests/Support/FakeRates` answers every source with its real response captured on 2026-12-11 (`tests/Fixtures/rates`;
-tgju's built from its source code) — `edit()`, `answer()`, `down()`, `calls()` —, and `tests/Fakes/RecordingRateListener`
-records what is told ([Testing](Testing.md#fakes)). `tests/Unit/Rates/{Converter,Decimal,RateSources}Test` hold the
-maths and each source's unit; `tests/Feature/Rates/{RateUpdater,RateRuns,PaymentRate}Test` the runs, the first rate, the
-spike guard, freshness, alerts and the payment rate; `AdminRatesApiTest`, `AdminCurrenciesApiTest` and
-`BotAdmin/OwnerRates*Test` the doors. A test of something priced in a currency usually sets a manual rate through
-`RateUpdater::configure()` (`['currencies' => ['USD' => ['enabled' => true, 'sources' => ['manual'], 'manual_rate' =>
-'100000']]]`), which tells the repricer as the owner's save does.
+Wallex's and Nobitex's markets of Gram on 2026-12-29; tgju's built from its source code) — `edit()`, `answer()`,
+`down()`, `calls()` —, and `tests/Fakes/RecordingRateListener` records what is told ([Testing](Testing.md#fakes)).
+`tests/Unit/Rates/{Converter,Decimal,RateSources}Test` hold the maths and each source's unit;
+`tests/Feature/Rates/{RateUpdater,RateRuns,PaymentRate}Test` the runs, the first rate, the spike guard, freshness,
+alerts and the payment rate; `AdminRatesApiTest`, `AdminCurrenciesApiTest` and `BotAdmin/OwnerRates*Test` the doors. A
+test of something priced in a currency usually sets a manual rate through `RateUpdater::configure()`
+(`['currencies' => ['USD' => ['enabled' => true, 'sources' => ['manual'], 'manual_rate' => '100000']]]`), which tells
+the repricer as the owner's save does.

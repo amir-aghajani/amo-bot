@@ -10,6 +10,8 @@ use App\Modules\Auth\Services\Reviewers;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderDirectory;
+use App\Modules\Payments\Contracts\NamingReturn;
+use App\Modules\Payments\Enums\MoneyPlace;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
@@ -24,6 +26,7 @@ use App\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Expression;
+use Illuminate\Support\Carbon;
 
 /**
  * The payments screen («پرداخت‌ها»): a searchable page of payments with what a review needs, who decided each (Reviewers:
@@ -38,9 +41,13 @@ final class PaymentDirectory
     /** The tab that is not a status: online payments held for support and still waiting (Payment::whereHeld()). */
     public const HELD = 'held';
 
+    /** Why a payment support had cancelled waits for them again: money of its own came after (OnlinePayments::HELD_ANEW). */
+    public const HELD_AGAIN = 'پس از آنکه پشتیبانی این پرداخت را لغو کرد، واریز تازه‌ای برای آن رسیده و دوباره نگه داشته شده است؛ اگر حق مشتری را پیش‌تر نداده‌اید، دستی بدهید (کیف پول یا سفارش دستی).';
+
     public function __construct(
         private readonly PaymentActions $actions,
         private readonly GatewayRegistry $gateways,
+        private readonly CoinTransfers $coins,
         private readonly Reviewers $reviewers,
     ) {}
 
@@ -78,7 +85,8 @@ final class PaymentDirectory
     }
 
     /**
-     * One row of the screen. `description` is the note of its latest verdict; `refund_note` the same, on a refund. An
+     * One row of the screen. `description` is the note of its latest verdict, in the words of where its money is seen
+     * (PaymentService::noteWords()); `refund_note` the same, on a refund. An
      * online payment's page closes at `link_expires_at`, and `checked_at` is when its gateway was last asked.
      *
      * @return array<string, mixed>
@@ -142,6 +150,8 @@ final class PaymentDirectory
     {
         $order = $payment->order;
         $method = $payment->method;
+        $coin = $this->coins->of($payment);
+        $place = MoneyPlace::of($method->driver, $this->gateways);
 
         return [
             'id' => $payment->id,
@@ -174,8 +184,10 @@ final class PaymentDirectory
             // A card transfer's card — the one it was shown, among its method's — or, shown none, support's private chat;
             // else its driver's line.
             'summary' => $payment->card?->summary() ?? ($this->gateways->isManual($method) ? Payment::TO_SUPPORT : $this->gateways->summary($method)),
+            // Made straight on a blockchain: the coin, network, address and exact amount it asked, to look the transfer up by.
+            'coin' => $coin === null ? null : CoinTransfers::present($coin),
             'reference' => $payment->reference,
-            'description' => $payment->note,
+            'description' => self::said($payment, $place),
             'user' => UserDirectory::presentRef($order->user),
             'order' => [
                 'id' => $order->id,
@@ -224,9 +236,54 @@ final class PaymentDirectory
             // which its customer was not shown — its order cancelled, nothing to retry or refund.
             'not_renewed' => $payment->notRenewed(),
             'held' => OnlinePayments::isHeld($payment),
+            // Where support looks for its money and who answers about it, in the words the screens and the reports say it.
+            'money_place' => $this->gateways->isOnline($payment) ? $place->name() : null,
+            'money_teller' => $this->gateways->isOnline($payment) ? $place->teller() : null,
+            // Money at its gateway not settled yet, or a transfer its network has not made final: never "not paid".
+            'money_in' => OnlinePayments::awaitsMoney($payment),
+            // That money is final and less than the sum: no waiting completes it.
+            'money_short' => OnlinePayments::awaitsMoney($payment) && OnlinePayments::cameShort($payment),
+            // What support looks up: the transfers a payment on a blockchain is held for, and what was named on it.
+            'held_transfers' => array_map(static fn(array $transfer): array => array_replace($transfer, ['at' => Carbon::createFromTimestamp($transfer['at'], 'UTC')->toIso8601String()]), OnlinePayments::heldTransfers($payment)),
+            'named_transactions' => $this->named($payment),
             'created_at' => $payment->created_at?->toIso8601String(),
             'actions' => $this->actions->allowed($payment),
         ];
+    }
+
+    /**
+     * The note of the payment's latest decision, in the words of where its money is seen (PaymentService::noteWords()). One
+     * support had cancelled that waits for them again since money of its own came says so first (HELD_AGAIN): what stands
+     * there is theirs of then, or the hold's of an earlier transfer. Not one held for a transfer that may be anyone's
+     * alone, a hash of it given after their cancel: the hold's own words are why.
+     */
+    private static function said(Payment $payment, MoneyPlace $place): ?string
+    {
+        $note = PaymentService::noteWords($payment->note, $place);
+        $anyones = $payment->note === PaymentService::NOTE_HELD_UNCLAIMED ? 1 : 0;
+        if (($payment->invoice[OnlinePayments::HELD_ANEW] ?? false) !== true || !OnlinePayments::awaitsDecision($payment) || count(OnlinePayments::heldTransfers($payment)) <= $anyones) {
+            return $note;
+        }
+
+        return self::HELD_AGAIN . match (true) {
+            $note === null => '',
+            in_array($payment->note, PaymentService::HELD_NOTES, true) => ' علت نگه داشتن: ' . $note,
+            default => ' توضیح پشتیبانی هنگام لغو: ' . $note,
+        };
+    }
+
+    /**
+     * The transaction numbers or hashes its customer's returns, its payer or support named on an online payment
+     * (Contracts\NamingReturn). Not what a signed webhook says: that is the gateway's own.
+     *
+     * @return list<string>
+     */
+    private function named(Payment $payment): array
+    {
+        $named = OnlinePayments::named($payment);
+
+        // Few payments have any: the method's gateway is made for those alone.
+        return $named === [] || $this->gateways->find($payment->method->driver) === null || !$this->gateways->forPayment($payment) instanceof NamingReturn ? [] : $named;
     }
 
     /**

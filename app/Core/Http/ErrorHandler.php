@@ -8,7 +8,6 @@ use App\Core\Database\Refused;
 use App\Core\Database\Unreachable;
 use App\Core\Exceptions\DomainRuleException;
 use App\Core\Exceptions\RequestCrossedException;
-use App\Core\Exceptions\SettingsChangedException;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Logging\Redact;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -104,7 +103,7 @@ final class ErrorHandler extends SlimErrorHandler
             default => [self::MESSAGES[$this->statusCode] ?? self::MESSAGES[500], []],
         };
 
-        $response = Json::error($this->responseFactory->createResponse($this->statusCode), $message, $this->statusCode, $errors, $this->debug(), $exception instanceof SettingsChangedException ? $exception->now : null);
+        $response = Json::error($this->responseFactory->createResponse($this->statusCode), $message, $this->statusCode, $errors, $this->debug(), $exception instanceof DomainRuleException ? $exception->facts() : []);
 
         // A refusal to try again yet says for how long, and a wrong method which the address takes, as a client reads them.
         return match (true) {

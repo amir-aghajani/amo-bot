@@ -37,7 +37,7 @@ final class AdminCurrenciesApiTest extends HttpTestCase
     {
         $answer = $this->currencies();
 
-        self::assertSame(array_map(static fn(Currency $currency): string => $currency->value, Currency::cases()), array_column($answer['currencies'], 'code'), 'IRT first, then the catalog in its order');
+        self::assertSame(array_map(static fn(Currency $currency): string => $currency->value, Currency::catalog()), array_column($answer['currencies'], 'code'), 'IRT first, then the catalog in its order');
         self::assertSame(['code' => 'IRT', 'name' => 'تومان', 'symbol' => 'IRT', 'scale' => 0, 'usable' => true, 'reason' => null, 'pricing_rate' => '1'], $answer['currencies'][0]);
         self::assertSame(['code' => 'BTC', 'name' => 'بیت‌کوین', 'symbol' => 'BTC', 'scale' => 8, 'usable' => false, 'reason' => self::OFF, 'pricing_rate' => null], $this->currency($answer, 'BTC'));
         self::assertSame(['$', 2], [$this->currency($answer, 'USD')['symbol'], $this->currency($answer, 'USD')['scale']]);

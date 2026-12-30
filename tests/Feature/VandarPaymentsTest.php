@@ -19,6 +19,7 @@ use App\Modules\Payments\Enums\CheckoutOutcome;
 use App\Modules\Payments\Enums\OnlineState;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
+use App\Modules\Payments\Exceptions\PaymentHeldException;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\MethodSettings;
 use App\Modules\Payments\Models\Payment;
@@ -47,13 +48,14 @@ use Tests\Support\FakeVandar;
 
 /**
  * Vandar, a Shaparak gateway: a checkout sends the payment in Rial for a token, its browser's way back the callback
- * address, and asks often until Vandar's verify window has passed on either reading of it (`ask_until`); the customer is
- * led on to the bank's page from a page on the shop's own address (Vandar opens it only for a referrer on the gateway's
- * domain), which asks nothing and marks the payment led on — the bank's address used once, the order's next payment is a
- * new one —; their return only makes the shop ask transaction — 1 verified once, its amount held to the payment's first,
- * 2 paid without verifying again, 3 and 4 closed at once, 0 not yet while its page takes money and closed after, another
- * refusal of the token not yet while its page takes money and never its end after —; a sum short of the asked or past
- * the fee on top is held unverified, another factor number only logged.
+ * address, and asks often until Vandar's verify window has passed on either reading of it (`ask_until`); the customer
+ * is led on to the bank's page from a page on the shop's own address (Vandar opens it only for a referrer on the
+ * gateway's domain), which asks nothing and marks the payment led on — the bank's address used once, the order's next
+ * payment is a new one —; their return only makes the shop ask transaction — 1 verified once, its amount held to the
+ * payment's first, 2 paid without verifying again, 3 and 4 closed at once (one paid and never verified held:
+ * PaidThenUnconfirmedTest), 0 not yet while its page takes money and closed after, another refusal of the token not yet
+ * while its page takes money and never its end after —; a sum short of the asked or past the fee on top is held
+ * unverified, another factor number only logged.
  */
 final class VandarPaymentsTest extends HttpTestCase
 {
@@ -279,7 +281,7 @@ final class VandarPaymentsTest extends HttpTestCase
         self::assertSame(OnlineState::Paid, $this->service(OnlinePayments::class)->check($payment));
     }
 
-    public function testAVerifyThatSaysVerifiedBeforeIsPaidAndOnePastItsMinutesClosed(): void
+    public function testAVerifyThatSaysVerifiedBeforeIsPaidAndOnePastItsMinutesIsHeldAsGoingBack(): void
     {
         $online = $this->service(OnlinePayments::class);
         $before = $this->topUp('50000')->payment()->refresh();
@@ -292,8 +294,7 @@ final class VandarPaymentsTest extends HttpTestCase
         $late = $this->topUp('30000', $this->vandarMethod('وندار ۲'))->payment()->refresh();
         $this->vandar->pay((string) $late->reference);
         $this->vandar->verifySays = 3;
-        self::assertSame(OnlineState::Closed, $online->check($late), 'its money goes back to the customer');
-        self::assertSame(PaymentStatus::Failed, $late->refresh()->status);
+        $this->assertHeld($late, "Vandar would not verify token {$late->reference}, its time to be verified over: it was paid, and its money goes back to the payer (HTTP 422): تراکنش منقضی شده است", PaymentService::NOTE_HELD_MONEY_BACK);
     }
 
     public function testAFeeTheCustomerPaysOnTopIsPaid(): void
@@ -327,6 +328,28 @@ final class VandarPaymentsTest extends HttpTestCase
         $this->assertHeld($unread, "was paid \"200,000\" Rial, not payment #{$unread->id}'s 200000: it was not verified", PaymentService::NOTE_HELD_MONEY_BACK);
         self::assertCount(0, $this->vandar->callsTo(VandarGateway::VERIFY), 'verify, answered once, never spent on another sum');
         self::assertSame(['paid', 'paid', 'paid'], array_column($this->vandar->payments, 'state'));
+    }
+
+    /** The newer page's «پرداخت», still in the chat, while the one it replaced is held: the order is paid no other way. */
+    public function testNobodyIsLedOnToANewerPageWhileTheOneItReplacedIsHeld(): void
+    {
+        $replaced = $this->topUp('50000')->payment()->refresh();
+        $used = $this->vandar->onlyToken();
+        $this->browse($replaced, '?go=1');
+        $fresh = $this->payAgain($replaced->order)->payment()->refresh();
+        $this->vandar->pay($used);
+        $this->vandar->payments[$used]['paid'] = 499000;
+        try {
+            $this->service(OnlinePayments::class)->check($replaced);
+            self::fail('not held');
+        } catch (GatewayUnavailableException $e) {
+            self::assertTrue($e->held);
+        }
+
+        $html = (string) $this->browse($fresh, '?go=1')->getBody();
+
+        self::assertStringNotContainsString(VandarGateway::START, $html);
+        self::assertStringContainsString(sprintf(PaymentHeldException::MONEY_BACK, $replaced->order_id), $html);
     }
 
     /**
