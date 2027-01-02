@@ -11,6 +11,60 @@ While a version is being made its changes collect under **Unreleased**; releasin
 
 ## Unreleased
 
+## Version 0.15.1
+
+**For a server in trouble: stop its services with their time and traffic kept, close its renewals, or close its new
+purchases.** Each is a choice of its own, on the server's page («سرورها» › the server › «فروش و توقف سرویس‌ها») and in the
+bot («🖥 سرورها» › the server › «🚦 فروش و توقف»). Your servers serve every shop, so each choice holds for your agents'
+customers too.
+
+### Stop a server's services
+
+«توقف سرویس‌ها» holds the time and the traffic of every running service on the server, from that moment until you press
+«راه انداختن سرویس‌ها». A service that had 12 days left still has 12 days then
+([Servers](Servers.md#stopping-its-services)).
+
+- **The services are switched off on the panel**, one after another: with many of them it takes a while, and costs nobody
+  time. What a service uses until it is off is counted. If the panel does not answer, the time is kept all the same, and
+  switching off is tried again by itself.
+- **Your customers can be told**: one message as their service stops, with the reason you write, and one as it runs
+  again. Untick «خبر به مشتری‌ها» to tell nobody.
+- **Nothing is sold or renewed on the server meanwhile.** A renewal paid before is added to the service. A new service
+  paid before waits under «سفارش‌ها» › «نیازمند رسیدگی».
+- **Moving a service to another server** starts it there at once, with what it had left.
+- **Not on every panel**: wg-easy, a server that sells packages, and a «پنل سفارشی» whose recipe cannot switch a client off
+  and on cannot stop their services. Their renewals and purchases can still be closed.
+
+### Close a server's renewals
+
+«بستن تمدید»: nobody renews a service on the server, and «تمدید خودکار» charges nothing. Extra time is closed with it; extra
+traffic and devices are not. Ended services are not removed by themselves meanwhile, so a customer who could not renew
+does not lose theirs ([Servers](Servers.md#closing-purchases-and-renewals)).
+
+### Close a server's new purchases
+
+«بستن خرید»: nothing new is sold on the server, free tests included. The services it has run on and are renewed, orders paid
+before are delivered, and you can still move services onto it. A plan sold on other servers too stays on sale there.
+
+### Renewing with a package built
+
+With «سرویس دلخواه», a customer can renew their service with a package they build even while no server has room for a new
+one: a renewal makes no new service ([renewing a built service](Custom-Services.md#renewing-a-built-service)).
+
+### For website developers
+
+- A service may have `status` `frozen`, with `frozen` saying since when and why: show it with the running ones, and do not
+  count its days down ([a service stopped with its
+  server](Store-API-After-Buying.md#a-service-stopped-with-its-server)).
+- `renewals_closed` says that the service's server renews nothing for now.
+- `GET /subscriptions?status=current` lists the running and the stopped services together. `status=active` leaves the
+  stopped ones out.
+- Two new notice types: `service_frozen` and `service_unfrozen`.
+- **Renewing with a package built while no server can take a new service**: `custom_services` of
+  `GET /subscriptions/{id}/renewal-plans` may then be true while the shop's own is false, and `GET /custom-services` gives
+  its `tiers` and `options` with `offered` false: go by `custom_services` of the service, not of the shop
+  ([renewing with a package built](Store-API-Buying.md#renewing-with-a-package-built)).
+
 ## Version 0.15.0
 
 **Eight new ways to pay: five payment methods, and a coin straight to your own wallet on three networks. None of them has

@@ -31,6 +31,7 @@ use App\Modules\Rewards\Services\GiftGiving;
 use App\Modules\Store\Exceptions\CheckoutRefusedException;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\ServerFreezes;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Handlers\AgencyHandler;
@@ -216,7 +217,7 @@ final class PriceLeakWalkTest extends HttpTestCase
         'agent shop' => ['plan_button', 'plan_details', 'checkout', 'pay_insufficient', 'wallet_balance', 'topup_pick'],
         'metered' => [
             'plan_usage_button', 'plan_usage_details', 'checkout_usage', 'usage_started_off', 'service_usage_details',
-            'service_usage_off_hint', 'service_delete_done', 'plan_usage_in_debt', 'plan_usage_service_off',
+            'service_usage_off_hint', 'service_delete_done', 'plan_usage_in_debt', 'plan_usage_service_off', 'service_frozen_unpaid_hint',
         ],
     ];
 
@@ -608,6 +609,10 @@ final class PriceLeakWalkTest extends HttpTestCase
         $this->tapBot(SubscriptionHandler::serviceCallback($service->id, 'delete'));
         $this->tapBot(SubscriptionHandler::serviceCallback($service->id, 'delete', 'yes'), expects: [BotText::ServiceDeleteDone]);
         $this->assertShown(self::xq('98760'));
+
+        // Sara's server is stopped: her service, off for her wallet too, says what top-up it still needs afterwards.
+        $this->service(ServerFreezes::class)->freeze($server->refresh(), ['notify' => false], $this->panelActor());
+        $this->tapBot(SubscriptionHandler::serviceCallback($off->id), chat: self::SARA, expects: [BotText::ServiceUsageDetails, BotText::ServiceFrozenUnpaidHint]);
 
         $this->finish('metered');
     }

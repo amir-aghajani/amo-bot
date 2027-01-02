@@ -16,6 +16,7 @@ use App\Modules\Providers\Support\ConfigFile;
 use App\Modules\Subscriptions\DTO\KeptMove;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\ServerFreezes;
 use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Nav;
@@ -68,6 +69,22 @@ final class SalesSubscriptionsTest extends BotTestCase
         $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7001));
         self::assertStringContainsString('پایان: <b>' . Messages::expiry($service->expires_at, (int) $service->duration_hours, depleted: true) . '</b>', $this->said()[0], 'as the customer\'s own card says it');
         self::assertStringContainsString('(حجم تمام شده)', $this->said()[0]);
+    }
+
+    public function testAFrozenServicesLineSaysWhatIsLeftOfItAsARunningOnesDoes(): void
+    {
+        $this->owner();
+        $service = $this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1');
+        $line = function (): string {
+            $this->send($this->tap(Nav::to('sb'), chat: 7001));
+            $lines = array_filter($this->buttonLabels($this->buttonsCall()), static fn(string $label): bool => str_contains($label, 'ali_r_1'));
+
+            return (string) strstr(array_values($lines)[0] ?? self::fail('not listed'), 'ali_r_1');
+        };
+        $running = $line();
+        self::assertStringContainsString('روز مانده', $running);
+        $service->forceFill(['status' => SubscriptionStatus::Frozen, 'frozen_at' => now()])->save();
+        self::assertSame($running, $line());
     }
 
     public function testAServiceIsSyncedSwitchedOffWithANoteAndOnAgain(): void
@@ -226,6 +243,29 @@ final class SalesSubscriptionsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('sbm', 'end'), chat: 7001));
         self::assertContains(Nav::to('sbm'), $this->callbacks(0), 'back on the services list');
+    }
+
+    public function testServicesFrozenWithTheirServerAreMovedOffItTogether(): void
+    {
+        $this->owner();
+        $target = $this->target();
+        $first = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        $second = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_2'));
+        $this->subscription($this->ali, $this->plan, $this->server, 'ali_r_3', ['status' => SubscriptionStatus::Expired]);
+        $freezes = $this->service(ServerFreezes::class);
+        $freezes->freeze($this->server, ['notify' => false], $this->panelActor());
+        $freezes->run(microtime(true) + 5, $this->server);
+
+        $this->send($this->tap(Nav::to('sbm'), chat: 7001));
+        self::assertStringContainsString('۲ سرویس فعال یا متوقف‌شده', $this->said()[0], 'the ended one is not among them');
+        $this->send($this->tap(Nav::to('sbm', 'pa'), chat: 7001));
+        $this->send($this->tap(Nav::to('sbm', 'to', $target->id), chat: 7001));
+        $this->send($this->tap($this->marked(Nav::to('sbm', 'go', $target->id)), chat: 7001));
+
+        self::assertStringContainsString('منتقل شد: <b>۲ از ۲</b>', implode("\n", $this->said()));
+        foreach ([$first, $second] as $service) {
+            self::assertSame([$target->id, SubscriptionStatus::Active], [$service->refresh()->server_id, $service->status], 'where it runs again');
+        }
     }
 
     /** A service on a server selling fixed packages is not moved: it is not ticked, alone or with its page, and a tap says why. */

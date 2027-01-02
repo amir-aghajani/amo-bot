@@ -2,7 +2,7 @@
     "openapi": "3.0.3",
     "info": {
         "title": "AmoBot API",
-        "version": "0.15.0",
+        "version": "0.15.1",
         "description": "AmoBot's HTTP API. Every answer is JSON; the panels are static files that render their own pages.\n\n**The panels.** `/api/admin/*` is the owner's panel and `/api/agent/*` an agent's; each has its own session. The\nowner signs in with the login kept in config.php and may work in any shop: each request names its shop in the\n`X-Shop` header (none means the main shop), and the session itself remembers no shop. An agent signs in with a\none-time link from the main bot and works only in their own bot's shop. Screens both panels have are described once,\nunder `/api/{panel}/…`; a screen only one panel has is under that panel's prefix. Panel requests send the session\ncookie, and a request that changes something also sends `X-Requested-With: XMLHttpRequest` (the CSRF guard).\n`/api/app` is public. `/api/install/*` answers only until the shop is installed, and only with the install key in\n`X-Install-Key` (the text of storage/install-key.txt, which the first request creates); without it the answer is a\n403 on `key`. Every answer carries its request id in `X-Request-Id`; an error answer also has it in its body\n(`request_id`), and every log line the request wrote carries the same id.\n\n**The Store API.** `/api/store/v1/{store}/*` is the API of a shop's own website (the main bot's or an agent's). The\nstore key in the path names the shop. A customer signs in (Telegram, Google, a code by SMS, or an email and a password,\nplus a second step when two-factor sign-in is on) and gets a bearer token: the `customer` scheme, with no cookie, session or\nCSRF header. Pages on the website's origins may call it from a browser: preflight requests are answered, and every\nanswer, errors included, carries the CORS headers.\n- Public: the plans the bot sells now, the status of the servers they are sold on and, while the website shows\n  reviews, the approved reviews with their count and average rating. Anyone may then write a review: a guest\n  through the website's captcha (only signed-in customers while the website asks for no captcha). A review waits for\n  support's approval; sent with a bearer token, it belongs to that customer.\n- A signed-in customer manages their account: names, password, two-factor sign-in, the ways they sign in (adding one\n  that another account of the shop already has offers a merge, 202) and their signed-in devices. Changing how the\n  account signs in (the password, two-factor sign-in, a way in, a merge) also needs a sign-in from the last 15\n  minutes, else a 403 whose `WWW-Authenticate` says so; `POST /me/reauthenticate` proves a way in again. A bearer\n  token alone cannot change any of it, nor hand a service (`POST /subscriptions/{id}/transfer`) or money\n  (`POST /wallet/transfer`) to another customer, nor delete a service (`POST /subscriptions/{id}/delete`): each asks\n  the same.\n- They read their own services (refreshed from the panel, auto-renewal switched, link changed, handed to another\n  customer), add a service by its link, and read their orders and payments, wallet and ledger (and send money to\n  another customer), referral numbers and notifications. They order through the bot's checkout (a plan, a service\n  they build, a renewal, a wallet top-up, extra traffic, time or devices), each ordering request with an\n  `Idempotency-Key`, upload a card transfer's receipt, ask an online gateway what came of their payment, and redeem\n  gift codes. They open support tickets, about a service or not, write with or without a picture, close them, reopen\n  them by writing, and rate them.\n- A form on the site itself (a contact form) may use the website's captcha too: the site's backend asks the shop to\n  check the widget's token (`POST /captcha/verify`), so the site never holds the captcha's secret.\n- Request bodies are JSON (`Content-Type: application/json`). A form is accepted only where a picture may be\n  uploaded (a receipt, a ticket message); any other body type is a 415.\n- The shop's Telegram mini app opens the same API under a store key of its own: its customers sign in by the launch\n  data Telegram hands it (`POST /auth/mini-app`), and no other origin, captcha or admin API is there. As the bot\n  answers nothing before its gates, an order (a plan, a service built, a renewal, extras, a wallet top-up), a gift\n  code and a service added by its link are refused through the mini app's key (422 on `status`) while the shop asks\n  every customer for their number and this one has none (`shop.phone_required`) — where it asks it only at the\n  moments it chose (`shop.phone_moments`), just an order that is one of them: a purchase (a service built too), a\n  renewal (extras too), a card-to-card payment —, or has not joined the shop's required channels — as a free test\n  and a spin of the wheel are through either key (a free test also while `shop.phone_moments` has `test`). A\n  customer support excused from the number (`GET /me`'s `phone_exempt`) is never asked it. What only one\n  of the two has is marked `x-door` — `website` (the website's ways in and its captcha) or `mini_app` (its sign-in,\n  its logo and the fingerprint secret) —: under the other's key it is a 404. Proving a way in again by the mini\n  app's launch data or by the fingerprint secret works through the mini app's key alone.\n- A panel may look at the mini app as one of the customers (`POST /api/{panel}/mini-app/preview`): a session of\n  theirs whose `GET /me` says `session.method` `preview`, for 30 minutes from its opening. It reads through the mini\n  app's key alone — even while the mini app is switched off, where every request it makes carries its token —, opens\n  nothing under a website's key, and any request but GET or HEAD it makes is a 403 — all but a built service's price\n  (`POST /custom-services/quote` without a `discount_code`), which only works it out:\n  «این پیش‌نمایش است؛ در آن چیزی ذخیره یا فرستاده نمی‌شود.»\n\n**The website's admin API.** `/api/store/v1/{store}/admin/*` gives the shop's admins (customers whose role is admin)\nthe shop's daily work on its website, with their bearer token. It has the panel operations marked `x-staff`: the\nmarker's value is the grant the operation needs, or `true` for none.\n- It answers only while the website lets admins in (`staff_enabled`).\n- A session the mini app signed in (by its launch data) is refused, whatever was proven on it since: the mini app is\n  the customer side alone, and an admin signs in on the website itself.\n- While the website asks for a strong sign-in (`staff_strong_sign_in`), a session signed in with a password or a code\n  by SMS alone is refused: it needs Telegram, Google, or a password or a code by SMS with its second step\n  — a new sign-in: nothing proven on an admin's session since makes it a strong one.\n- Every operation needs a way in proven on the session within the last 12 hours: an admin's token lasts a working\n  day, not the months a customer's does.\n- An operation that names a grant works only while the website grants it (`staff_grants`), and it needs a sign-in\n  from the last 15 minutes. Approving a payment, which delivers a service, needs one too, as do its Rikhtam deposits\n  (`x-staff-recent`).\n- The operations that work on a VPN panel (a service refreshed, extended, switched off or on, moved or deleted, or\n  what a refund takes back from one) are at most 60 a minute for the whole shop, then a 429 with `Retry-After`. An\n  agent's shop is held to the same from the panels; the owner in the main shop is not.\n- Each refusal is a 403 (`StaffRefused`). The shop's configuration (payment methods, the bot's settings, texts and\n  keyboards, the report group, the website, who the admins are) is not there at all (404).\n- An admin cannot act on themselves: approve or refund their own payment, adjust their own wallet, make themselves an\n  order by hand, change their own service (days and traffic, switch, move, transfer, delete), moderate their own\n  review or clear an alert on their own referrals. These guards protect only an admin's own account: two admins can\n  do for each other what each is refused for themselves, so give the role only to people you trust.\n- They cannot touch any admin's account (their own included: ban it, put it in a group, turn off its two-factor\n  sign-in, end its sessions) or an agent's, switch «همکار» on for a group an admin is in, approve a payment without\n  a receipt in review, or leave a client on a panel that answers.\nThe admin paths are the panel paths, described once: tests/Support/ApiDescription expands each marked operation to\nits `/admin` path (the store key instead of the panel, the `customer` bearer scheme, the 401 and the 403).\n\n**Versioning.** The Store API's version is in its address: this is v1. Within v1 an answer only gains fields; no\nfield is removed, renamed or given another type, and a request keeps accepting what it accepted, so a website keeps\nworking across the shop's upgrades. An enum of an answer may gain values too (an order's `type`, a notice's `type`):\nshow something sensible for one you do not know. A breaking change comes as v2, beside v1. Every refusal and failure\nuses the one error shape; its `message` is written for the reader (the customer on the Store API, the admin on the\npanels) and may be reworded at any time: tell refusals apart by the status and the keys of `errors`, never by the\nwords.\n\n**Values.** A time (`…_at`, `…_until`) is ISO 8601 in UTC (`2026-10-07T12:00:00+00:00`); a date alone (`2026-10-07`)\nis a day on the shop's clock. An amount is Toman as a decimal string with two places (`\"120000.00\"`), unless its\nfield names another currency or Rial; a bound or a fee among a settings screen's values may be whole Toman as an\ninteger. Traffic is in bytes unless its field says GB or MB; a gigabyte is 1024³ bytes. A list that takes `page`\nanswers 25 rows a page, newest first, unless its operation says otherwise.\n\n**The contract.** Both sides are checked against this file. Every request the PHP tests send and every answer they\nget must match it (tests/HttpTestCase); every route must be described here, and nothing else; every POST, PUT and\nPATCH describes its body or says it takes none (`x-no-body: true`) (tests/Unit/Http/ApiDescriptionTest); and the\npanels' TypeScript types are generated from it (`pnpm api:types` writes resources/panel/src/lib/api-types.ts).\nObjects are closed: a field the server sends, or a request carries, that is not described here fails the tests.\n"
     },
     "paths": {
@@ -1338,6 +1338,188 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ServerTestAccountResponse"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/api/admin/servers/{id}/closed": {
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/Id"
+                },
+                {
+                    "$ref": "#/components/parameters/Shop"
+                }
+            ],
+            "patch": {
+                "summary": "Close or open a server's new purchases («بستن خرید») and its renewals («بستن تمدید»), in every shop. What is not sent stays.",
+                "description": "Its services run on either way, and what was paid for before is delivered. Closed to new purchases, nothing new is\nsold on it — plans, services built by the customer, free tests, support's own orders —, while a service may still\nbe moved to it. Closed to renewals, no service on it is renewed, by its customer or by itself («تمدید خودکار»), nor\nis extra time sold for it; extra traffic and devices are. Ended services on it are not removed by the shop's rules\nmeanwhile, and their hours count from when renewals open again.\n",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ServerClosedRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Changed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ServerResponse"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/api/admin/servers/{id}/freeze": {
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/Id"
+                },
+                {
+                    "$ref": "#/components/parameters/Shop"
+                }
+            ],
+            "get": {
+                "summary": "Whether a server's services are frozen («توقف سرویس‌ها»), and how far the work on its panel is.",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ServerFreezeResponse"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            },
+            "post": {
+                "summary": "Freeze a server's services, every shop's: their time and traffic stand still until they run again.",
+                "description": "Every running service on it is marked `frozen` at once, its end moving on with the clock, and is then switched off\non the panel, one after another (`…/freeze/run`, and the `server_freezes` task); what one uses until it is off\nstill counts. Meanwhile the server takes no new service and no renewal; a renewal or an extra paid for before is\ndelivered with the service left off. A 422 on `status` for a server whose services cannot be frozen (`refusal` of\n`GET …/freeze`). On a server frozen already it changes `reason` and `notify` alone, as the `PATCH` does.\n",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ServerFreezeRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Frozen",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ServerFreezeStateResponse"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            },
+            "patch": {
+                "summary": "What the customers of a frozen server are told. What is not sent stays; a 422 on `status` once its services run again.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ServerFreezeRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Changed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ServerFreezeResponse"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/api/admin/servers/{id}/freeze/run": {
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/Id"
+                },
+                {
+                    "$ref": "#/components/parameters/Shop"
+                }
+            ],
+            "post": {
+                "summary": "Work on a freeze, or on the way back from one, for a few seconds: services switched off on the panel, or on again, then their customers told. Ask again while `working`.",
+                "x-no-body": true,
+                "responses": {
+                    "200": {
+                        "description": "Worked",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ServerFreezeResponse"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/api/admin/servers/{id}/unfreeze": {
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/Id"
+                },
+                {
+                    "$ref": "#/components/parameters/Shop"
+                }
+            ],
+            "post": {
+                "summary": "Let a server's services run again, each with the time and traffic it had. One stays `frozen`, losing nothing, until its panel switches it on.",
+                "x-no-body": true,
+                "responses": {
+                    "200": {
+                        "description": "Started again",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ServerFreezeStateResponse"
                                 }
                             }
                         }
@@ -4225,7 +4407,7 @@
                     {
                         "name": "status",
                         "in": "query",
-                        "description": "The status tab: a SubscriptionStatus, or `expiring` (active services ending within `meta.expiring_days`, free test accounts aside). Empty for all",
+                        "description": "The status tab: a SubscriptionStatus, `expiring` (active services ending within `meta.expiring_days`, free test accounts aside), or `current` (those their customers have now: active or frozen). Empty for all",
                         "schema": {
                             "type": "string"
                         }
@@ -12828,9 +13010,17 @@
                     {
                         "name": "status",
                         "in": "query",
-                        "description": "Only services with this status. None for all",
+                        "description": "Only services with this status, or `current`: those the customer has now, `active` and `frozen` together. None for all",
                         "schema": {
-                            "$ref": "#/components/schemas/SubscriptionStatus"
+                            "type": "string",
+                            "enum": [
+                                "active",
+                                "frozen",
+                                "expired",
+                                "disabled",
+                                "deleted",
+                                "current"
+                            ]
                         }
                     },
                     {
@@ -17674,7 +17864,7 @@
                     {
                         "name": "status",
                         "in": "query",
-                        "description": "The status tab: a SubscriptionStatus, or `expiring` (active services ending within `meta.expiring_days`, free test accounts aside). Empty for all",
+                        "description": "The status tab: a SubscriptionStatus, `expiring` (active services ending within `meta.expiring_days`, free test accounts aside), or `current` (those their customers have now: active or frozen). Empty for all",
                         "schema": {
                             "type": "string"
                         }
@@ -24052,9 +24242,11 @@
                 }
             },
             "SubscriptionStatus": {
+                "description": "`active` — running, or waiting for its first connection; `frozen` («متوقف‌شده») — held with every service of its server by the owner («توقف سرویس‌ها»): off on its panel, its time and traffic standing still until it runs again by itself; `expired` — its time or traffic ran out; `disabled` — switched off by support; `deleted` — gone from its panel.",
                 "type": "string",
                 "enum": [
                     "active",
+                    "frozen",
                     "expired",
                     "disabled",
                     "deleted"
@@ -24067,6 +24259,7 @@
                 "required": [
                     "id",
                     "status",
+                    "frozen",
                     "name",
                     "link",
                     "configs",
@@ -24102,6 +24295,26 @@
                     },
                     "status": {
                         "$ref": "#/components/schemas/SubscriptionStatus"
+                    },
+                    "frozen": {
+                        "type": "object",
+                        "nullable": true,
+                        "description": "While `status` is `frozen`: since when, and whether its panel has switched it off yet (what it uses until then still counts). `starts_at`, `expires_at` and `next_period` are read as they would be if it ran again now: they move on with the clock. Null otherwise.",
+                        "additionalProperties": false,
+                        "required": [
+                            "at",
+                            "off"
+                        ],
+                        "properties": {
+                            "at": {
+                                "type": "string",
+                                "format": "date-time",
+                                "nullable": true
+                            },
+                            "off": {
+                                "type": "boolean"
+                            }
+                        }
                     },
                     "name": {
                         "type": "string",
@@ -24263,7 +24476,7 @@
                         "type": "string",
                         "format": "date-time",
                         "nullable": true,
-                        "description": "When the shop removes it from its panel and the shop by itself, by its rules now: `expired_cleanup_hours` after it ended while `expired_cleanup` is on; a test, while `test_cleanup` is on, `test_cleanup_hours` after it ended — or, never connected, `test_unused_days` after it was made. Null when no rule removes it: it runs (a test never connected aside), it is switched off, or the rule is off. A service the wallet pays as it is used (`meter`) has it while its customer's wallet keeps it switched off (`meter.state` `off_for_balance`) and `payg_delete_after_days` is above 0: that many days after the wallet switched it off — time it was paused never counts. A moment already past: it goes at the next check (every 15 minutes by default, one the wallet switched off every 5: «زمان‌بندی کارها»), unless an order of it is still open."
+                        "description": "When the shop removes it from its panel and the shop by itself, by its rules now: `expired_cleanup_hours` after it ended while `expired_cleanup` is on; a test, while `test_cleanup` is on, `test_cleanup_hours` after it ended — or, never connected, `test_unused_days` after it was made, the time it stood frozen apart. Null when no rule removes it: it runs (a test never connected aside), it is frozen, it is switched off, its server renews nothing now (its renewals closed or its services frozen: its hours count from when that is over — but an ended test, which nobody renews, goes at its time all the same), or the rule is off. A service the wallet pays as it is used (`meter`) has it while its customer's wallet keeps it switched off (`meter.state` `off_for_balance`) and `payg_delete_after_days` is above 0: that many days after the wallet switched it off — time it was paused never counts. A moment already past: it goes at the next check (every 15 minutes by default, one the wallet switched off every 5: «زمان‌بندی کارها»), unless an order of it is still open."
                     },
                     "created_at": {
                         "type": "string",
@@ -24346,9 +24559,10 @@
                             "running",
                             "off_for_balance",
                             "paused",
-                            "disabled"
+                            "disabled",
+                            "frozen"
                         ],
-                        "description": "`running` — on, the wallet paying for it; `off_for_balance` («خاموش به‌خاطر موجودی») — switched off as the wallet pays for it no more: a top-up switches it on again within a minute or so (one that leaves the wallet a little above where it stops may not: it is switched on only above that by the least charge); `paused` — switched off while the wallet would pay for it: in an agent's shop out of the agent's traffic, or just topped up — switched on again by itself; `disabled` — switched off by support (`status` `disabled`), whatever the wallet: «فعال کردن دوباره» (`enable`) switches it on, never a top-up. `status` stays `active` while it is off for the wallet."
+                        "description": "`running` — on, the wallet paying for it; `off_for_balance` («خاموش به‌خاطر موجودی») — switched off as the wallet pays for it no more: a top-up switches it on again within a minute or so (one that leaves the wallet a little above where it stops may not: it is switched on only above that by the least charge); `paused` — switched off while the wallet would pay for it: in an agent's shop out of the agent's traffic, or just topped up — switched on again by itself; `disabled` — switched off by support (`status` `disabled`), whatever the wallet: «فعال کردن دوباره» (`enable`) switches it on, never a top-up; `frozen` — held with its server's services (`status` `frozen`): it comes on once they run again, unless it is off for the wallet or the agent's traffic too (`off_at` set). `status` stays `active` while it is off for the wallet."
                     },
                     "pool_out": {
                         "type": "boolean",
@@ -24375,7 +24589,7 @@
                         "type": "string",
                         "format": "date-time",
                         "nullable": true,
-                        "description": "Since when it is switched off for the wallet (`off_for_balance` or `paused`); null while it is not."
+                        "description": "Since when it is switched off for the wallet (`off_for_balance` or `paused`, and kept while it is `disabled` or `frozen`); null while it is not."
                     },
                     "panel_off": {
                         "type": "boolean",
@@ -24726,7 +24940,7 @@
                 ]
             },
             "SubscriptionSort": {
-                "description": "The services list's sort keys: creation time (the default), end date (services that never end or have not started come after every deadline), or traffic used.",
+                "description": "The services list's sort keys: creation time (the default), end date (ascending, services frozen with their server, whose end stands still, come after those whose end comes nearer, and services that never end or have not started come last; descending is the exact reverse), or traffic used.",
                 "type": "string",
                 "enum": [
                     "created",
@@ -25321,6 +25535,9 @@
                     "base_url",
                     "form",
                     "is_active",
+                    "sales_closed_at",
+                    "renewals_closed_at",
+                    "frozen_at",
                     "capacity",
                     "sort",
                     "notes",
@@ -25332,6 +25549,7 @@
                     "capabilities",
                     "unsellable_reason",
                     "unsellable_code",
+                    "move_refusal",
                     "recipe_passed",
                     "sold_untried",
                     "panel_balance",
@@ -25366,6 +25584,24 @@
                     },
                     "is_active": {
                         "type": "boolean"
+                    },
+                    "sales_closed_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true,
+                        "description": "Since when its new purchases are closed («بستن خرید», `PATCH …/closed`); null while they are open."
+                    },
+                    "renewals_closed_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true,
+                        "description": "Since when its renewals are closed («بستن تمدید», `PATCH …/closed`); null while they are open. While its services are frozen (`frozen_at`) none is renewed either."
+                    },
+                    "frozen_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true,
+                        "description": "Since when its services are frozen («توقف سرویس‌ها», `GET …/freeze` says how far that is); null while they run."
                     },
                     "capacity": {
                         "type": "integer",
@@ -25460,7 +25696,7 @@
                     "unsellable_reason": {
                         "type": "string",
                         "nullable": true,
-                        "description": "Why nothing can be sold on or moved to the server now (switched off, no subscription links for a server delivering them, configs or a username and password on a connector that gives none, its account on a package panel blocked for an unpaid invoice, full, connector missing…); null when it can."
+                        "description": "Why nothing new is sold on the server now (switched off, no subscription links for a server delivering them, configs or a username and password on a connector that gives none, its account on a package panel blocked for an unpaid invoice, full, connector missing, its services frozen, its new purchases closed…); null while it sells. Whether services can be moved to it is `move_refusal`."
                     },
                     "unsellable_code": {
                         "type": "string",
@@ -25475,9 +25711,16 @@
                             "no_credentials",
                             "blocked",
                             "full",
+                            "frozen",
+                            "sales_closed",
                             null
                         ],
-                        "description": "What `unsellable_reason` says, to tell the reasons apart by: its connector is not in this installation; its connector's own word (a «پنل سفارشی» without a full test run); switched off; never checked; no subscription links, configs or username and password though it hands them over; the shop's account on its panel blocked; full. Null when it can take a client. Unknown values may be added."
+                        "description": "What `unsellable_reason` says, to tell the reasons apart by: its connector is not in this installation; its connector's own word (a «پنل سفارشی» without a full test run); switched off; never checked; no subscription links, configs or username and password though it hands them over; the shop's account on its panel blocked; full; its services frozen; its new purchases closed by the owner. Null while it sells. Unknown values may be added."
+                    },
+                    "move_refusal": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "Why no service can be moved to it now: what `unsellable_reason` says, but for new purchases the owner closed, which keep no move away. Null when one can (a server selling packages takes none all the same: `packages` among its `capabilities`)."
                     },
                     "recipe_passed": {
                         "type": "boolean",
@@ -34740,6 +34983,121 @@
                     }
                 }
             },
+            "ServerClosedRequest": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "sales_closed": {
+                        "type": "boolean",
+                        "description": "Whether its new purchases are closed («بستن خرید»)."
+                    },
+                    "renewals_closed": {
+                        "type": "boolean",
+                        "description": "Whether its renewals are closed («بستن تمدید»)."
+                    }
+                }
+            },
+            "ServerFreezeRequest": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "reason": {
+                        "type": "string",
+                        "description": "Why, for its customers to read: in the message, and on their service while it is frozen; at most 300 characters."
+                    },
+                    "notify": {
+                        "type": "boolean",
+                        "description": "«خبر به مشتری‌ها»: whether its customers are told that their service is frozen — once each, and those told are told again once it runs —; true when left out of a freeze. Switched on later, those not told yet are."
+                    }
+                }
+            },
+            "ServerFreeze": {
+                "description": "A server's freeze («توقف سرویس‌ها»), or what is left of one: once let run again, its services still `frozen` are the ones its panel has not switched on yet.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "frozen_at",
+                    "reason",
+                    "notify",
+                    "refusal",
+                    "services",
+                    "off",
+                    "working",
+                    "waiting_reason",
+                    "last_failure"
+                ],
+                "properties": {
+                    "frozen_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true,
+                        "description": "Since when; null while its services run, or are let run again."
+                    },
+                    "reason": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "As its customers read it; the latest one, kept once its services run again."
+                    },
+                    "notify": {
+                        "type": "boolean"
+                    },
+                    "refusal": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "Why its services cannot be frozen: its panel does not switch a client off and on with its traffic kept, sells fixed packages, or its connector is not in this installation. Null when they can. New purchases and renewals can be closed all the same."
+                    },
+                    "services": {
+                        "type": "integer",
+                        "description": "How many of its services are `frozen`, every shop's."
+                    },
+                    "off": {
+                        "type": "integer",
+                        "description": "How many of those its panel has switched off."
+                    },
+                    "working": {
+                        "type": "boolean",
+                        "description": "Whether there is work to ask for now (`POST …/freeze/run`). False while nothing is left, its panel is out of reach, or the services it refused wait to be tried again (ten minutes): the scheduler carries on."
+                    },
+                    "waiting_reason": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "Why its panel is not asked now: it does not answer, or its connector is missing."
+                    },
+                    "last_failure": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "The last service its panel refused to switch, and why, while any is left."
+                    }
+                }
+            },
+            "ServerFreezeResponse": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "freeze"
+                ],
+                "properties": {
+                    "freeze": {
+                        "$ref": "#/components/schemas/ServerFreeze"
+                    }
+                }
+            },
+            "ServerFreezeStateResponse": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "server",
+                    "freeze"
+                ],
+                "properties": {
+                    "server": {
+                        "$ref": "#/components/schemas/ServerRow"
+                    },
+                    "freeze": {
+                        "$ref": "#/components/schemas/ServerFreeze"
+                    }
+                }
+            },
             "ServerGrantRequest": {
                 "description": "Days and traffic for the services on a server, to make up for an outage or as a gift. At least one amount must be above zero. It reaches the services running when it is issued, and those still waiting for their first connection only with `include_unstarted`. Customers are notified with the reason unless `notify` is false.",
                 "type": "object",
@@ -37277,7 +37635,8 @@
                     "limits_devices",
                     "switches",
                     "inbounds",
-                    "unsellable_reason"
+                    "unsellable_reason",
+                    "move_refusal"
                 ],
                 "properties": {
                     "id": {
@@ -37333,7 +37692,12 @@
                     "unsellable_reason": {
                         "type": "string",
                         "nullable": true,
-                        "description": "Why nothing can be sold on the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full…); null when it can."
+                        "description": "Why nothing can be sold on the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full, its services frozen, its new purchases closed…); null when it can."
+                    },
+                    "move_refusal": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "Why no service can be moved to the server now, as `unsellable_reason` but for new purchases the owner closed; null when one can."
                     }
                 }
             },
@@ -47286,12 +47650,13 @@
                 }
             },
             "TestAccountState": {
-                "description": "Where a free test account stands: `making` (its panel is still being asked), `waiting` (its hours start at the first connection), `running`, `disabled` (switched off by support), `ended` (its time or traffic ran out, or its panel no longer has it), `removed` (deleted from its panel and the shop; it still counts in the customer's quota).",
+                "description": "Where a free test account stands: `making` (its panel is still being asked), `waiting` (its hours start at the first connection), `running`, `frozen` (held with its server's services, its time and traffic standing still), `disabled` (switched off by support), `ended` (its time or traffic ran out, or its panel no longer has it), `removed` (deleted from its panel and the shop; it still counts in the customer's quota).",
                 "type": "string",
                 "enum": [
                     "making",
                     "waiting",
                     "running",
+                    "frozen",
                     "disabled",
                     "ended",
                     "removed"
@@ -53292,6 +53657,7 @@
                     "send_broadcasts_minutes",
                     "auto_renew_minutes",
                     "next_period_minutes",
+                    "server_freezes_minutes",
                     "grants_minutes",
                     "migrations_minutes",
                     "meter_usage_minutes",
@@ -53318,6 +53684,7 @@
                     "send_broadcasts_start",
                     "auto_renew_start",
                     "next_period_start",
+                    "server_freezes_start",
                     "grants_start",
                     "migrations_start",
                     "meter_usage_start",
@@ -53413,6 +53780,14 @@
                             }
                         ],
                         "description": "Minutes between two runs of `next_period`, 1 to 10080; 10 by default."
+                    },
+                    "server_freezes_minutes": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WholeNumberInput"
+                            }
+                        ],
+                        "description": "Minutes between two runs of `server_freezes`, 1 to 10080; 1 by default."
                     },
                     "grants_minutes": {
                         "allOf": [
@@ -53589,6 +53964,10 @@
                     "next_period_start": {
                         "type": "string",
                         "description": "\"HH:MM\" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — \"3:5\" is 03:05 —, a bare hour — \"9\" is 09:00 —, and «٫», \".\", \"：\", \",\" or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `next_period`'s runs are counted from (ScheduleStart); 00:00 by default."
+                    },
+                    "server_freezes_start": {
+                        "type": "string",
+                        "description": "\"HH:MM\" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — \"3:5\" is 03:05 —, a bare hour — \"9\" is 09:00 —, and «٫», \".\", \"：\", \",\" or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `server_freezes`'s runs are counted from (ScheduleStart); 00:00 by default."
                     },
                     "grants_start": {
                         "type": "string",
@@ -59836,7 +60215,7 @@
                                 },
                                 "available": {
                                     "type": "boolean",
-                                    "description": "It takes new customers now: switched on, able to deliver what it hands customers (its subscription links, its configs, or a username and password), not blocked by its panel, and not full."
+                                    "description": "It takes new customers now: switched on, able to deliver what it hands customers (its subscription links, its configs, or a username and password), not blocked by its panel, not full, its services not frozen («توقف سرویس‌ها») and its new purchases not closed («بستن خرید»)."
                                 },
                                 "checked_at": {
                                     "type": "string",
@@ -59881,6 +60260,7 @@
                     "name",
                     "label",
                     "status",
+                    "frozen",
                     "is_test",
                     "claimed_at",
                     "plan",
@@ -59896,6 +60276,7 @@
                     "ended_at",
                     "removes_at",
                     "auto_renew",
+                    "renewals_closed",
                     "renewable",
                     "picks_plan",
                     "plan_change",
@@ -59929,6 +60310,29 @@
                     },
                     "status": {
                         "$ref": "#/components/schemas/SubscriptionStatus"
+                    },
+                    "frozen": {
+                        "type": "object",
+                        "nullable": true,
+                        "description": "While `status` is `frozen`: the shop's owner holds every service of its server («توقف سرویس‌ها», an outage for one). It does not work, and loses nothing: its time and traffic stand still (`term.expires_at` moves on with the clock), and it runs again by itself. Say so, with `reason`, in place of its renewal and its extras. Null otherwise.",
+                        "additionalProperties": false,
+                        "required": [
+                            "at",
+                            "reason"
+                        ],
+                        "properties": {
+                            "at": {
+                                "type": "string",
+                                "format": "date-time",
+                                "nullable": true,
+                                "description": "Since when."
+                            },
+                            "reason": {
+                                "type": "string",
+                                "nullable": true,
+                                "description": "Why, in the owner's words; null for none given."
+                            }
+                        }
                     },
                     "is_test": {
                         "type": "boolean",
@@ -60014,7 +60418,7 @@
                         "type": "string",
                         "format": "date-time",
                         "nullable": true,
-                        "description": "When the shop will remove it by itself — from its panel and from the customer's services —, by the shop's rules now; null when it will not. Set only for a service that ended (or a test account never connected) in a shop that removes such services: renewing it or adding to it before then keeps it, and the moment can move when the shop changes its rules. A moment already past: it goes at the shop's next check (every 15 minutes by default). A service switched off by support, or with an order still open (a renewal waiting for its receipt), is not removed. A service the wallet pays as it is used (`metered`) never ends: it is set while its wallet keeps it switched off (`meter.state` `off_for_balance`) in a shop that deletes such services after some days («حذف سرویس خاموش‌شده»), that many days after the wallet switched it off (`meter.off_at`: a switch-off for the agent's traffic counts from when the wallet became the reason) — none while it is `paused` or switched off by support. A top-up that switches it on again keeps it; past, it goes at the shop's next check of those (every 5 minutes by default)."
+                        "description": "When the shop will remove it by itself — from its panel and from the customer's services —, by the shop's rules now; null when it will not. Set only for a service that ended (or a test account never connected) in a shop that removes such services: renewing it or adding to it before then keeps it, and the moment can move when the shop changes its rules. A moment already past: it goes at the shop's next check (every 15 minutes by default). A service switched off by support, with an order still open (a renewal waiting for its receipt), or that cannot be renewed for now (`renewals_closed`), is not removed; an ended test account, which nobody renews, goes at its time all the same. A service the wallet pays as it is used (`metered`) never ends: it is set while its wallet keeps it switched off (`meter.state` `off_for_balance`) in a shop that deletes such services after some days («حذف سرویس خاموش‌شده»), that many days after the wallet switched it off (`meter.off_at`: a switch-off for the agent's traffic counts from when the wallet became the reason) — none while it is `paused` or switched off by support. A top-up that switches it on again keeps it; past, it goes at the shop's next check of those (every 5 minutes by default)."
                     },
                     "auto_renew": {
                         "type": "object",
@@ -60032,7 +60436,7 @@
                             },
                             "offered": {
                                 "type": "boolean",
-                                "description": "The switch can be turned on (`PATCH`): the service is active, has an end date and still has its plan, and the wallet payment method is on and takes the customer's renewal price (within its least and most amount; a service whose renewal it does not take is renewed by hand). It gates turning it on only: a switch that is on can always be turned off, offered or not."
+                                "description": "The switch can be turned on (`PATCH`): the service is active, its server renews services now (`renewals_closed`: one that is on waits until it does again), it has an end date and still has its plan, and the wallet payment method is on and takes the customer's renewal price (within its least and most amount; a service whose renewal it does not take is renewed by hand). It gates turning it on only: a switch that is on can always be turned off, offered or not."
                             },
                             "days_before": {
                                 "type": "integer",
@@ -60040,13 +60444,17 @@
                             }
                         }
                     },
+                    "renewals_closed": {
+                        "type": "boolean",
+                        "description": "It is not renewed now, whatever its plan: the owner closed its server's renewals («بستن تمدید») or froze its services (`frozen`, until this one runs again). `renewable`, `picks_plan`, `plan_change` and `extras.time` are false meanwhile, and «تمدید خودکار» waits: say that renewals are closed for now rather than nothing."
+                    },
                     "renewable": {
                         "type": "boolean",
-                        "description": "The customer can renew it now on its own plan: it is active or ended, its plan still exists and the renewal adds something (in an agent's shop, covered by the agent's traffic) — on a server that sells fixed packages, only while the plan's package there is still sold as the plan's (the renewal buys it again; a package changed or gone on the panel renews nothing). False for a service without a plan, which `picks_plan` covers (on a package server, a plan whose package renews it; never a package built). Whether the shop lets it be renewed yet is `renewal_window`. With `renewable` and `picks_plan` both false but `plan_change` true, its own plan renews it no more and the customer must pick another (`GET …/renewal-plans`)."
+                        "description": "The customer can renew it now on its own plan: its server renews services now (`renewals_closed`), it is active or ended, its plan still exists and the renewal adds something (in an agent's shop, covered by the agent's traffic) — on a server that sells fixed packages, only while the plan's package there is still sold as the plan's (the renewal buys it again; a package changed or gone on the panel renews nothing). False for a service without a plan, which `picks_plan` covers (on a package server, a plan whose package renews it; never a package built). Whether the shop lets it be renewed yet is `renewal_window`. With `renewable` and `picks_plan` both false but `plan_change` true, its own plan renews it no more and the customer must pick another (`GET …/renewal-plans`)."
                     },
                     "picks_plan": {
                         "type": "boolean",
-                        "description": "The customer can renew it now on what they pick: it has no plan and is no test account (added by its link, `claimed_at`, or built), it is active or ended, and a plan on sale is sold on its server or the shop's builder is offered. List the choices with `GET …/renewal-plans` and send the plan picked as `plan_id` to `…/renewal` — that renewal makes it the service's plan, after which `renewable` is what holds —, or a package built as `gb` and `days`, after which it still picks."
+                        "description": "The customer can renew it now on what they pick: its server renews services now (`renewals_closed`), it has no plan and is no test account (added by its link, `claimed_at`, or built), it is active or ended, and a plan on sale is sold on its server or the shop's builder renews it (`custom_services` of `GET …/renewal-plans`). List the choices with `GET …/renewal-plans` and send the plan picked as `plan_id` to `…/renewal` — that renewal makes it the service's plan, after which `renewable` is what holds —, or a package built as `gb` and `days`, after which it still picks."
                     },
                     "plan_change": {
                         "type": "boolean",
@@ -60144,7 +60552,7 @@
                     },
                     "extras": {
                         "type": "object",
-                        "description": "Whether extra traffic, extra time and extra devices («کاربر اضافه») can be bought for it now (`GET …/extras` gives the amounts and prices). All need the shop to sell them (at its prices or the plan's) and the service to be active or ended (not switched off by support, nor gone from its panel) and not a free test account. Traffic needs a quota and time not run out (a service whose traffic ran out runs again with it). Time needs a term and traffic not run out (a service whose time ran out starts again from its next connection). Devices need a device limit (an unlimited one takes none), neither time nor traffic run out (a renewal then would replace the period they are for at once), and a server whose panel enforces the limit. On a server that sells fixed packages traffic and devices are never sold, and time only where its panel adds days. In an agent's shop, traffic also needs the agent's bot to have traffic left to sell.",
+                        "description": "Whether extra traffic, extra time and extra devices («کاربر اضافه») can be bought for it now (`GET …/extras` gives the amounts and prices). All need the shop to sell them (at its prices or the plan's) and the service to be active or ended (not switched off by support, frozen with its server, nor gone from its panel) and not a free test account. Traffic needs a quota and time not run out (a service whose traffic ran out runs again with it). Time needs a term and traffic not run out (a service whose time ran out starts again from its next connection), and is not sold while its server's renewals are closed (`renewals_closed`). Devices need a device limit (an unlimited one takes none), neither time nor traffic run out (a renewal then would replace the period they are for at once), and a server whose panel enforces the limit. On a server that sells fixed packages traffic and devices are never sold, and time only where its panel adds days. In an agent's shop, traffic also needs the agent's bot to have traffic left to sell.",
                         "additionalProperties": false,
                         "required": [
                             "traffic",
@@ -60165,7 +60573,7 @@
                     },
                     "link_rotation": {
                         "type": "boolean",
-                        "description": "Its link can be changed now (`POST …/rotate-link`): it is active and its server can rotate links (and, `metered`, it is not switched off for the wallet)."
+                        "description": "Its link can be changed now (`POST …/rotate-link`): it is active, not frozen with its server, and its server can rotate links (and, `metered`, it is not switched off for the wallet)."
                     },
                     "next_period": {
                         "allOf": [
@@ -60285,9 +60693,10 @@
                             "running",
                             "off_for_balance",
                             "paused",
-                            "disabled"
+                            "disabled",
+                            "frozen"
                         ],
-                        "description": "`running` («روشن») — on, the wallet paying for it; `off_for_balance` («خاموش به‌خاطر موجودی») — switched off on its panel as the wallet pays for it no more: a top-up of at least `resume_amount` switches it on again within a minute or so; `paused` («موقتا خاموش») — switched off while the wallet would pay for it: in an agent's shop out of the agent's traffic, or just topped up — it is switched on again by itself, nothing for the customer to do (no top-up helps); `disabled` («غیرفعال») — switched off by support (`status` `disabled`), whatever the wallet. `status` says first whether the service is still on its panel at all."
+                        "description": "`running` («روشن») — on, the wallet paying for it; `off_for_balance` («خاموش به‌خاطر موجودی») — switched off on its panel as the wallet pays for it no more: a top-up of at least `resume_amount` switches it on again within a minute or so; `paused` («موقتا خاموش») — switched off while the wallet would pay for it: in an agent's shop out of the agent's traffic, or just topped up — it is switched on again by itself, nothing for the customer to do (no top-up helps); `disabled` («غیرفعال») — switched off by support (`status` `disabled`), whatever the wallet; `frozen` («متوقف‌شده») — held with its server's services (`status` `frozen`): it comes on by itself once they run again, nothing for the customer to do — unless the wallet keeps it off too (`resume_amount` set): then it stays off until a top-up, which is worth offering meanwhile. `status` says first whether the service is still on its panel at all."
                     },
                     "used_bytes": {
                         "type": "integer",
@@ -60336,7 +60745,7 @@
                         "type": "string",
                         "format": "date-time",
                         "nullable": true,
-                        "description": "Since when it is switched off for the wallet (`off_for_balance` or `paused`); null while it is not."
+                        "description": "Since when it is switched off for the wallet (`off_for_balance` or `paused`, and kept while it is `disabled` or `frozen`); null while it is not."
                     },
                     "covered_bytes": {
                         "type": "integer",
@@ -60349,7 +60758,7 @@
                     "resume_amount": {
                         "type": "string",
                         "nullable": true,
-                        "description": "While it is `off_for_balance`: the least top-up, in whole Toman, that switches it on again by itself («با شارژ دست‌کم … خودکار روشن می‌شود») — what takes the wallet past where the shop stops it by its least charge; null in every other state."
+                        "description": "While it is `off_for_balance`: the least top-up, in whole Toman, that switches it on again by itself («با شارژ دست‌کم … خودکار روشن می‌شود») — what takes the wallet past where the shop stops it by its least charge. While it is `frozen`, set when the wallet keeps it off too: it comes on once both are put right. Null in every other state."
                     }
                 }
             },
@@ -61451,7 +61860,7 @@
                 }
             },
             "StoreCustomServices": {
-                "description": "«سرویس دلخواه» as a customer meets it: each quantity's tiers, bounds and buttons, the devices and the servers. While nothing is `offered`, each quantity's `tiers` and `options` are empty.",
+                "description": "«سرویس دلخواه» as a customer meets it: each quantity's tiers, bounds and buttons, the devices and the servers. They are for a renewal with a package too (`custom_services` of `GET …/renewal-plans`), so `tiers` and `options` stay while only no server can take a new service now (`offered` false); both are empty while the builder is switched off, or its currency has no usable rate.",
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
@@ -61517,7 +61926,7 @@
                         "items": {
                             "$ref": "#/components/schemas/PriceTier"
                         },
-                        "description": "The smallest `from` first; empty while it is not priced, or nothing is offered."
+                        "description": "The smallest `from` first; empty while it is not priced, or the builder is off."
                     },
                     "min": {
                         "type": "integer"
@@ -61530,7 +61939,7 @@
                         "items": {
                             "type": "integer"
                         },
-                        "description": "The amounts offered as buttons, smallest first, each within the bounds; empty while nothing is offered."
+                        "description": "The amounts offered as buttons, smallest first, each within the bounds; empty while the builder is off."
                     }
                 }
             },
@@ -61729,7 +62138,7 @@
                                 "$ref": "#/components/schemas/WholeNumberInput"
                             }
                         ],
-                        "description": "For a service without a plan, instead of `plan_id` while the builder is offered for it (`custom_services` of `GET …/renewal-plans`): the GB of a package the customer builds, within the bounds of `GET /custom-services`, with `days`. The renewal is priced by the builder's tiers, gives the builder's devices, and leaves the service without a plan. A 422 on `status` while the builder is not offered; on `gb` or `days` as the builder refuses them, or for a service renewed on its own plan; on `plan_id` sent with them."
+                        "description": "For a service without a plan, instead of `plan_id` while the builder renews it (`custom_services` of `GET …/renewal-plans`): the GB of a package the customer builds, within the bounds of `GET /custom-services`, with `days`. The renewal is priced by the builder's tiers, gives the builder's devices, and leaves the service without a plan. A 422 on `status` while the builder renews nothing; on `gb` or `days` as the builder refuses them, or for a service renewed on its own plan; on `plan_id` sent with them."
                     },
                     "days": {
                         "allOf": [
@@ -62792,7 +63201,7 @@
                     },
                     "custom_services": {
                         "type": "boolean",
-                        "description": "Whether the service may be renewed instead with a package the customer builds («🛠 تمدید با سرویس دلخواه»): it has no plan, is no test account, may be renewed now (as `plans`), and the shop's builder is offered (`shop.custom_services` of `GET /`). Then send `gb` and `days` — within the bounds and tiers of `GET /custom-services` — to `…/renewal` in place of `plan_id`."
+                        "description": "Whether the service may be renewed instead with a package the customer builds («🛠 تمدید با سرویس دلخواه»): it has no plan, is no test account, may be renewed now (as `plans`), and the shop's builder is on, priced and has its servers — whether or not one takes a new service now (`shop.custom_services` of `GET /`): a renewal makes none. Then send `gb` and `days` — within the bounds and tiers of `GET /custom-services` — to `…/renewal` in place of `plan_id`."
                     }
                 }
             },
@@ -63191,7 +63600,7 @@
                 }
             },
             "StoreNoticeType": {
-                "description": "The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one held for support, its order open or closed, while the customer was not asking (one their own check held says so in its answer, with no notice): its money reached the gateway and support checks it, or the shop could not confirm it by itself — no answer, a transfer that is no payment's, a merchant code or key changed since —, or the gateway gives the money back, the text saying which and naming the order. None for an order closed before, when no money came and the customer named no transaction, nor for a failed or cancelled payment held only because its code or key changed. Receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; «پرداخت به ازای مصرف»: the wallet covering little more of a metered service's usage, the service switched off for the wallet, on again once topped up, and deleted after the shop's days switched off; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order, the agency ending in a few days, a month nearing its end below the monthly minimum, the bot's selling suspended or resumed, a renewal request approved (with the new end) or rejected. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), wallet credit or a discount code an order came with, given after the order's own message («هدیه همراه خرید»), won the nightly draw («قرعه‌کشی شبانه»), wallet credit or a free service won on the wheel and given later (the shop stopped half-way through the spin), a prize of the wheel or the draw that was being checked is not on their service after all, or one of the wheel's cut short could not be given. Support: a message support wrote by hand («ارسال پیام»).",
+                "description": "The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one held for support, its order open or closed, while the customer was not asking (one their own check held says so in its answer, with no notice): its money reached the gateway and support checks it, or the shop could not confirm it by itself — no answer, a transfer that is no payment's, a merchant code or key changed since —, or the gateway gives the money back, the text saying which and naming the order. None for an order closed before, when no money came and the customer named no transaction, nor for a failed or cancelled payment held only because its code or key changed. Receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, frozen with every service of its server («توقف سرویس‌ها», its time and traffic kept) and running again, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; «پرداخت به ازای مصرف»: the wallet covering little more of a metered service's usage, the service switched off for the wallet, on again once topped up, and deleted after the shop's days switched off; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order, the agency ending in a few days, a month nearing its end below the monthly minimum, the bot's selling suspended or resumed, a renewal request approved (with the new end) or rejected. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), wallet credit or a discount code an order came with, given after the order's own message («هدیه همراه خرید»), won the nightly draw («قرعه‌کشی شبانه»), wallet credit or a free service won on the wheel and given later (the shop stopped half-way through the spin), a prize of the wheel or the draw that was being checked is not on their service after all, or one of the wheel's cut short could not be given. Support: a message support wrote by hand («ارسال پیام»).",
                 "type": "string",
                 "enum": [
                     "payment_settled",
@@ -63206,6 +63615,8 @@
                     "payment_reminder",
                     "service_disabled",
                     "service_enabled",
+                    "service_frozen",
+                    "service_unfrozen",
                     "service_deleted",
                     "service_moved",
                     "service_transferred",

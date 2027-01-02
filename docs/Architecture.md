@@ -301,6 +301,12 @@ and a child to a parent that reaches one.
   its open bytes are drawn in one line (`AgentTraffic`, which `Agency\Services\TrafficPool` implements); a row of the
   file whose client waits there, or is another service's now, comes back `deleted`. `Backups::restore()` refuses to
   remove more of them than `inspect()` said. Either restore starts `meter_off_at` again from now.
+- **Frozen servers** ([freezing](Internals-Services.md#freezing-a-servers-services)): no restore touches a panel, so which
+  servers are frozen stays as it is now, and their services with them (`KeptFreezes`, for either scope). A service on a
+  frozen server keeps its term of now, as an end is read from a panel only of a service that runs. One the file has in
+  force there is frozen since its server is, unless it had ended by then; one the file has switched off by support, or
+  deleted, is so. One the file has frozen on a server that runs now runs, its end read by the next sync. Each frozen one
+  is asked for on its panel again. What the owner closed (`sales_closed_at`, `renewals_closed_at`) is the file's.
 - **A file of an older version** goes through `Core\Database\Upgrades` from its version, after the restore's commit (not
   one with it); one older than `BackupTables::OLDEST_RESTORABLE` is refused — an upgrade that moves data from one column
   to another raises it, since the restore cuts rows to today's columns before the upgrades run. What such a file does

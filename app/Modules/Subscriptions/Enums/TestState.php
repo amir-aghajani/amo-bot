@@ -13,6 +13,8 @@ enum TestState: string
     case Waiting = 'waiting';
     /** In use: its clock runs. */
     case Running = 'running';
+    /** Its server's services are frozen, and it with them: it runs on with what was left of it. */
+    case Frozen = 'frozen';
     /** Switched off by support. */
     case Disabled = 'disabled';
     /** Its time or traffic ran out, or its panel no longer has it; the clean-up removes it in time. */
@@ -27,6 +29,7 @@ enum TestState: string
             self::Making => 'در حال ساخت',
             self::Waiting => 'در انتظار اولین اتصال',
             self::Running => 'فعال',
+            self::Frozen => 'متوقف‌شده',
             self::Disabled => 'غیرفعال',
             self::Ended => 'تمام‌شده',
             self::Removed => 'حذف‌شده',

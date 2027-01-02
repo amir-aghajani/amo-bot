@@ -96,7 +96,7 @@ final class DashboardStats
             'orders' => $counted($orders),
             'new_users' => $counted($users),
             // The services sold: a free test is no service of the shop's.
-            'active_subscriptions' => Subscription::active()->where('is_test', false)->count(),
+            'active_subscriptions' => Subscription::inForce(Subscription::query())->where('is_test', false)->count(),
             'users_total' => User::query()->count(),
         ];
     }

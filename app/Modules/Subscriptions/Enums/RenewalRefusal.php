@@ -16,6 +16,12 @@ enum RenewalRefusal
     /** An agent's shop whose selling is suspended renews nothing (Bot::sells()). */
     case SellingSuspended;
 
+    /** Its server's services are frozen (Server::isFrozen()), or it is itself, still to run again. */
+    case Frozen;
+
+    /** The owner closed its server's renewals (Server::renews()). */
+    case Closed;
+
     /** A service renewed on its own plan was named a package to build. */
     case RenewsOnItsPlan;
 

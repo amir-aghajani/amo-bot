@@ -226,6 +226,7 @@ service's name leads to it on «اشتراک‌ها».
 | «در حال ساخت» | Its panel is being asked for it |
 | «در انتظار اولین اتصال» | Made; its hours start at the customer's first connection |
 | «فعال» | Its clock running — from the first connection, or for a fixed term from the moment it was made |
+| «متوقف‌شده» | Stopped with its server, the time and traffic left kept ([Servers](Servers.md#stopping-its-services)) |
 | «غیرفعال» | Switched off by support |
 | «تمام‌شده» | Its time or traffic ran out, or its panel no longer has it; the clean-up removes it in time |
 | «حذف‌شده» | Removed from its panel and the shop; still counted in the quota |

@@ -248,7 +248,7 @@ final class PlanServersScreen extends BaseScreen
             if (self::soldWhole($server)) {
                 $lines[] = '• ' . Fmt::e(Fmt::name((string) $server['name'])) . ' · کل سرور';
                 if (is_string($server['unsellable_reason'] ?? null)) {
-                    $lines[] = '⚠️ ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این سرور را نمی‌بیند.');
+                    $lines[] = '⚠️ ' . Fmt::e($server['unsellable_reason'] . ' فعلا مشتری این سرور را نمی‌بیند.');
                 }
                 $lines[] = self::SOLD_WHOLE;
                 continue;
@@ -257,7 +257,7 @@ final class PlanServersScreen extends BaseScreen
             $inbounds = array_filter((array) ($server['inbounds'] ?? []), static fn(mixed $inbound): bool => is_array($inbound) && ($all ? self::sellable($inbound) : in_array((int) ($inbound['id'] ?? 0), $entry['inbound_ids'], true)));
             $lines[] = '• ' . Fmt::e(Fmt::name((string) $server['name'])) . ' · ' . ($all ? 'کل سرور · ' . Persian::number(count($inbounds)) . ' اینباند قابل فروش' : Persian::number(count($inbounds)) . ' اینباند انتخاب‌شده');
             if (is_string($server['unsellable_reason'] ?? null)) {
-                $lines[] = '⚠️ ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این سرور را نمی‌بیند.');
+                $lines[] = '⚠️ ' . Fmt::e($server['unsellable_reason'] . ' فعلا مشتری این سرور را نمی‌بیند.');
             } elseif ($inbounds === []) {
                 $lines[] = '⚠️ فعلا اینباند قابل فروشی روی این سرور نیست؛ ' . ($admin->seat->isOwner() ? 'در صفحه سرور اینباندها را برای فروش علامت بزنید.' : 'از ' . self::SETS_UP . ' بخواهید اینباندهایش را برای فروش علامت بزند.');
             }
@@ -282,7 +282,7 @@ final class PlanServersScreen extends BaseScreen
         [$shown, $page] = View::slice($remaining, $page, View::CHOICES_MOST);
         foreach ($shown as $server) {
             if (is_string($server['unsellable_reason'] ?? null)) {
-                $view->line('⚠️ ' . Fmt::e(Fmt::name((string) $server['name'])) . ': ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.'));
+                $view->line('⚠️ ' . Fmt::e(Fmt::name((string) $server['name'])) . ': ' . Fmt::e($server['unsellable_reason'] . ' فعلا مشتری این پلن را روی آن نمی‌بیند.'));
             }
         }
         $view->paged(1, array_map(static fn(array $server): Button => Button::to(
@@ -309,7 +309,7 @@ final class PlanServersScreen extends BaseScreen
     {
         $view = View::make(Icons::SERVERS . ' ' . Fmt::name((string) $server['name']), ...PlanEditScreen::under(Fmt::bare(self::TITLE)));
         if (is_string($server['unsellable_reason'] ?? null)) {
-            $view->line('⚠️ ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.'));
+            $view->line('⚠️ ' . Fmt::e($server['unsellable_reason'] . ' فعلا مشتری این پلن را روی آن نمی‌بیند.'));
         }
         if (self::sellsPackages($server)) {
             return $this->packages($admin, $server, $view, $page);
@@ -471,7 +471,7 @@ final class PlanServersScreen extends BaseScreen
         }
         $title = self::inboundName($package);
         $problem = match (true) {
-            is_string($server['unsellable_reason'] ?? null) => $server['unsellable_reason'] . ' تا درست نشود، مشتری این سرور را نمی‌بیند.',
+            is_string($server['unsellable_reason'] ?? null) => $server['unsellable_reason'] . ' فعلا مشتری این سرور را نمی‌بیند.',
             !(bool) ($package['enabled'] ?? false) => sprintf(ServerSelector::PACKAGE_GONE, $title, $name),
             !(bool) ($package['is_selectable'] ?? false) => sprintf(ServerSelector::PACKAGE_UNSELECTED, $title, $name),
             !self::sameTerms($draft, $package) => sprintf(ServerSelector::PACKAGE_MISMATCH, $title, $name),

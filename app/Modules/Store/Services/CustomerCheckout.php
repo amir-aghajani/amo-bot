@@ -115,6 +115,10 @@ final class CustomerCheckout
     public const NOT_ON_SALE = 'این پلن الان فروخته نمی‌شود.';
     public const NOT_RENEWABLE = 'این سرویس را الان نمی‌شود تمدید کرد؛ به پشتیبانی پیام بدهید.';
 
+    /** A service whose server's services are frozen, and one whose server's renewals are closed. */
+    public const RENEWALS_FROZEN = 'سرویس‌های این سرور فعلا متوقف‌اند؛ وقتی دوباره راه افتادند می‌توانید تمدید کنید.';
+    public const RENEWALS_CLOSED = 'تمدید سرویس‌های این سرور فعلا بسته است؛ بعدا دوباره امتحان کنید یا به پشتیبانی پیام بدهید.';
+
     /** A service without a plan renews on one its customer picks (CustomerRenewal::choices()): none picked, or another. */
     public const PICK_A_PLAN = 'یک پلن برای تمدید این سرویس انتخاب کنید.';
     public const PLAN_NOT_OFFERED = 'این پلن برای تمدید این سرویس در دسترس نیست.';
@@ -900,7 +904,7 @@ final class CustomerCheckout
 
     /**
      * What the `gb` and `days` asked for cost, while the builder is offered (CustomServices::quote()) — `$offered` when
-     * the caller knows it is already (a server of it found).
+     * the caller knows it is already (a server of it found), or that it renews the service they are for.
      *
      * @param array<string, mixed> $input
      * @throws ValidationException 422 on `status` while it is not offered; on `gb` or `days`: no whole number, or out of bounds
@@ -930,11 +934,11 @@ final class CustomerCheckout
     }
 
     /**
-     * What a renewal request renews with: the package `gb` and `days` build (CustomServices::quote(), while the builder is
-     * offered), the plan `plan_id` names, or — neither sent — the service's own plan (null).
+     * What a renewal request renews with: the package `gb` and `days` build (CustomServices::quote(), while the builder
+     * renews), the plan `plan_id` names, or — neither sent — the service's own plan (null).
      *
      * @param array<string, mixed> $input
-     * @throws ValidationException 422 on `status` while the builder is not offered; on `gb` or `days`; on `plan_id` sent
+     * @throws ValidationException 422 on `status` while the builder renews nothing; on `gb` or `days`; on `plan_id` sent
      *                             with them
      */
     private function renewsWith(array $input): int|CustomPrice|null
@@ -947,18 +951,19 @@ final class CustomerCheckout
             throw ValidationException::on('plan_id', self::PLAN_OR_PACKAGE);
         }
 
-        return $this->builtPrice($input);
+        return $this->builtPrice($input, $this->custom->renews());
     }
 
     /**
      * Why the service has no renewal (CustomerRenewal::refusal()) with `$with` (what the request renews with: a plan's id,
-     * a package built, or null for the service's own plan), in the website's words under its field: it may not be renewed
-     * now, or not yet — from when said —, or the builder is offered no more (on `status`); a renewal of it is under way
-     * (RenewalUnderWayException, on `status`); one renewed on its own plan was named another (on `plan_id`) or a package
-     * (on `gb`); one renewed on what its customer picks had nothing picked, or a plan not among its choices (on
-     * `plan_id`); a method the shop does not offer (on `method`). The service's own plan not renewed now for its
-     * currency — its rate not usable (Catalog\Services\SellingCurrencies) — is said so in the customer's words under the
-     * same field (pausedPlan()), as is the builder whose tiers' currency is not (builderOff()).
+     * a package built, or null for the service's own plan), in the website's words under its field: its server's services
+     * are frozen, or its renewals closed, it may not be renewed now, or not yet — from when said —, or the builder is
+     * offered no more (on `status`); a renewal of it is under way (RenewalUnderWayException, on `status`); one renewed on
+     * its own plan was named another (on `plan_id`) or a package (on `gb`); one renewed on what its customer picks had
+     * nothing picked, or a plan not among its choices (on `plan_id`); a method the shop does not offer (on `method`). The
+     * service's own plan not renewed now for its currency — its rate not usable (Catalog\Services\SellingCurrencies) — is
+     * said so in the customer's words under the same field (pausedPlan()), as is the builder whose tiers' currency is not
+     * (builderOff()).
      */
     private function refused(Subscription $subscription, ?RenewalRefusal $refusal, int|CustomPrice|null $with = null): DomainRuleException
     {
@@ -972,6 +977,8 @@ final class CustomerCheckout
         return match ($refusal) {
             RenewalRefusal::MethodNotOffered => ValidationException::on('method', self::METHOD_NOT_OFFERED),
             RenewalRefusal::SellingSuspended => SellingSuspendedException::onStatus(),
+            RenewalRefusal::Frozen => ValidationException::on('status', self::RENEWALS_FROZEN),
+            RenewalRefusal::Closed => ValidationException::on('status', self::RENEWALS_CLOSED),
             RenewalRefusal::RenewsOnItsPlan => ValidationException::on(CustomQuantity::Traffic->field(), self::RENEWS_ON_ITS_PLAN),
             RenewalRefusal::PlanNotOffered => ValidationException::on('plan_id', self::PLAN_NOT_OFFERED),
             RenewalRefusal::NotYet => ValidationException::on('status', sprintf(self::NOT_YET, $this->renewals->window($subscription)->when())),

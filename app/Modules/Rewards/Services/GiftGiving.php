@@ -35,7 +35,8 @@ use Psr\Log\LoggerInterface;
  * Gives what an order's gifts («هدیه همراه خرید») are besides the terms of its own service — wallet credit, a discount
  * code, a free service of a plan — once its delivery is committed: right after it (give(), by OrderRewards), and for
  * what could not be given then by GiveGiftsTask (resume()), further apart each time, until GIVE_UP_DAYS after the
- * delivery: then the gift is void, and the report group hears it. Support may ask for one again (again()).
+ * delivery — a free service whose server is frozen, for as long as it is (awaited()) —: then the gift is void, and the
+ * report group hears it. Support may ask for one again (again()).
  *
  * Each gift is given at most once, whoever is at it: written with the gift's own state in one transaction, under the
  * order's row lock — which a refund takes first too — and then the gift's (claimed()). A free service is an order of its
@@ -125,9 +126,9 @@ final class GiftGiving
 
     /**
      * The current shop's gifts still due, as GiveGiftsTask takes them up, until `$until` (microtime): given now, their
-     * customer told once (told()); given up on when the order was delivered GIVE_UP_DAYS ago; closed when it was
-     * cancelled or refunded meanwhile. One whose order is not delivered yet waits for it. One query says whose turn has
-     * come, however many wait.
+     * customer told once (told()); given up on when the order was delivered GIVE_UP_DAYS ago, unless its server is frozen
+     * (awaited()); closed when it was cancelled or refunded meanwhile. One whose order is not delivered yet waits for it.
+     * One query says whose turn has come, however many wait.
      */
     public function resume(float $until): void
     {
@@ -272,7 +273,8 @@ final class GiftGiving
 
     /**
      * The gifts due of a delivered order, each given or left due for the next try — on a task's run (`$resuming`) only
-     * those whose turn has come (ripe()), and given up on past GIVE_UP_DAYS.
+     * those whose turn has come (ripe()), and given up on past GIVE_UP_DAYS, but for one that waits for a frozen server
+     * (awaited()).
      *
      * @return list<OrderGift> Those given by this call
      */
@@ -292,7 +294,7 @@ final class GiftGiving
                     }
                     if ($this->tryOne($gift, $order)) {
                         $given[] = $gift;
-                    } elseif ($resuming && self::overdue($order)) {
+                    } elseif ($resuming && self::overdue($order) && !$this->awaited($gift)) {
                         $this->giveUp($gift, $order);
                     }
                 }
@@ -437,7 +439,7 @@ final class GiftGiving
 
             return null;
         }
-        $server = $this->rewards()->serverFor($plan);
+        $server = $this->rewards()->serverFor($plan, promised: true);
 
         return $this->db->transaction(function () use ($gift, $order, $plan, $server): ?Order {
             $held = self::claimed($gift, $order);
@@ -533,6 +535,14 @@ final class GiftGiving
     private static function overdue(Order $order): bool
     {
         return self::deliveredAt($order)->lte(now()->subDays(self::GIVE_UP_DAYS));
+    }
+
+    /** Whether the gift is a free service a frozen server of its plan gives once it runs again (Rewards::awaited()). */
+    private function awaited(OrderGift $gift): bool
+    {
+        $plan = $gift->kind === GiftKind::Service ? $gift->plan()->first() : null;
+
+        return $plan !== null && $this->rewards()->awaited($plan);
     }
 
     private static function deliveredAt(Order $order): Carbon

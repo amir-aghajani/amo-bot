@@ -137,8 +137,8 @@ What the shop did over a range and what waits on someone, read again every minut
 - **The figures** — «درآمد»: the money that came in — card payments and the like, by when they were paid; a purchase
   from the wallet is not counted again (its money was counted when the wallet was charged), and a refunded wallet
   top-up is not counted at all. «سفارش‌ها»: every order placed, of any kind and in any state — unpaid and cancelled ones
-  too, so it is not sales. «کاربران جدید»: customers who joined. «اشتراک‌های فعال»: services running now, free tests
-  aside, with how many end within three days. Each of the first three shows its change against the period before
+  too, so it is not sales. «کاربران جدید»: customers who joined. «اشتراک‌های فعال»: services running now or stopped with
+  their server, free tests aside, with how many end within three days. Each of the first three shows its change against the period before
   («دوره قبل رقمی برای مقایسه نداشت» when there was nothing then).
 - **The chart** — revenue, orders or newcomers a day; hover over a day, or focus the chart and use the arrow keys, to
   read it.

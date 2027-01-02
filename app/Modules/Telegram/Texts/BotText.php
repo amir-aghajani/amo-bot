@@ -334,6 +334,10 @@ enum BotText: string
     case ServiceStatusExpired = 'service_status_expired';
     case ServiceStatusDepleted = 'service_status_depleted';
     case ServiceStatusDeleted = 'service_status_deleted';
+    // Frozen with its server («توقف سرویس‌ها»)
+    case ServiceStatusFrozen = 'service_status_frozen';
+    case ServiceFrozenHint = 'service_frozen_hint';
+    case ServiceFrozenUnpaidHint = 'service_frozen_unpaid_hint';
     // «پرداخت به ازای مصرف»: a metered service's screen, its states, its traffic in every text about it, its own delete
     case ServiceUsageDetails = 'service_usage_details';
     case ServiceUsageOffHint = 'service_usage_off_hint';
@@ -409,6 +413,8 @@ enum BotText: string
     case ServiceDisabledBySupport = 'service_disabled_by_support';
     case ServiceEnabledBySupport = 'service_enabled_by_support';
     case ServiceEnabledStillOff = 'service_enabled_still_off';
+    case ServiceFrozen = 'service_frozen';
+    case ServiceUnfrozen = 'service_unfrozen';
     case ServiceMoved = 'service_moved';
     case ServiceMovedConfigs = 'service_moved_configs';
     case ServiceMovedCredentials = 'service_moved_credentials';
@@ -440,6 +446,8 @@ enum BotText: string
     case RenewUnavailable = 'renew_unavailable';
     case RenewNotYet = 'renew_not_yet';
     case RenewUnderWay = 'renew_under_way';
+    case RenewFrozen = 'renew_frozen';
+    case RenewClosed = 'renew_closed';
     // «پرداخت به ازای مصرف»: a metered service is never renewed, nor renews itself
     case UsageRenewRefused = 'usage_renew_refused';
     case UsageAutoRenewRefused = 'usage_auto_renew_refused';
@@ -491,6 +499,8 @@ enum BotText: string
     // «یادآوری»
     case ExpiryReminder = 'expiry_reminder';
     case TrafficReminder = 'traffic_reminder';
+    case ExpiryReminderClosed = 'expiry_reminder_closed';
+    case TrafficReminderClosed = 'traffic_reminder_closed';
     case ReminderAutoRenewHint = 'reminder_auto_renew_hint';
     case ReminderOpenService = 'reminder_open_service';
 

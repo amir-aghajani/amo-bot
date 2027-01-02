@@ -600,6 +600,12 @@ final class ServiceCard
         return $this->prices->messages()->format($this->meter()->resumeNeed($subscription));
     }
 
+    /** Whether a top-up is what the metered service waits for to come on: now, or once its frozen server runs again. */
+    public function offForWallet(Subscription $subscription): bool
+    {
+        return Money::isPositive($this->meter()->resumeNeed($subscription));
+    }
+
     /** What chats are owed (OwedMessages), resolved when needed: it sends its services through this card. */
     private function owed(): OwedMessages
     {
@@ -740,6 +746,24 @@ final class ServiceCard
         }
 
         return $this->texts->part(BotText::RenewPlanChange, ['plan_was' => PremiumText::plan($was), 'plan' => PremiumText::plan($renewal->plan)]);
+    }
+
+    /**
+     * That the service is frozen with its server and loses nothing meanwhile, with the owner's reason — or, one its
+     * customer's wallet keeps off too (offForWallet()), that it comes on afterwards once that wallet is topped up —; ''
+     * for any other. For its screen and the notice of one handed over.
+     */
+    public function frozen(Subscription $subscription): Html|string
+    {
+        if (!$subscription->isFrozen()) {
+            return '';
+        }
+        $reason = trim((string) $subscription->server->freeze_reason);
+        $note = ['note' => $reason === '' ? '' : $this->texts->part(BotText::AdminNote, ['comment' => $reason])];
+
+        return $this->offForWallet($subscription)
+            ? $this->texts->part(BotText::ServiceFrozenUnpaidHint, ['need' => $this->resumeNeed($subscription)] + $note)
+            : $this->texts->part(BotText::ServiceFrozenHint, $note);
     }
 
     /**

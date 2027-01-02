@@ -197,7 +197,7 @@ final class PlanScreen extends BaseScreen
             $name = Fmt::e(Fmt::name((string) ($entry['server']['name'] ?? '')));
             $inbounds = count(Json::part($entry, 'inbounds'));
             $view->line(is_string($entry['unsellable_reason'] ?? null)
-                ? '⚠️ ' . $name . ': ' . Fmt::e($entry['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی «' . $entry['server']['name'] . '» نمی‌بیند.')
+                ? '⚠️ ' . $name . ': ' . Fmt::e($entry['unsellable_reason'] . ' فعلا مشتری این پلن را روی «' . $entry['server']['name'] . '» نمی‌بیند.')
                 : '• ' . $name . ' · ' . match (true) {
                     (bool) ($entry['sold_whole'] ?? false) => 'کل سرور',
                     // A package server's entry is its one package: by its title.

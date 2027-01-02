@@ -36,7 +36,7 @@ final class TestsScreen extends ListScreen
     public const TITLE = Icons::TESTS . ' اکانت تست';
 
     /** Each state's mark in its row's chip. */
-    private const MARKS = ['making' => '⏳', 'waiting' => '🕓', 'running' => '🟢', 'disabled' => '⏸', 'ended' => '⌛️', 'removed' => '🗑'];
+    private const MARKS = ['making' => '⏳', 'waiting' => '🕓', 'running' => '🟢', 'frozen' => '❄️', 'disabled' => '⏸', 'ended' => '⌛️', 'removed' => '🗑'];
 
     /** The customer the list is narrowed to (0: every one), read from the chat's state with each showing. */
     private int $user = 0;

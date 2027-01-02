@@ -1817,7 +1817,7 @@ All the shop's services: sold, renewed or given, the free test accounts, and tho
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
-| `status` | query | string | no | The status tab: a SubscriptionStatus, or `expiring` (active services ending within `meta.expiring_days`, free test accounts aside). Empty for all |
+| `status` | query | string | no | The status tab: a SubscriptionStatus, `expiring` (active services ending within `meta.expiring_days`, free test accounts aside), or `current` (those their customers have now: active or frozen). Empty for all |
 | `kind` | query | [SubscriptionKind](API-Schemas.md#subscriptionkind) | no | Only the services of this kind. Empty for all |
 | `server` | query | integer | no | A server's id: only the services on it |
 | `user` | query | integer | no | A customer's id: only their rows (their page links here) |
@@ -5937,6 +5937,12 @@ Operations only the owner's panel has.
 | [`PATCH /api/admin/servers/{id}/inbounds/{inbound}`](#patch-apiadminserversidinboundsinbound) | Switch whether an inbound is sold |
 | [`GET /api/admin/servers/{id}/test-account`](#get-apiadminserversidtest-account) | A server's free test accounts («اکانت تست») |
 | [`PUT /api/admin/servers/{id}/test-account`](#put-apiadminserversidtest-account) | Save a server's test terms |
+| [`PATCH /api/admin/servers/{id}/closed`](#patch-apiadminserversidclosed) | Close or open a server's new purchases («بستن خرید») and its renewals («بستن تمدید»), in every shop |
+| [`GET /api/admin/servers/{id}/freeze`](#get-apiadminserversidfreeze) | Whether a server's services are frozen («توقف سرویس‌ها»), and how far the work on its panel is |
+| [`POST /api/admin/servers/{id}/freeze`](#post-apiadminserversidfreeze) | Freeze a server's services, every shop's |
+| [`PATCH /api/admin/servers/{id}/freeze`](#patch-apiadminserversidfreeze) | What the customers of a frozen server are told |
+| [`POST /api/admin/servers/{id}/freeze/run`](#post-apiadminserversidfreezerun) | Work on a freeze, or on the way back from one, for a few seconds |
+| [`POST /api/admin/servers/{id}/unfreeze`](#post-apiadminserversidunfreeze) | Let a server's services run again, each with the time and traffic it had |
 | [`GET /api/admin/servers/{id}/grants`](#get-apiadminserversidgrants) | A server's latest grants |
 | [`POST /api/admin/servers/{id}/grants`](#post-apiadminserversidgrants) | Give days and traffic to the services on a server |
 | [`POST /api/admin/servers/{id}/grants/{grant}/run`](#post-apiadminserversidgrantsgrantrun) | Apply a grant to the next few services |
@@ -8527,6 +8533,133 @@ A server's test terms, saved whole. Every refusal is returned at once, under its
 | `200` | Saved | [ServerTestAccountResponse](#servertestaccountresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
+### PATCH /api/admin/servers/{id}/closed
+
+Close or open a server's new purchases («بستن خرید») and its renewals («بستن تمدید»), in every shop. What is not sent stays.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Body**, as JSON:
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `sales_closed` | boolean | no | Whether its new purchases are closed («بستن خرید»). |
+| `renewals_closed` | boolean | no | Whether its renewals are closed («بستن تمدید»). |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Changed | [ServerResponse](#serverresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### GET /api/admin/servers/{id}/freeze
+
+Whether a server's services are frozen («توقف سرویس‌ها»), and how far the work on its panel is.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | OK | [ServerFreezeResponse](#serverfreezeresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/admin/servers/{id}/freeze
+
+Freeze a server's services, every shop's: their time and traffic stand still until they run again.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Body**, as JSON:
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `reason` | string | no | Why, for its customers to read: in the message, and on their service while it is frozen; at most 300 characters. |
+| `notify` | boolean | no | «خبر به مشتری‌ها»: whether its customers are told that their service is frozen — once each, and those told are told again once it runs —; true when left out of a freeze. Switched on later, those not told yet are. |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Frozen | [ServerFreezeStateResponse](#serverfreezestateresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### PATCH /api/admin/servers/{id}/freeze
+
+What the customers of a frozen server are told. What is not sent stays; a 422 on `status` once its services run again.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Body**, as JSON:
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `reason` | string | no | Why, for its customers to read: in the message, and on their service while it is frozen; at most 300 characters. |
+| `notify` | boolean | no | «خبر به مشتری‌ها»: whether its customers are told that their service is frozen — once each, and those told are told again once it runs —; true when left out of a freeze. Switched on later, those not told yet are. |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Changed | [ServerFreezeResponse](#serverfreezeresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/admin/servers/{id}/freeze/run
+
+Work on a freeze, or on the way back from one, for a few seconds: services switched off on the panel, or on again, then their customers told. Ask again while `working`.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Body:** none.
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Worked | [ServerFreezeResponse](#serverfreezeresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/admin/servers/{id}/unfreeze
+
+Let a server's services run again, each with the time and traffic it had. One stays `frozen`, losing nothing, until its panel switches it on.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Body:** none.
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Started again | [ServerFreezeStateResponse](#serverfreezestateresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
 ### GET /api/admin/servers/{id}/grants
 
 A server's latest grants. Also how many services a new grant would reach.
@@ -8963,6 +9096,7 @@ Every task's fields, saved whole (a missing one is refused), each by its Schedul
 | `send_broadcasts_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `send_broadcasts`, 1 to 10080; 1 by default. |
 | `auto_renew_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `auto_renew`, 1 to 10080; 30 by default. |
 | `next_period_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `next_period`, 1 to 10080; 10 by default. |
+| `server_freezes_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `server_freezes`, 1 to 10080; 1 by default. |
 | `grants_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `grants`, 1 to 10080; 1 by default. |
 | `migrations_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `migrations`, 1 to 10080; 1 by default. |
 | `meter_usage_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `meter_usage`, 1 to 10080; 1 by default. |
@@ -8989,6 +9123,7 @@ Every task's fields, saved whole (a missing one is refused), each by its Schedul
 | `send_broadcasts_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `send_broadcasts`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `auto_renew_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `auto_renew`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `next_period_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `next_period`'s runs are counted from (ScheduleStart); 00:00 by default. |
+| `server_freezes_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `server_freezes`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `grants_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `grants`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `migrations_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `migrations`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `meter_usage_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `meter_usage`'s runs are counted from (ScheduleStart); 00:00 by default. |
@@ -13780,6 +13915,35 @@ The panel connectors a server can use, in order. Each has its description and re
 |---|---|---|---|
 | `drivers` | list of [DriverDescription](#driverdescription) | yes |  |
 
+### ServerFreeze
+
+A server's freeze («توقف سرویس‌ها»), or what is left of one: once let run again, its services still `frozen` are the ones its panel has not switched on yet.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `frozen_at` | string (date-time) or null | yes | Since when; null while its services run, or are let run again. |
+| `reason` | string or null | yes | As its customers read it; the latest one, kept once its services run again. |
+| `notify` | boolean | yes |  |
+| `refusal` | string or null | yes | Why its services cannot be frozen: its panel does not switch a client off and on with its traffic kept, sells fixed packages, or its connector is not in this installation. Null when they can. New purchases and renewals can be closed all the same. |
+| `services` | integer | yes | How many of its services are `frozen`, every shop's. |
+| `off` | integer | yes | How many of those its panel has switched off. |
+| `working` | boolean | yes | Whether there is work to ask for now (`POST …/freeze/run`). False while nothing is left, its panel is out of reach, or the services it refused wait to be tried again (ten minutes): the scheduler carries on. |
+| `waiting_reason` | string or null | yes | Why its panel is not asked now: it does not answer, or its connector is missing. |
+| `last_failure` | string or null | yes | The last service its panel refused to switch, and why, while any is left. |
+
+### ServerFreezeResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `freeze` | [ServerFreeze](#serverfreeze) | yes |  |
+
+### ServerFreezeStateResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `server` | [ServerRow](#serverrow) | yes |  |
+| `freeze` | [ServerFreeze](#serverfreeze) | yes |  |
+
 ### ServerGrantResponse
 
 | Field | Type | Required | What it is |
@@ -13972,6 +14136,9 @@ A server's «انتقال سرویس‌ها» card: its latest moves (from it), 
 | `base_url` | string | yes |  |
 | `form` | [DriverValues](#drivervalues) or null | yes | The server's stored form values, with the fields its connector lists (ServerDriversResponse): how the shop signs in to the panel (`auth_mode`, and each secret as a SecretState that says whether one is stored, never the secret), the connection options, and the server's own fields. Null when this installation does not have its connector. |
 | `is_active` | boolean | yes |  |
+| `sales_closed_at` | string (date-time) or null | yes | Since when its new purchases are closed («بستن خرید», `PATCH …/closed`); null while they are open. |
+| `renewals_closed_at` | string (date-time) or null | yes | Since when its renewals are closed («بستن تمدید», `PATCH …/closed`); null while they are open. While its services are frozen (`frozen_at`) none is renewed either. |
+| `frozen_at` | string (date-time) or null | yes | Since when its services are frozen («توقف سرویس‌ها», `GET …/freeze` says how far that is); null while they run. |
 | `capacity` | integer or null | yes |  |
 | `sort` | integer | yes |  |
 | `notes` | string or null | yes |  |
@@ -13989,8 +14156,9 @@ A server's «انتقال سرویس‌ها» card: its latest moves (from it), 
 | `capabilities.add_days` | boolean: `true` | no |  |
 | `capabilities.no_quota` | boolean: `true` | no |  |
 | `capabilities.credentials` | boolean: `true` | no |  |
-| `unsellable_reason` | string or null | yes | Why nothing can be sold on or moved to the server now (switched off, no subscription links for a server delivering them, configs or a username and password on a connector that gives none, its account on a package panel blocked for an unpaid invoice, full, connector missing…); null when it can. |
-| `unsellable_code` | string: `no_connector`, `connector`, `switched_off`, `unchecked`, `no_links`, `no_configs`, `no_credentials`, `blocked`, `full`, `null` or null | yes | What `unsellable_reason` says, to tell the reasons apart by: its connector is not in this installation; its connector's own word (a «پنل سفارشی» without a full test run); switched off; never checked; no subscription links, configs or username and password though it hands them over; the shop's account on its panel blocked; full. Null when it can take a client. Unknown values may be added. |
+| `unsellable_reason` | string or null | yes | Why nothing new is sold on the server now (switched off, no subscription links for a server delivering them, configs or a username and password on a connector that gives none, its account on a package panel blocked for an unpaid invoice, full, connector missing, its services frozen, its new purchases closed…); null while it sells. Whether services can be moved to it is `move_refusal`. |
+| `unsellable_code` | string: `no_connector`, `connector`, `switched_off`, `unchecked`, `no_links`, `no_configs`, `no_credentials`, `blocked`, `full`, `frozen`, `sales_closed`, `null` or null | yes | What `unsellable_reason` says, to tell the reasons apart by: its connector is not in this installation; its connector's own word (a «پنل سفارشی» without a full test run); switched off; never checked; no subscription links, configs or username and password though it hands them over; the shop's account on its panel blocked; full; its services frozen; its new purchases closed by the owner. Null while it sells. Unknown values may be added. |
+| `move_refusal` | string or null | yes | Why no service can be moved to it now: what `unsellable_reason` says, but for new purchases the owner closed, which keep no move away. Null when one can (a server selling packages takes none all the same: `packages` among its `capabilities`). |
 | `recipe_passed` | boolean | yes | A «پنل سفارشی» server a pass of a full test run sells: one kept with it (`recipe_pass`) for the recipe, address and delivery it holds now. False otherwise — on every other server too. |
 | `sold_untried` | object or null | yes | A «پنل سفارشی» server its owner chose to sell without a full test run («بدون آزمایش کامل بفروش», `sell_untried` on a save), while that is what lets it sell: kept for the recipe, address and delivery it was chosen with (a change of any drops it), and a pass of a full test run saved since takes its place. Null otherwise — on every other server too. |
 | `sold_untried.at` | string (date-time) | yes | When it was chosen (by the owner: who chose it is kept, not shown). |
@@ -14183,9 +14351,9 @@ A free test account («اکانت تست») the shop gave, with the terms it got
 
 ### TestAccountState
 
-Where a free test account stands: `making` (its panel is still being asked), `waiting` (its hours start at the first connection), `running`, `disabled` (switched off by support), `ended` (its time or traffic ran out, or its panel no longer has it), `removed` (deleted from its panel and the shop; it still counts in the customer's quota).
+Where a free test account stands: `making` (its panel is still being asked), `waiting` (its hours start at the first connection), `running`, `frozen` (held with its server's services, its time and traffic standing still), `disabled` (switched off by support), `ended` (its time or traffic ran out, or its panel no longer has it), `removed` (deleted from its panel and the shop; it still counts in the customer's quota).
 
-String: `making`, `waiting`, `running`, `disabled`, `ended`, `removed`.
+String: `making`, `waiting`, `running`, `frozen`, `disabled`, `ended`, `removed`.
 
 ### TestAccountsResponse
 

@@ -43,7 +43,7 @@ final class TestScreen extends BaseScreen
 
         $view = View::make(Icons::TESTS . ' اکانت تست ' . Fmt::id((int) ($test['id'] ?? 0)), ...CatalogFmt::under(Fmt::bare(TestsScreen::TITLE)))
             ->card([
-                'وضعیت' => Fmt::e(TestsScreen::states()[$state] ?? $state) . ($state === 'running' && $expires !== null ? ' · ' . self::left($expires) : ''),
+                'وضعیت' => Fmt::e(TestsScreen::states()[$state] ?? $state) . (in_array($state, ['running', 'frozen'], true) && $expires !== null ? ' · ' . self::left($expires) : ''),
                 'مشتری' => Fmt::e((string) ($customer['name'] ?? '')) . (is_string($customer['username'] ?? null) ? ' · ' . Fmt::ltr('@' . $customer['username']) : ''),
                 'شناسه تلگرام' => isset($customer['telegram_id']) ? Fmt::code((string) $customer['telegram_id']) : null,
                 'سرور' => is_array($test['server'] ?? null) ? Fmt::e(Fmt::name((string) ($test['server']['name'] ?? ''))) : 'سرور حذف شده',

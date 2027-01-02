@@ -107,8 +107,8 @@ export function MigrationForm({ server, invalidates, onCancel, onStarted }: Migr
                 <SelectItem
                   key={other.id}
                   value={String(other.id)}
-                  disabled={other.unsellable_reason !== null}
-                  hint={other.unsellable_reason ?? `${formatNumber(other.counts.active_subscriptions)} سرویس فعال${other.capacity !== null ? ` از ظرفیت ${formatNumber(other.capacity)}` : ''}`}
+                  disabled={other.move_refusal !== null}
+                  hint={other.move_refusal ?? `${formatNumber(other.counts.active_subscriptions)} سرویس فعال${other.capacity !== null ? ` از ظرفیت ${formatNumber(other.capacity)}` : ''}`}
                 >
                   {other.name}
                 </SelectItem>

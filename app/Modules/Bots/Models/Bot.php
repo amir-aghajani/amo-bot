@@ -13,7 +13,6 @@ use App\Modules\Bots\Enums\SellingSuspension;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
-use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Messages;
 use App\Modules\Users\Models\User;
@@ -313,7 +312,7 @@ class Bot extends Model
         return [
             'customers',
             'orders as sold_count' => self::sales(...),
-            'subscriptions as active_count' => static fn(Builder $services) => $services->where('status', SubscriptionStatus::Active->value),
+            'subscriptions as active_count' => static fn(Builder $services) => Subscription::inForce($services),
         ];
     }
 

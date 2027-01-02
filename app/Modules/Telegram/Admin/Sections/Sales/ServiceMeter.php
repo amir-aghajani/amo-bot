@@ -22,6 +22,9 @@ final class ServiceMeter
     public const TITLE = '📊 پرداخت به ازای مصرف';
     public const SHORT = 'مصرفی';
 
+    /** Of one frozen with its server and off for the wallet too: what it waits for besides its server. */
+    public const FROZEN_UNPAID = 'بعد از راه افتادن سرور هم فقط وقتی روشن می‌شود که موجودی کیف پول مشتری (و در فروشگاه نماینده، حجم نمایندگی) برایش کافی باشد';
+
     /** The newest charges the section lists; the rest are a tap away (UsageChargesScreen). */
     public const CHARGES_SHOWN = 5;
 
@@ -104,8 +107,8 @@ final class ServiceMeter
     }
 
     /**
-     * Where the metered service stands (HTML), its one state line: gone or ended in the service's own word, else by the
-     * meter — what switches it on again, since when it is off, and whether its panel took the switch yet.
+     * Where the metered service stands (HTML), its one state line: gone, ended or frozen in the service's own words, else by
+     * the meter — what switches it on again, since when it is off, and whether its panel took the switch yet.
      *
      * @param array<string, mixed> $service
      */
@@ -119,7 +122,8 @@ final class ServiceMeter
         $disabledAt = Json::text($service, 'disabled_at');
 
         return match (true) {
-            !in_array($status, ['active', 'disabled'], true) => Fmt::e(Sales::word(Sales::subscriptionStatuses(), $status)),
+            $status === 'frozen' && self::off($service) => Sales::standing($service) . ' <i>(' . self::FROZEN_UNPAID . ')</i>',
+            !in_array($status, ['active', 'disabled'], true) => Sales::standing($service),
             $state === MeterState::Disabled => Fmt::e(Sales::word(Sales::subscriptionStatuses(), 'disabled')) . ($disabledAt === null ? '' : ' · از ' . Fmt::date($disabledAt, true)) . ' <i>(به دست پشتیبانی؛ شارژ کیف پول روشنش نمی‌کند)</i>',
             $state === MeterState::OffForBalance => Fmt::e(self::chip($state)) . $since . ' <i>(با شارژ کیف پول خودکار روشن می‌شود)</i>',
             $state === MeterState::PoolOut => Fmt::e(self::chip($state)) . $since . ' <i>(کیف پول مشتری هزینه‌اش را می‌دهد؛ با خرید حجم نمایندگی خودکار روشن می‌شود)</i>',

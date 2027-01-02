@@ -25,7 +25,7 @@ final class CustomerServicesScreen extends CustomerRowsScreen
     public const TITLE = Icons::SERVICES . ' سرویس‌ها';
 
     /** The states its chips narrow it to: the shop's service list's, «همه» first. */
-    private const STATES = ['active', 'expired', 'disabled'];
+    private const STATES = ['active', 'frozen', 'expired', 'disabled'];
 
     protected function screen(): string
     {
@@ -72,7 +72,7 @@ final class CustomerServicesScreen extends CustomerRowsScreen
         $plan = Json::text(Json::part($row, 'plan'), 'name');
         $expires = Json::text($row, 'expires_at');
         // Paid for as used: no end — «مصرفی», and «خاموش» while off for the balance.
-        $left = ServiceMeter::mark($row) ?? (($row['status'] ?? null) === 'active' && $expires !== null ? Sales::left($expires) : null);
+        $left = ServiceMeter::mark($row) ?? (Sales::inForce($row) && $expires !== null ? Sales::left($expires) : null);
 
         return $this->open(
             Sales::mark(Sales::subscriptionStatuses(), $row['status'] ?? '') . ' ' . implode(' · ', array_filter([

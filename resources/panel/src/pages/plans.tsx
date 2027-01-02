@@ -376,7 +376,7 @@ function Placement({ plan, problems = false, className }: { plan: PlanRow; probl
     <span className={cn('flex max-w-56 flex-wrap items-center gap-1', className)}>
       {entries.map((entry) =>
         entry.unsellable_reason ? (
-          <InfoBadge key={entry.server.id} variant="warning" info={`${entry.unsellable_reason} تا درست نشود، مشتری این پلن را روی «${entry.server.name}» نمی‌بیند.`}>
+          <InfoBadge key={entry.server.id} variant="warning" info={`${entry.unsellable_reason} فعلا مشتری این پلن را روی «${entry.server.name}» نمی‌بیند.`}>
             {entry.server.name}
           </InfoBadge>
         ) : (

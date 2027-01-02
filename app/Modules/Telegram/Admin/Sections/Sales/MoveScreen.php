@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
 use App\Modules\Subscriptions\Services\SubscriptionActions;
+use App\Modules\Subscriptions\Services\SubscriptionDirectory;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -16,14 +17,14 @@ use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 
 /**
- * «🔀 انتقال چند سرویس» (the panel's selection on the services list and its MoveDialog): the active services — as the
- * services list is narrowed (server, kind, customer) —, each ticked at a tap or a page at once (one on a server selling
- * fixed packages cannot be moved: «🔒», a tap saying why), then a server to move
- * them to (those every ticked service is on already, or that cannot take one now, not offered), asked first. The move
- * goes one request a service, a few a tap so each is seen to go or fail: a previous server that does not answer pauses
- * it on the question whether to carry on without it (the rest on that server following the answer) or cancel; a target
- * that takes no service, and a previous server that answers when it was to be left out, stop it: the next would fail the
- * same way. One the target cannot take for itself alone does not.
+ * «🔀 انتقال چند سرویس» (the panel's selection on the services list and its MoveDialog): the services running, or frozen
+ * with their server — as the services list is narrowed (server, kind, customer) —, each ticked at a tap or a page at once
+ * (one on a server selling fixed packages cannot be moved: «🔒», a tap saying why), then a server to move them to (those
+ * every ticked service is on already, or that cannot take one now, not offered), asked first. The move goes one request a
+ * service, a few a tap so each is seen to go or fail: a previous server that does not answer pauses it on the question
+ * whether to carry on without it (the rest on that server following the answer) or cancel; a target that takes no
+ * service, and a previous server that answers when it was to be left out, stop it: the next would fail the same way. One
+ * the target cannot take for itself alone does not.
  *
  * Actions: `t` (id), `pa` (the page), `pn` (none), `pick` (servers; page), `to` (server: asks), `go` (server, about the
  * services ticked: starts — a move kept, until `end`, shown as it stands), `run` (on), `yes` / `nope` (the question's
@@ -84,7 +85,7 @@ final class MoveScreen extends ListScreen
 
     protected function noun(): string
     {
-        return 'سرویس فعال';
+        return 'سرویس فعال یا متوقف‌شده';
     }
 
     protected function parent(): string
@@ -104,7 +105,7 @@ final class MoveScreen extends ListScreen
 
     protected function fixed(): array
     {
-        return ['status' => 'active'] + $this->narrowing;
+        return ['status' => SubscriptionDirectory::CURRENT] + $this->narrowing;
     }
 
     protected function searchHint(): string
@@ -119,13 +120,13 @@ final class MoveScreen extends ListScreen
 
     protected function empty(): string
     {
-        return 'سرویس فعالی نیست که منتقل شود.';
+        return 'سرویس فعال یا متوقف‌شده‌ای نیست که منتقل شود.';
     }
 
     protected function summary(array $meta): array
     {
         return [
-            '<i>سرویس‌های فعالی را که می‌خواهید به سرور دیگر ببرید انتخاب کنید' . ($this->narrowing === [] ? '.' : '؛ همان‌طور که لیست اشتراک‌ها فیلتر شده.') . '</i>',
+            '<i>سرویس‌هایی را که می‌خواهید به سرور دیگر ببرید انتخاب کنید' . ($this->narrowing === [] ? '.' : '؛ همان‌طور که لیست اشتراک‌ها فیلتر شده.') . '</i>',
             '☑️ ' . Fmt::number(count($this->ticked)) . ' سرویس انتخاب شده',
         ];
     }
@@ -159,7 +160,7 @@ final class MoveScreen extends ListScreen
                     unset($ticked[$id]);
                 } elseif (is_array($rows[$id] ?? null)) {
                     if (!self::movable($rows[$id])) {
-                        // The list is of running services: what keeps one of them is its server.
+                        // The list is of services that may be moved by their state: what keeps one of them is its server.
                         $admin->alert(SubscriptionActions::PACKAGE_MOVE_FROM);
                         break;
                     }

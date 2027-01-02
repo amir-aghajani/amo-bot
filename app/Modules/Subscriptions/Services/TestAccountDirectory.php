@@ -135,6 +135,7 @@ final class TestAccountDirectory
 
         return match (true) {
             $service->status === SubscriptionStatus::Disabled => TestState::Disabled,
+            $service->isFrozen() => TestState::Frozen,
             $service->status !== SubscriptionStatus::Active, $service->expires_at?->lte($now) === true => TestState::Ended,
             $service->expires_at === null => TestState::Waiting,
             default => TestState::Running,
@@ -155,6 +156,7 @@ final class TestAccountDirectory
             TestState::Making => $tests->whereNull('issued_at'),
             TestState::Removed => $tests->whereNotNull('issued_at')->whereNull('subscription_id'),
             TestState::Disabled => $service(static fn(Builder $row) => $row->where('status', SubscriptionStatus::Disabled->value)),
+            TestState::Frozen => $service(static fn(Builder $row) => $row->where('status', SubscriptionStatus::Frozen->value)),
             TestState::Ended => $service(static fn(Builder $row) => Subscription::over($row, $now)),
             TestState::Waiting => $service(static fn(Builder $row) => $row->where('status', $active)->whereNull('expires_at')),
             TestState::Running => $service(static fn(Builder $row) => $row->where('status', $active)->where('expires_at', '>', $now)),

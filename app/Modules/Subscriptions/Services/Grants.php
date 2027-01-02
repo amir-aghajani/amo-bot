@@ -802,14 +802,16 @@ final class Grants
     /**
      * What the service takes of the grant, by the panel's word just read: the days when it has a term, the traffic when
      * it has a quota — each where its server takes it (takes()). Null when the grant is not for it: not running (ended,
-     * or switched off on the panel itself), still waiting for its first connection without the owner's tick, able to
-     * take neither — or its days would end it past the last day the shop keeps (ServiceTerms::daysLeft()).
+     * or switched off on the panel itself — but for one frozen with its server, off there by the freeze), still waiting
+     * for its first connection without the owner's tick, able to take neither — or its days would end it past the last day
+     * the shop keeps (ServiceTerms::daysLeft()).
      *
      * @return array{int, int}|null [days, bytes]
      */
     private function share(Grant $grant, Subscription $subscription, ClientInfo $client): ?array
     {
-        if (!$subscription->isActive() || $subscription->isMetered() || !$client->enabled || ($subscription->awaitsFirstUse() && !$grant->include_unstarted)) {
+        $gives = $subscription->isFrozen() || ($subscription->isActive() && $client->enabled);
+        if (!$gives || $subscription->isMetered() || ($subscription->awaitsFirstUse() && !$grant->include_unstarted)) {
             return null;
         }
         $takes = $this->takes($subscription->server);
@@ -891,15 +893,15 @@ final class Grants
     }
 
     /**
-     * The services a grant is for, every bot's: the active ones that are no free test (a test is removed once it ends,
-     * and days given would make it a service) nor paid by the wallet as they are used (no term nor quota to take it) —
-     * counted in no reach either.
+     * The services a grant is for, every bot's: the active ones — and those frozen with their server, which get it while
+     * they wait — that are no free test (a test is removed once it ends, and days given would make it a service) nor paid
+     * by the wallet as they are used (no term nor quota to take it) — counted in no reach either.
      *
      * @return Builder<Subscription>
      */
     private static function services(): Builder
     {
-        return Subscription::active(Subscription::acrossShops())->where('is_test', false)->where('metered', false);
+        return Subscription::inForce(Subscription::acrossShops())->where('is_test', false)->where('metered', false);
     }
 
     /**

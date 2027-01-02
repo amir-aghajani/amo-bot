@@ -115,6 +115,12 @@ use Psr\Log\LogLevel;
  * —, so a charge made meanwhile (Meter::settle(), which holds nothing) is never written over; a change's write that lost
  * its hold leaves the meter alone, for the next read to go on from. Its client is switched as runs() says wherever a
  * switch is sent; its delete reads it and charges what it used first (lastUsage()).
+ *
+ * A service frozen with its server (ServerFreezes, Subscription::isFrozen()) is switched off here (freeze()) and runs
+ * again with what was left of it (thaw()). In between, its panel goes on counting down to the end it was last sent, so a
+ * read takes its numbers and never its dates (mirrorFrozen()); a change that sends it terms — a renewal or an extra paid
+ * before, a gift, a refund's take-back — works on what is left of it now, leaves its client off, and writes the moment it
+ * is frozen from with them (`frozen_at`: frozenFrom()).
  */
 final class ProvisioningService
 {
@@ -153,6 +159,13 @@ final class ProvisioningService
      */
     private const TOLD_WITHIN = 300;
 
+    /** A panel that says it switched a client, and has it as it was. */
+    private const STAYS_ON = 'the panel took the switch, but the client reads back on';
+    private const STAYS_OFF = 'the panel took the switch, but the client reads back off';
+
+    /** What a frozen service's row is written with as it runs again, its dates with it (values()). */
+    private const THAWED = ['status' => SubscriptionStatus::Active, 'frozen_at' => null, 'frozen_off' => false, 'freeze_tried_at' => null];
+
     /** Names a new client is tried under while its panel has a client by each already (named()). */
     private const NAME_TRIES = 10;
 
@@ -180,7 +193,7 @@ final class ProvisioningService
      */
     private const FEW_TO_LIST = 3;
 
-    /** How many services read just as they were one statement stamps (stamp()). */
+    /** How many services one statement writes to alike (stamp(), syncFrozen()). */
     private const STAMPED = 500;
 
     /**
@@ -307,7 +320,7 @@ final class ProvisioningService
             $user = $order->user;
             ['server' => $server, 'inbounds' => $inbounds] = $plan !== null
                 ? $this->selector->resolve($plan, $order->server_id, paid: true)
-                : $this->selector->builtOn($order->server ?? throw new \LogicException("Built order #{$order->id} has no server."), $given->bytes);
+                : $this->selector->builtOn($order->server ?? throw new \LogicException("Built order #{$order->id} has no server."), $given->bytes, paid: true);
 
             // «پرداخت به ازای مصرف»: metered from the start, its meter from the new client's reading (create()) — made
             // switched off, and why, while its buyer's balance is at the line their shop stops at, or the shop's agent's
@@ -714,8 +727,8 @@ final class ProvisioningService
      * no term nor quota to renew), and a package with a traffic limit on a panel that holds no client to one
      * (ServerSelector::NO_QUOTA_RENEWAL) — there the panel is asked first only for what a try before this one may have
      * left on it, which is recorded whatever could be sold there now. One a rescue took off a panel that may have had it
-     * asks a person first (askFirst()). On a panel that sells packages the package is bought again instead
-     * (renewPackage()).
+     * asks a person first (askFirst()). One frozen with its server gets what was paid for and stays off (frozenFrom()). On a
+     * panel that sells packages the package is bought again instead (renewPackage()).
      *
      * @param \Closure(Subscription, array<int, int>): void $complete
      * @throws NotFoundException when the panel no longer has the client: there is nothing to renew
@@ -753,6 +766,7 @@ final class ProvisioningService
             // Ended as the row knew it before the panel is read: a retry after a half-applied try reads counters reset.
             $over = $subscription->hasEnded();
             $client = $this->readClient($subscription, $lease, queueStays: true);
+            $at = now();
             $kept = $order->sending;
             if ($kept !== null) {
                 if ($this->landKept($order, $subscription, $client, $lease, $kept, $complete)) {
@@ -783,13 +797,13 @@ final class ProvisioningService
                 'used_before_bytes' => $terms->restartsTraffic && $terms->resetCounters ? self::countUsed($base) : null,
             ];
             // What the replaced renewals change besides — but the plan, when this one sets it (auto-renewal follows it).
-            $own = ($order->plan_id !== null ? ['plan_id' => $order->plan_id] : []) + ['status' => SubscriptionStatus::Active, 'disabled_at' => null]
+            $own = ($order->plan_id !== null ? ['plan_id' => $order->plan_id] : []) + (self::frozenFrom($subscription, $at) ?: ['status' => SubscriptionStatus::Active, 'disabled_at' => null])
                 + self::priorUsed($base, $terms, $gives->bytes) + self::revived($base, $terms->restartsTraffic, $over)
                 + ($order->plan_id !== null ? array_diff_key($dropped, ['plan_id' => true, 'auto_renew' => true]) : $dropped);
             // When the limit last went back to a package's, as they leave it — unless this one puts it back now.
             $columns = $terms->columns() + ($ahead->isEmpty() ? [] : ['ip_limit_reset_at' => $base->ip_limit_reset_at]);
-            // Renewed, it runs: its client switched on.
-            $this->sendKept($order, $subscription, $terms, $lease, $own + $columns, $given, enabled: true, complete: $complete, besides: [
+            // Renewed, it runs: its client switched on — but for one frozen, which runs once its server's services do.
+            $this->sendKept($order, $subscription, $terms, $lease, $own + $columns, $given, enabled: !$subscription->isFrozen(), complete: $complete, besides: [
                 'replaces' => $ahead->modelKeys(),
                 'handed' => TakeBacks::handed($handed),
                 'unused' => $unused,
@@ -977,17 +991,17 @@ final class ProvisioningService
 
     /**
      * Whether the panel holds the change the order kept before it was sent (keep()): its terms (hasTerms()), and for a
-     * renewal, which sets the service running, its client on — or off by itself, used up since (usedUp()). Whether an
-     * extra's or a take-back's is on is no part of what is looked for: support may have switched it since, and its terms
-     * alone tell. A renewal's terms there with the client off are not held, nor to be worked out again: leftOff(), which
-     * is asked first.
+     * renewal, which sets the service running, its client on — or off by itself, used up since (usedUp()), or frozen with
+     * its server. Whether an extra's or a take-back's is on is no part of what is looked for: support may have switched it
+     * since, and its terms alone tell. A renewal's terms there with the client off are not held, nor to be worked out
+     * again: leftOff(), which is asked first.
      *
      * @param array<string, mixed> $kept
      */
     private function holds(Subscription $subscription, ClientInfo $client, array $kept): bool
     {
         return $this->hasTerms($subscription, $client, $kept)
-            && (!isset($kept['row']['status']) || $client->enabled || self::usedUp($client, Carbon::now()));
+            && (!isset($kept['row']['status']) || $client->enabled || $subscription->isFrozen() || self::usedUp($client, Carbon::now()));
     }
 
     /**
@@ -1211,7 +1225,7 @@ final class ProvisioningService
     /**
      * Record the change the order kept (keep()) — its panel holds it already — with the panel's answer just read, or just
      * given (sendAgain()), in one transaction, as sendKept() would have: nothing worked out again, the panel not asked.
-     * On a service support switched off since, its mark stays: the terms are the service's, the switch is support's.
+     * On a service support switched off since, or frozen, its state stays (keptRow()).
      *
      * @param array<string, mixed> $kept
      * @param (\Closure(Subscription, array<int, int>): void)|null $complete
@@ -1220,10 +1234,40 @@ final class ProvisioningService
     {
         $observed = now();
         $this->recording(function () use ($order, $subscription, $client, $observed, $lease, $kept, $complete): void {
-            $mark = $subscription->status === SubscriptionStatus::Disabled ? ['status' => true, 'disabled_at' => true] : [];
-            $this->record($subscription, $client, $observed, $lease, array_diff_key(self::restored($kept['row']), $mark));
+            $this->record($subscription, $client, $observed, $lease, self::keptRow($subscription, $kept));
             self::landed($order, $kept, $subscription, $complete);
         }, $subscription, $order);
+    }
+
+    /**
+     * What a change kept before it was sent writes on the service's row, now that it is known to be made. Of a service
+     * support switched off since, its mark stays: the terms are the service's, the switch is support's. Of one frozen, its
+     * freeze does, and its dates are of the moment it is frozen from as the change knew it — or, for a change sent before
+     * that, as the row has it: the panel's end is then the one the service had.
+     *
+     * @param array<string, mixed> $kept
+     * @return array<string, mixed>
+     */
+    private static function keptRow(Subscription $subscription, array $kept): array
+    {
+        $row = self::restored($kept['row']);
+
+        return match (true) {
+            $subscription->isFrozen() => array_diff_key($row, ['status' => true, 'disabled_at' => true]) + ['frozen_at' => $subscription->frozen_at],
+            $subscription->status === SubscriptionStatus::Disabled => array_diff_key($row, ['status' => true, 'disabled_at' => true, 'frozen_at' => true]),
+            default => array_diff_key($row, ['frozen_at' => true]),
+        };
+    }
+
+    /**
+     * What a change that sends a frozen service terms worked out at `$at` writes with them: it is frozen from then on, its
+     * dates those of that moment. Nothing for a service that is not frozen.
+     *
+     * @return array{frozen_at?: Carbon}
+     */
+    private static function frozenFrom(Subscription $subscription, Carbon $at): array
+    {
+        return $subscription->isFrozen() ? ['frozen_at' => $at] : [];
     }
 
     /**
@@ -1459,6 +1503,7 @@ final class ProvisioningService
                 return false;
             }
 
+            $at = now();
             $later = TakeBacks::later($order, $subscription);
             [$terms, $own] = TakeBacks::undone($order, $subscription, $later);
             $handed = TakeBacks::handed($later);
@@ -1476,7 +1521,7 @@ final class ProvisioningService
                 return false;
             }
 
-            $this->sendKept($order, $subscription, $terms, $lease, $own + $terms->columns(), ['taken_back_at' => now()], enabled: self::onAfter($subscription, $client, $terms), besides: ['handed' => $handed]);
+            $this->sendKept($order, $subscription, $terms, $lease, $own + $terms->columns() + self::frozenFrom($subscription, $at), ['taken_back_at' => now()], enabled: self::onAfter($subscription, $client, $terms), besides: ['handed' => $handed]);
             $this->logger->info('Subscription {id} gave back what refunded order {order} gave it', ['id' => $subscription->id, 'order' => $order->id]);
 
             return true;
@@ -1486,10 +1531,14 @@ final class ProvisioningService
     /**
      * Whether the client is switched on once a take-back's `$terms` are sent: as the panel has it — but one the panel
      * switched off by itself as it ran out (used up by its own numbers: usedUp()), not support (status disabled), runs
-     * again when the terms bring it back, past neither its deadline nor its quota (what a reset replaced given back).
+     * again when the terms bring it back, past neither its deadline nor its quota (what a reset replaced given back). A
+     * frozen service's stays off.
      */
     private static function onAfter(Subscription $subscription, ClientInfo $client, ServiceTerms $terms): bool
     {
+        if ($subscription->isFrozen()) {
+            return false;
+        }
         if ($client->enabled || $subscription->status === SubscriptionStatus::Disabled || !self::usedUp($client, Carbon::now())) {
             return $client->enabled;
         }
@@ -1522,7 +1571,7 @@ final class ProvisioningService
      * (ServiceTerms::nextPeriod(), periodOver()). The panel is asked only when it has something to change: a cap, or a
      * limit it keeps (a period queued for its devices alone on a panel without IP limits is the row's alone). A client the
      * panel no longer has, or a service that used everything with its limit unchanged, has nothing to send: the queued
-     * period is just over. One moved on since — days given — waits for its new end.
+     * period is just over. One moved on since — days given — waits for its new end, one frozen since until it runs again.
      *
      * Wherever a try stops, the counters are emptied once: the period is kept before its reset is sent (KeptGifts::
      * keepPeriod()), and a try that finds them emptied (periodEmptied()) sends the terms alone, whatever was used since
@@ -1536,13 +1585,16 @@ final class ProvisioningService
     public function startNextPeriod(Subscription $subscription): void
     {
         $this->holding($subscription, function (Lease $lease) use ($subscription): void {
-            if ($subscription->period_ends_at === null || $subscription->period_ends_at->isFuture()) {
-                return; // started meanwhile, or moved on
+            if ($subscription->isFrozen() || !self::periodEnded($subscription)) {
+                return; // frozen, started, or moved on meanwhile
             }
 
             $limit = $subscription->next_period_ip_limit ?? $subscription->ip_limit;
             $asks = $subscription->next_period_bytes !== null || ($limit !== $subscription->ip_limit && $this->providers->capabilities($subscription->server)->ipLimit);
             $client = $asks ? $this->read($subscription, $lease) : null;
+            if (!self::periodEnded($subscription)) {
+                return; // moved on by this read: its panel has a later end than the row had
+            }
             $over = ServiceTerms::periodOver($subscription);
             $emptied = $client !== null && $this->periodEmptied($subscription, $client);
             // Emptied by a try before this one, what was used since is the new period's: none of it is off the quota queued.
@@ -1565,6 +1617,16 @@ final class ProvisioningService
     }
 
     /**
+     * Whether the period a queued one waits behind is over by now.
+     *
+     * @phpstan-impure It is asked again once the panel was read, which may move that end.
+     */
+    private static function periodEnded(Subscription $subscription): bool
+    {
+        return $subscription->period_ends_at !== null && !$subscription->period_ends_at->isFuture();
+    }
+
+    /**
      * The held service's counters started afresh for a queued period that begins with `$bytes`. The row says so first: a
      * try after one cut short in between would count all of the quota as left, and what was used twice — the shop's own
      * reset taken for one made on the panel (countersDropped()). The period is kept before the reset is sent, and that it
@@ -1577,7 +1639,7 @@ final class ProvisioningService
     {
         $was = $subscription->only(['upload_bytes', 'download_bytes']);
         $used = $subscription->usedBytes();
-        $period = ['ends' => (int) $subscription->period_ends_at?->getTimestamp(), 'used' => $used];
+        $period = ['ends' => (int) self::periodEnd($subscription), 'used' => $used];
         $this->gifts->keepPeriod($subscription, $period);
         $lease->write(['next_period_bytes' => $bytes, 'upload_bytes' => 0, 'download_bytes' => 0]);
         try {
@@ -1603,7 +1665,7 @@ final class ProvisioningService
     {
         $kept = $this->gifts->period($subscription);
 
-        return $kept !== null && $kept->number('ends') === $subscription->period_ends_at?->getTimestamp()
+        return $kept !== null && $kept->number('ends') === self::periodEnd($subscription)
             && ($kept->is('emptied') || $client->usedBytes() === 0 || $client->usedBytes() < $kept->number('used'));
     }
 
@@ -1611,15 +1673,21 @@ final class ProvisioningService
     private function letPeriodGo(Subscription $subscription): void
     {
         $kept = $this->gifts->period($subscription);
-        if ($kept !== null && $kept->number('ends') !== $subscription->period_ends_at?->getTimestamp()) {
+        if ($kept !== null && $kept->number('ends') !== self::periodEnd($subscription)) {
             $this->gifts->forget($kept);
         }
     }
 
+    /** What a queued period is told apart by: when the one before it ended, whatever a freeze moved that on since. */
+    private static function periodEnd(Subscription $subscription): ?int
+    {
+        return $subscription->momentOf($subscription->period_ends_at)?->getTimestamp();
+    }
+
     /**
      * Add days and traffic to a service — its share of a grant, or support's extension — worked out from the row as the
-     * panel last reported it (ServiceTerms::grant()). Its client is switched on, unless support switched the service off
-     * (or its balance: Subscription::runs()).
+     * panel last reported it (ServiceTerms::grant()). Its client is switched on, unless support switched the service off,
+     * it is frozen, or its balance switched it off (Subscription::runs()).
      * On a panel that sells packages the panel adds the days itself (packageDays()) and takes no traffic
      * (UnsupportedOperationException, no panel asked); a lost answer comes as the panel's failure, never sent again — the
      * days may be there (PACKAGE_MAYBE_BOUGHT).
@@ -1710,8 +1778,9 @@ final class ProvisioningService
 
                 return $mine;
             }
+            $at = now();
             $terms = ServiceTerms::grant($subscription, $days, $bytes);
-            $own = self::added($subscription, $terms);
+            $own = self::added($subscription, $terms) + self::frozenFrom($subscription, $at);
             $this->sendingGift($gift, $this->sending($subscription, $terms, $own));
             $this->applyTerms($subscription, $terms, $lease, $own, enabled: $subscription->runs(), gift: $gift, complete: $given);
 
@@ -1734,16 +1803,17 @@ final class ProvisioningService
 
     /**
      * Deliver the extra traffic, time or devices an order bought onto its service (ServiceTerms::extra()), from what
-     * the panel says right now, its client switched on (an ended service runs again). The service must still be able to
-     * take it by the panel's numbers (CustomerExtras::refusal()): switched off by support since, or ended on the other
+     * the panel says right now, its client switched on (an ended service runs again; one frozen with its server stays
+     * off). The service must still be able to
+     * take it by the panel's numbers (CustomerExtras::undeliverable()): switched off by support since, or ended on the other
      * count, the order fails with the reason; handed to another customer since, it gets nothing. `$complete` runs in the
      * transaction that writes the row — with, for days that started a new term, that restart kept on the order. Kept on
      * the order before it is sent, as a renewal is (sendKept()): tried again after its process died, one the panel holds
      * already is recorded as it was, never added twice — once sent again as it was kept, switched on, when the panel left
      * the client off (landKept()); not on a service support switched off since, which is recorded and stays off. One a
      * rescue took off a panel that may have had it asks a person first (askFirst()). On a panel that sells packages only
-     * days reach it (CustomerExtras::refusal() refuses the rest), added by the panel (packageDays()): the row takes what it
-     * answers; a lost answer is never sent again — the order goes to support (PACKAGE_MAYBE_BOUGHT).
+     * days reach it (CustomerExtras::undeliverable() refuses the rest), added by the panel (packageDays()): the row takes
+     * what it answers; a lost answer is never sent again — the order goes to support (PACKAGE_MAYBE_BOUGHT).
      *
      * @param \Closure(Subscription): void $complete
      * @throws NotFoundException when the panel no longer has the client
@@ -1761,12 +1831,13 @@ final class ProvisioningService
             self::askFirst($order, ExtraUnavailableException::class);
             $over = $subscription->hasEnded();
             $client = $this->readClient($subscription, $lease);
+            $at = now();
             $packages = $this->providers->sellsPackages($subscription->server);
             // Added by a try before this one, its record lost: recorded, whatever the service may take now.
             if (!$packages && $order->sending !== null && $this->landKept($order, $subscription, $client, $lease, $order->sending, $complete)) {
                 return $subscription;
             }
-            $problem = $this->extras->refusal($subscription, $kind);
+            $problem = $this->extras->undeliverable($subscription, $kind);
             if ($problem !== null) {
                 throw new ExtraUnavailableException($problem);
             }
@@ -1789,7 +1860,7 @@ final class ProvisioningService
             // period they were charged for (CustomerExtras::deviceDays()): a prorated refund measures them over it.
             $given = ($terms->restartsTerm ? ['given_hours' => $terms->givenHours, 'reset_term' => true] : [])
                 + ($kind === ExtraKind::Devices ? ['delivered_hours' => CustomerExtras::deviceDays($subscription) * ServiceTerms::HOURS_A_DAY] : []);
-            $this->sendKept($order, $subscription, $terms, $lease, self::added($subscription, $terms, $over), $given, enabled: true, complete: $complete);
+            $this->sendKept($order, $subscription, $terms, $lease, self::added($subscription, $terms, $over) + self::frozenFrom($subscription, $at), $given, enabled: !$subscription->isFrozen(), complete: $complete);
             $this->logger->info('Subscription {id} got {extra} from order {order}', ['id' => $subscription->id, 'extra' => $kind->words($kind->quantityOf($order)), 'order' => $order->id]);
 
             return $subscription;
@@ -1866,6 +1937,37 @@ final class ProvisioningService
         }
 
         return $this->readAll($server, $subscriptions, listed: true, quiet: false, until: $until);
+    }
+
+    /**
+     * The services frozen with the server whose clients its panel has on again — it was put back from a backup of its own,
+     * or someone switched them on there — put down to be switched off anew (ServerFreezes). One list of the panel's clients
+     * tells: a client it does not show says nothing, and a panel that lists none (UnsupportedOperationException) is not
+     * asked about each of them every time.
+     *
+     * @throws ProviderException when the panel cannot be asked
+     */
+    public function syncFrozen(Server $server): void
+    {
+        $off = Subscription::acrossShops()->where('server_id', $server->id)->where('status', SubscriptionStatus::Frozen->value)->where('frozen_off', true)->pluck('id', 'remote_name');
+        if (!$server->isFrozen() || $off->isEmpty()) {
+            return;
+        }
+        try {
+            $clients = $this->onPanel($server, static fn(ProviderInterface $panel): array => $panel->listClients());
+        } catch (UnsupportedOperationException) {
+            return;
+        }
+        $now = Carbon::now();
+        $on = array_filter($clients, static fn(ClientInfo $client): bool => $client->enabled && !self::usedUp($client, $now));
+        $again = $off->only(array_map(static fn(ClientInfo $client): string => $client->name, $on));
+        foreach ($again->chunk(self::STAMPED) as $ids) {
+            Subscription::acrossShops()->whereKey($ids->values()->all())->where('frozen_off', true)->toBase()->update(['frozen_off' => false, 'freeze_tried_at' => null]);
+        }
+        if ($again->isNotEmpty()) {
+            $this->logger->warning('{count} services frozen with {server} are on again on its panel: they are switched off anew', ['count' => $again->count(), 'server' => $server->name]);
+        }
+        $this->health->record($server, null);
     }
 
     /**
@@ -2262,9 +2364,10 @@ final class ProvisioningService
      * The columns a service takes with a new owner, whichever way it changes hands — handed on (ServiceTransfers) or
      * added to their account by its link (adopt()): theirs, «تمدید خودکار» off (their wallet is theirs to commit), no name
      * of the last owner's own (`label`), nothing stamped as told (the reminders, the short wallet's notice: they have
-     * heard nothing yet), and since when it is theirs (`owner_since`: a prorated refund counts only their orders made
-     * since — RefundQuotes). Written in the transaction that changes the owner, with its report; relabel() follows the
-     * commit.
+     * heard nothing yet) — but that it is frozen, which the message of the handover says
+     * (CustomerNotifier::serviceReceived()) —, and since when it is theirs (`owner_since`: a prorated refund counts only
+     * their orders made since — RefundQuotes). Written in the transaction that changes the owner, with its report;
+     * relabel() follows the commit.
      *
      * @return array{user_id: int, auto_renew: false, label: null, renewal_notified_at: null, expiry_reminded_at: null, traffic_reminded_at: null, owner_since: Carbon}
      */
@@ -2528,7 +2631,7 @@ final class ProvisioningService
                     return null;
                 }
                 if ($subscription->meter_panel_off !== $off) {
-                    throw new PanelApiException('the panel took the switch, but the client reads back ' . ($off ? 'on' : 'off'), 200, '');
+                    throw new PanelApiException($off ? self::STAYS_ON : self::STAYS_OFF, 200, '');
                 }
                 $this->logger->info('Metered subscription {id} ({name}) was switched {state} on {server}', ['id' => $subscription->id, 'name' => $subscription->remote_name, 'state' => $off ? 'off' : 'on', 'server' => $subscription->server->name]);
 
@@ -2537,6 +2640,113 @@ final class ProvisioningService
         } catch (ServiceBusyException|ModelNotFoundException) {
             return null;
         }
+    }
+
+    /**
+     * Switch the client of a service frozen with its server (ServerFreezes) off on its panel: read first — one off already,
+     * by a try whose answer was lost or its own panel, is left so —, switched, and read back, so the row keeps what it used
+     * up to the switch and that it is off (`frozen_off`). A renewal or an extra the panel took without its record is
+     * recorded first, its client left as it is. Nothing for one that runs again meanwhile, or whose client is gone: the row
+     * is marked deleted.
+     *
+     * @throws ProviderException when its panel fails the switch, or takes it and its client reads back on
+     * @throws ServiceBusyException
+     * @throws ModelNotFoundException when the service is gone
+     */
+    public function freeze(Subscription $subscription): void
+    {
+        $this->holding($subscription, function (Lease $lease) use ($subscription): void {
+            if (!$subscription->isFrozen() || $subscription->frozen_off || !$subscription->server->isFrozen()) {
+                return;
+            }
+            // Off already, or gone: the read wrote it down.
+            if ($this->read($subscription, $lease)?->enabled !== true) {
+                return;
+            }
+            try {
+                $this->switchClient($subscription, $lease, false);
+            } catch (NotFoundException) {
+                $this->apply($subscription, null, now(), $lease);
+
+                return;
+            }
+            if ($this->read($subscription, $lease)?->enabled === true) {
+                throw new PanelApiException(self::STAYS_ON, 200, '');
+            }
+            $this->logger->info('Subscription {id} ({name}) was frozen on {server}', ['id' => $subscription->id, 'name' => $subscription->remote_name, 'server' => $subscription->server->name]);
+        }, runs: false);
+    }
+
+    /**
+     * Run a frozen service again with what was left of it (ServiceTerms::standing()): its end, as far ahead as it was when
+     * it was frozen, sent to its panel with its client switched on, and the row's dates written with the answer. A metered
+     * one has no term, and is switched on unless its balance keeps it off (its days off for that count afresh from now, as
+     * setEnabled() has it). Until its panel has taken it, and its client is on, the service stays frozen, and loses nothing
+     * meanwhile. Nothing for one that is not frozen any more, for one of a server whose services are — frozen again
+     * meanwhile —, or whose client is gone: the row is marked deleted.
+     *
+     * @throws ProviderException when its panel fails it, or takes it and its client reads back off
+     * @throws ServiceBusyException
+     * @throws ModelNotFoundException when the service is gone
+     */
+    public function thaw(Subscription $subscription): void
+    {
+        $this->holding($subscription, function (Lease $lease) use ($subscription): void {
+            if (!$subscription->isFrozen() || $subscription->server->isFrozen() || $this->read($subscription, $lease) === null) {
+                return;
+            }
+            if ($subscription->isMetered()) {
+                $this->thawMetered($subscription, $lease);
+            } else {
+                $this->applyTerms($subscription, ServiceTerms::standing($subscription), $lease, self::thawed($subscription, now()), enabled: true, comesOn: true);
+            }
+            $this->logger->info('Subscription {id} ({name}) runs again on {server}', ['id' => $subscription->id, 'name' => $subscription->remote_name, 'server' => $subscription->server->name]);
+        });
+    }
+
+    /**
+     * thaw() of a held metered service.
+     *
+     * @throws ProviderException|ServiceBusyException
+     */
+    private function thawMetered(Subscription $subscription, Lease $lease): void
+    {
+        $off = $subscription->meter_off_at !== null;
+        if (!$off) {
+            $this->switchClient($subscription, $lease, true);
+        }
+        $observed = now();
+        $this->stillHeld($lease);
+        $client = $this->clientBy($subscription->server, $subscription->remote_name);
+        if ($client === null) {
+            $this->apply($subscription, null, $observed, $lease);
+
+            return;
+        }
+        if (!$off && !$client->enabled) {
+            throw new PanelApiException(self::STAYS_OFF, 200, '');
+        }
+        $this->recording(function () use ($subscription, $client, $observed, $lease): void {
+            $this->record($subscription, $client, $observed, $lease, self::thawed($subscription, $observed));
+        }, $subscription);
+    }
+
+    /**
+     * What the row of a frozen service has once it runs again, from `$at` (THAWED). A metered one its balance keeps off has
+     * its days off counted afresh from then — and, its balance having run out while it was frozen, when its customer was
+     * told nothing of it, is one whose customer is to be told (ServerFreezes::tell(), by `freeze_told_at`).
+     *
+     * @return array<string, mixed>
+     */
+    private static function thawed(Subscription $subscription, Carbon $at): array
+    {
+        $off = $subscription->meter_off_at;
+
+        return self::THAWED + match (true) {
+            $off === null => [],
+            $subscription->frozen_at !== null && $off->gte($subscription->frozen_at) => ['meter_off_at' => $at, 'freeze_told_at' => $at],
+            default => ['meter_off_at' => $at],
+        };
     }
 
     /**
@@ -2579,11 +2789,13 @@ final class ProvisioningService
      * server as well (moveHeld()), the cut move kept until it lands and its client left among those to remove
      * (settleOrLeave()).
      *
-     * Only an active service moves, and only while it has something left — or, with `$switchedOff`, one support switched
-     * off too: its new client is made switched off, and it stays so — as is one its balance switched off (runs()). With
-     * `$from`, only while it is still on that server (a batch chose it there; someone may have moved it since). A metered
-     * service's usage on the old client, as read first, is charged (Meter::settle()) before the new one is made; its
-     * meter goes on from the new client's count — what a rescue never read on the old panel is not charged.
+     * Only an active service moves, and only while it has something left — one frozen with its server too: on the other it
+     * runs again, with what was left of it —, or, with `$switchedOff`, one support switched
+     * off too: its new client is made switched off, and it stays so — as is one its balance switched off
+     * (runsElsewhere()). With `$from`, only while it is still on that server (a batch chose it there; someone may have
+     * moved it since). A metered service's usage on the old client, as read first, is charged (Meter::settle()) before
+     * the new one is made; its meter goes on from the new client's count — what a rescue never read on the old panel is
+     * not charged.
      *
      * @throws NoServerAvailableException when the target cannot take the service, or its traffic limit
      * @throws MoveException naming the step that failed
@@ -2640,7 +2852,7 @@ final class ProvisioningService
                 throw MoveException::previousServer($source, $e);
             }
         }
-        $movable = $subscription->isActive() || ($switchedOff && $subscription->status === SubscriptionStatus::Disabled);
+        $movable = $subscription->isInForce() || ($switchedOff && $subscription->status === SubscriptionStatus::Disabled);
         if (!$movable || $subscription->isExpiredByTime() || $subscription->isExpiredByTraffic()) {
             throw MoveException::service("سرویس {$previous} دیگر فعال نیست؛ چیزی برای انتقال نمانده.");
         }
@@ -2755,7 +2967,7 @@ final class ProvisioningService
                 return;
             }
             // A metered service's meter goes on from the new client's count as it was made: the old one's was read already.
-            $meter = $subscription->isMetered() ? ['meter_counter_bytes' => $move->counter, 'meter_panel_off' => !$subscription->runs()] : [];
+            $meter = $subscription->isMetered() ? ['meter_counter_bytes' => $move->counter, 'meter_panel_off' => !$subscription->runsElsewhere()] : [];
             $this->record($subscription, $client, $observed, $lease, [
                 'server_id' => $target->id,
                 'remote_name' => $client->name,
@@ -2763,7 +2975,7 @@ final class ProvisioningService
                 'subscription_url' => $client->subscriptionUrl ?? $move->link,
                 'credentials' => null,
                 'ip_limit' => $this->devicesOf($subscription, $client->ipLimit, $target),
-            ] + $meter);
+            ] + $meter + ($subscription->isFrozen() ? self::thawed($subscription, $observed) + ['freeze_told_at' => null] : []));
             self::keepMove($subscription, $told ? $move->landed(Carbon::now()->getTimestamp()) : null);
             ServiceCredentials::keep($subscription, $move->credentials($client->credentials));
             self::keepConfigs($subscription, $configs);
@@ -2831,7 +3043,7 @@ final class ProvisioningService
 
             return;
         }
-        $configs = $target->delivery()->configs() && $subscription->runs() ? $this->madeConfigs($target, $client->name)[0] : null;
+        $configs = $target->delivery()->configs() && $subscription->runsElsewhere() ? $this->madeConfigs($target, $client->name)[0] : null;
         $from = $subscription->server->name;
         $this->land($subscription, $lease, $target, $client, $configs, $observed, $move, leftOld: true, told: $move->tell);
         $subscription->setRelation('server', $target);
@@ -3056,7 +3268,7 @@ final class ProvisioningService
     {
         $made = null;
         $keys = $inbounds->pluck('remote_key')->values()->all();
-        $spec = fn(string $name): ClientSpec => $this->specOf($subscription, $name, $subscription->remainingBytes() ?? 0, ServiceTerms::expiryOf($subscription), $subscription->ip_limit, $subscription->runs());
+        $spec = fn(string $name): ClientSpec => $this->specOf($subscription, $name, $subscription->remainingBytes() ?? 0, ServiceTerms::expiryOf($subscription), $subscription->ip_limit, $subscription->runsElsewhere());
         try {
             $client = $this->named(
                 $this->naming->nameOn($subscription, $target),
@@ -3121,7 +3333,7 @@ final class ProvisioningService
         if ($delivery->credentials() && !self::givesCredentials($client)) {
             throw MoveException::targetServer($target, self::NO_CREDENTIALS);
         }
-        if (!$delivery->configs() || !$subscription->runs()) {
+        if (!$delivery->configs() || !$subscription->runsElsewhere()) {
             return null;
         }
         if (!$lease->renew()) {
@@ -3608,7 +3820,7 @@ final class ProvisioningService
             }
             $observed = now();
             $this->recording(function () use ($subscription, $client, $observed, $lease, $gift): void {
-                $this->record($subscription, $client, $observed, $lease, self::restored($gift->values['row']));
+                $this->record($subscription, $client, $observed, $lease, self::keptRow($subscription, $gift->values));
                 $this->gifts->note($gift, ['landed' => true]);
             }, $subscription);
             $subscription->refresh();
@@ -3748,13 +3960,15 @@ final class ProvisioningService
      * Send the terms to the held service's client (resetting its counters first when the terms start afresh, unless the
      * caller did: `$reset` false), switched on or off as `$enabled` says, and record the panel's answer together with what
      * the change decides itself (`$own`) — for a change `$order` makes, in one transaction with what it writes besides
-     * (`$complete`): recording(). What other orders and gifts kept of the service is passed over first (passOver()).
+     * (`$complete`): recording(). What other orders and gifts kept of the service is passed over first (passOver()). With
+     * `$comesOn` nothing is recorded of a client its panel took the terms for and left off, unless it is used up, or waits
+     * for its first connection: a panel may have a word of its own for one that waits, and call only the others on.
      *
      * @param array<string, mixed> $own
      * @param (\Closure(Subscription): void)|null $complete Database work alone
      * @throws ProviderException|ServiceBusyException
      */
-    private function applyTerms(Subscription $subscription, ServiceTerms $terms, Lease $lease, array $own, bool $enabled, ?Order $order = null, ?\Closure $complete = null, ?KeptGift $gift = null, bool $reset = true): void
+    private function applyTerms(Subscription $subscription, ServiceTerms $terms, Lease $lease, array $own, bool $enabled, ?Order $order = null, ?\Closure $complete = null, ?KeptGift $gift = null, bool $reset = true, bool $comesOn = false): void
     {
         $this->passOver($subscription, $lease, $order, $gift);
         $observed = now();
@@ -3763,6 +3977,9 @@ final class ProvisioningService
         }
         $spec = $this->specOf($subscription, $subscription->remote_name, $terms->totalBytes, $terms->expiry, $terms->ipLimit, $enabled);
         $client = $this->update($subscription->server, $spec, $lease);
+        if ($comesOn && !$client->enabled && $client->expiry->pendingSeconds() === null && !self::usedUp($client, $observed)) {
+            throw new PanelApiException(self::STAYS_OFF, 200, '');
+        }
 
         $this->recording(function () use ($subscription, $client, $observed, $lease, $own, $complete): void {
             $this->record($subscription, $client, $observed, $lease, $own);
@@ -4246,17 +4463,48 @@ final class ProvisioningService
         $back = $client !== null && $gone && self::comesBack($subscription);
         $kept = $gone && !$back ? ['last_synced_at' => $subscription->last_synced_at] : [];
         if ($client === null) {
-            return $kept + ['status' => SubscriptionStatus::Deleted, 'ended_at' => $subscription->ended_at ?? $observedAt, 'last_synced_at' => $observedAt];
+            // Frozen no more, its dates are written as they stand: what was left of it is what a refund counts.
+            return $kept + ['status' => SubscriptionStatus::Deleted, 'ended_at' => $subscription->ended_at ?? $observedAt, 'last_synced_at' => $observedAt]
+                + ($subscription->isFrozen() ? $subscription->termAt($observedAt) + self::THAWED : []);
         }
-        $values = $kept + array_replace($this->mirror($subscription, $client, $observedAt, $queueStays), $own);
+        $mirrored = $subscription->isFrozen() ? $this->mirrorFrozen($subscription, $client, $observedAt, $queueStays, $own) : $this->mirror($subscription, $client, $observedAt, $queueStays);
+        $values = $kept + array_replace($mirrored, $own);
         $row = (clone $subscription)->forceFill($values);
         if ($back) {
             $row->status = $subscription->disabled_at !== null ? SubscriptionStatus::Disabled : SubscriptionStatus::Active;
         }
         $values['status'] = self::statusOf($row);
         $values['ended_at'] = self::endedAt($row->forceFill(['status' => $values['status']]), $back ? null : $subscription->ended_at, $observedAt);
+        if ($values['status'] === SubscriptionStatus::Frozen) {
+            $values['frozen_off'] = !$client->enabled || self::usedUp($client, $observedAt);
+        }
 
         return $values;
+    }
+
+    /**
+     * mirror() of a frozen service. Its panel has the end it was last sent, which the time it is frozen for is not in yet:
+     * a read takes none of the term from it — but of one whose clock started before its panel had it off, which the row
+     * learns now. A change that sent the term says of which moment it is (`frozen_at` in `$own`; null: it runs again, from
+     * now, its panel's rounding of that end kept with its freeze): mirrored from the row's dates as they stood then, all of
+     * them written with it.
+     *
+     * @param array<string, mixed> $own
+     * @return array<string, mixed>
+     */
+    private function mirrorFrozen(Subscription $row, ClientInfo $client, Carbon $observedAt, bool $queueStays, array $own): array
+    {
+        $sent = array_key_exists('frozen_at', $own);
+        $term = $row->termAt(($sent ? $own['frozen_at'] : $row->frozen_at) ?? $observedAt);
+        $mirrored = $this->mirror((clone $row)->forceFill(['frozen_at' => null] + $term), $client, $observedAt, $queueStays);
+        $started = $row->awaitsFirstUse() && $client->expiry->deadline() !== null;
+
+        return match (true) {
+            $sent && $own['frozen_at'] === null => $mirrored + Subscription::roundedUp($term, $mirrored['expires_at'] ?? null),
+            $sent => $mirrored + $term,
+            $started => $mirrored,
+            default => array_diff_key($mirrored, $term, ['duration_hours' => true]),
+        };
     }
 
     /**

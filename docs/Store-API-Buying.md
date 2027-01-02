@@ -472,8 +472,9 @@ be built — anyone may:
 
 While `offered` is false — switched off, none of its servers can take a client now, or its tiers are written in a
 currency with no usable rate now (`paused` says so in the customer's words; `null` for anything else:
-[prices in another currency](#prices-in-another-currency)) — `servers` and every `tiers` and `options` are empty. Tiers
-written in another currency are shown in Toman, each price its whole Toman at the rate, rounded up; the quote adds the
+[prices in another currency](#prices-in-another-currency)) — `servers` is empty. Every `tiers` and `options` are empty
+too, unless only the servers are why: a built service may still be [renewed by them](#renewing-with-a-package-built).
+Tiers written in another currency are shown in Toman, each price its whole Toman at the rate, rounded up; the quote adds the
 GB's and the days' prices in that currency and turns the sum into Toman once, so it may come a few Toman under what the
 tiers shown multiply to — show the quote's. Offer the `options` as buttons and any whole amount from `min` to `max` typed. A quantity is
 priced **whole** at the `price` of the last tier whose `from` it reaches — 49 GB at 3,000 a GB, 50 GB at 2,500 —, and
@@ -756,8 +757,8 @@ keeps picking among every plan its server sells for renewal, whatever the switch
 
 ### Renewing with a package built
 
-While `custom_services` of `GET …/renewal-plans` is true — the service has no plan, and the shop's builder is offered
-(`shop.custom_services`) —, the customer may renew it with the traffic and days they choose instead, as the bot's «🛠
+While `custom_services` of `GET …/renewal-plans` is true — the service has no plan, and the shop's builder is on,
+whether or not one of its servers takes a new service now (`shop.custom_services`) —, the customer may renew it with the traffic and days they choose instead, as the bot's «🛠
 تمدید با سرویس دلخواه» does: read the bounds, buttons and tiers from `GET /custom-services` (its `servers` play no part —
 a renewal makes no new client), then send `gb` and `days` in place of `plan_id`:
 `GET /subscriptions/{id}/renewal?gb=50&days=30` previews it, and the `POST` body and `POST /discount-codes/check`'s (for
@@ -786,7 +787,7 @@ the service's own server) —, by any of the shop's `methods`, inside its window
 again, and `auto_renew.offered` stays false ([automatic renewal](Store-API-After-Buying.md#automatic-renewal)). The
 refusals, each a `422`:
 
-1. `status` — `ساخت سرویس دلخواه الان در دسترس نیست.` while the builder is not offered (read `GET …/renewal-plans`
+1. `status` — `ساخت سرویس دلخواه الان در دسترس نیست.` while the builder is off (read `GET …/renewal-plans`
    again), or the renewal's own refusals above.
 2. `gb`, `days` — the builder's: no whole number, or outside its bounds (`حجم را عددی بین ۱ تا ۵۰۰ گیگابایت بنویسید.`);
    `gb` also for a service renewed on its own plan (`این سرویس با پلن خودش تمدید می‌شود.`).

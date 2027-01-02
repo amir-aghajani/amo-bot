@@ -93,6 +93,8 @@ final class AdminSubscriptionsApiTest extends HttpTestCase
         self::assertSame([$ending->id], $ids('status=expiring'), 'the one the dashboard\'s card counts');
         self::assertSame([$expired->id], $ids('status=expired'));
         self::assertSame([$waiting->id, $ending->id, $running->id], $ids('status=active'));
+        $ending->forceFill(['status' => SubscriptionStatus::Frozen, 'frozen_at' => now()])->save();
+        self::assertSame([[$waiting->id, $running->id], [$waiting->id, $ending->id, $running->id]], [$ids('status=active'), $ids('status=current')], 'those its server\'s page counts');
         self::assertSame([$ending->id], $ids('search=ali_r_2'), 'by the name on the panel');
         self::assertSame([$ending->id, $running->id], $ids('search=@ali_r'), 'by the customer\'s handle');
         self::assertSame([$expired->id, $waiting->id], $ids('search=1002'), 'by Telegram id');

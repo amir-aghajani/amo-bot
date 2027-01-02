@@ -153,7 +153,7 @@ the connector says otherwise:
 | `noLinks` | may serve no subscription links (`servesSubscriptions()` false; 3X-UI, W-UI and VPN-UI with that service off; WGDashboard, wg-easy, X-Panel and IBSng always): one sentence, why and what the owner does then | says it wherever it says so: the server's reason, a refused sale, a check, the bot |
 | `configs` | gives a client's config links (`configsOf()`) | lets a server deliver configs ([what customers get](Servers.md#what-customers-get)); else `ServerReadiness::noConfigs()` says what to deliver instead: the link, or on a panel without links what it does give |
 | `credentials` | gives a client's username and password (`ClientInfo::$credentials`, either part null when unknown) | lets a server hand them over (`Enums\Delivery`), else `ServerReadiness::noCredentials()` says what to deliver instead; keeps the last read, encrypted (`ServiceCredentials::keep()`: a read without a password keeps the one kept) |
-| `switches` | switches a client off and on again and keeps it so (`setClientEnabled()`) | sells a «پرداخت به ازای مصرف» plan on it, or moves such a service there ([the meter](Internals-Commerce.md#pay-as-you-go)) |
+| `switches` | switches a client off and on again and keeps it so (`setClientEnabled()`) | sells a «پرداخت به ازای مصرف» plan on it, or moves such a service there ([the meter](Internals-Commerce.md#pay-as-you-go)); stops a server's services, «توقف سرویس‌ها» ([freezing](Internals-Services.md#freezing-a-servers-services)) |
 | `wholeDayTerms` | keeps a term waiting for the first connection in whole days, rounded up (S-UI, F-UI, W-UI) | allows for that day as it looks for an update whose answer never came (`ProvisioningService::tookTerm()`) |
 | `wholeDays` | keeps deadlines in whole days too (Hiddify, Eylandoo, X-Panel); implies `wholeDayTerms` | allows a deadline less than a day later as well |
 | `packages`, `addDays` | sells fixed packages (a reseller's plans); adds whole days to a term | below |
@@ -1630,8 +1630,9 @@ one —; the classes' docblocks say the rest. What a contributor needs to know o
   left out, so **a part you add must be left out while unused**, or every kept recipe loses its pass
   (`RecipeCompatTest`). One with a `packages` part is a package panel's.
 - **Its abilities are its recipe's** (`CustomDriver::capabilitiesOf()`), while `capabilities()` — the picker's card —
-  claims little: ask a custom server's own. A save that would lose the switch while the server has services paid as they
-  are used is refused (`SWITCH_KEPT`).
+  claims little: ask a custom server's own. A save that would lose the switch is refused while the server has services
+  paid as they are used (`SWITCH_KEPT`), and while its services are frozen or one is still to be switched on after a
+  freeze (`SWITCH_FROZEN`).
 - **The client** (`CustomClient`) writes a request with its values (`Templates`, `Vars`) and sends it to the server's
   address alone. A request a value would break — an id `get` read none for, a path left empty — is never sent. A write
   answered with a redirect is never sent again, whatever the sign-in, and is `afterWrite()`, as is one whose 2xx the

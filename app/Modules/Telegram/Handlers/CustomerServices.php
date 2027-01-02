@@ -32,10 +32,13 @@ final class CustomerServices
         return Subscription::query()->where('user_id', $customer->id)->where('status', '!=', SubscriptionStatus::Deleted->value);
     }
 
-    /** @return Builder<Subscription> The customer's running services, newest first: what «سرویس‌های من» lists. */
+    /**
+     * @return Builder<Subscription> The services the customer has now — running, or frozen with their server —, newest
+     *                               first: what «سرویس‌های من» lists.
+     */
     public static function running(int $customerId): Builder
     {
-        return Subscription::active()->where('user_id', $customerId)->latest('id');
+        return Subscription::inForce(Subscription::query())->where('user_id', $customerId)->latest('id');
     }
 
     /** The customer's service `$id`; null after telling them it is not there (notFound()). */

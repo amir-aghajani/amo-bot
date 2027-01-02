@@ -41,6 +41,7 @@ final class DatabaseVersion
         '0.12.1' => ['server_inbounds.package_price', 'subscriptions.credentials'],
         '0.13.0' => ['subscriptions.moving', 'broadcasts.interrupted', 'payments.receipt_digest', 'grant_shares', 'grant_parts.moved', 'server_migrations.carrying', '!grant_parts.last_subscription_id', '!loyalty_tiers.sort'],
         '0.15.0' => ['chain_asks.looked'],
+        '0.15.1' => ['subscriptions.freeze_tried_at'],
     ];
 
     /**

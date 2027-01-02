@@ -5,8 +5,8 @@
   "MANUAL_PAYMENT": { "free": "رایگان", "wallet": "از کیف پول مشتری", "outside": "پرداخت خارج از فروشگاه" },
   "PAYMENT_STATUS": { "pending": "در انتظار پرداخت", "awaiting_review": "در انتظار بررسی", "paid": "پرداخت‌شده", "failed": "ناموفق", "cancelled": "لغوشده", "refunded": "بازپرداخت‌شده" },
   "DEPOSIT_STATUS": { "received": "در حال بررسی", "matched": "تاییدشده", "unmatched": "بدون پرداخت", "ambiguous": "چند پرداخت", "ignored": "نادیده", "test": "آزمایشی" },
-  "SUBSCRIPTION_STATUS": { "active": "فعال", "expired": "منقضی‌شده", "disabled": "غیرفعال", "deleted": "حذف‌شده" },
-  "TEST_STATE": { "making": "در حال ساخت", "waiting": "در انتظار اولین اتصال", "running": "فعال", "disabled": "غیرفعال", "ended": "تمام‌شده", "removed": "حذف‌شده" },
+  "SUBSCRIPTION_STATUS": { "active": "فعال", "frozen": "متوقف‌شده", "expired": "منقضی‌شده", "disabled": "غیرفعال", "deleted": "حذف‌شده" },
+  "TEST_STATE": { "making": "در حال ساخت", "waiting": "در انتظار اولین اتصال", "running": "فعال", "frozen": "متوقف‌شده", "disabled": "غیرفعال", "ended": "تمام‌شده", "removed": "حذف‌شده" },
   "RENEWAL_METHOD": { "extend": "افزایش روز و حجم", "reset_traffic": "ریست حجم + افزایش روز", "reset_time": "ریست زمان + انتقال حجم" },
   "REFUND_BASIS": { "both": "کمتر حجم و زمان باقی‌مانده", "time": "فقط زمان باقی‌مانده", "traffic": "فقط حجم باقی‌مانده" },
   "REFUND_REASON": { "nothing_paid": "برای این سرویس پرداختی از مشتری فعلی‌اش ثبت نشده است", "ended": "سرویس تمام شده است (زمانش گذشته یا حجمش تمام شده)", "not_counted": "با قاعده بازگشت وجه فروشگاه، چیزی از پرداختی این سرویس حساب نمی‌شود", "used_up": "هر چه پرداخت شده مصرف شده و آنچه مانده هدیه بوده است", "unknown_usage": "مصرف حجم این سرویس کامل ثبت نشده است و همه حجم خریداری‌شده مصرف‌شده به حساب می‌آید", "metered": "سرویس «پرداخت به ازای مصرف» دوره‌ای ندارد که سهم باقی‌مانده‌اش حساب شود" },
@@ -33,6 +33,6 @@
   "IMPORT_PHASE": { "reading": "در حال خواندن", "review": "آماده بررسی", "importing": "در حال انتقال", "done": "انجام‌شده", "failed": "ناموفق", "cancelled": "لغوشده" },
   "IMPORT_STAGE": { "servers": "سرورها", "groups": "گروه‌های مشتری", "customers": "مشتری‌ها", "referrals": "معرفی‌ها", "plans": "پلن‌ها", "services": "سرویس‌ها", "test_usage": "تست‌های گرفته‌شده", "discount_codes": "کدهای تخفیف", "gift_codes": "کدهای هدیه", "channels": "کانال‌های اجباری", "cards": "کارت‌های بانکی", "payment_methods": "روش‌های پرداخت", "method_rules": "دسترسی به روش‌های پرداخت", "cashback": "کش‌بک", "settings": "تنظیمات ربات", "tutorials": "آموزش‌ها", "tickets": "تیکت‌ها", "emojis": "ایموجی‌های پرمیوم" },
   "CORE_STATE": { "running": "در حال اجرا", "stopped": "متوقف", "error": "خطا", "unknown": "نامشخص" },
-  "METER_STATE": { "running": "روشن", "off_for_balance": "خاموش به‌خاطر موجودی", "pool_out": "خاموش به‌خاطر حجم نمایندگی", "paused": "موقتا خاموش", "disabled": "غیرفعال" },
+  "METER_STATE": { "running": "روشن", "off_for_balance": "خاموش به‌خاطر موجودی", "pool_out": "خاموش به‌خاطر حجم نمایندگی", "paused": "موقتا خاموش", "disabled": "غیرفعال", "frozen": "متوقف‌شده" },
   "PLAN_BADGE": { "bestseller": "پرفروش‌ترین", "recommended": "پیشنهاد ما", "vip": "VIP" }
 }

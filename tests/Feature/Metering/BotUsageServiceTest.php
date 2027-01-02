@@ -17,6 +17,7 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\ServerFreezes;
 use App\Modules\Telegram\Handlers\ExtrasHandler;
 use App\Modules\Telegram\Handlers\MenuHandler;
 use App\Modules\Telegram\Handlers\RenewalHandler;
@@ -38,10 +39,11 @@ use Tests\Fakes\FakeProvider;
 
 /**
  * A «پرداخت به ازای مصرف» service's screen in the bot: its state — on, off for the balance (with why and the top-up), off
- * a moment more though the wallet pays again, support's off —, its price per GB, what it used and what that cost so far,
- * the balance; «➕ افزایش موجودی» and «🗑️ حذف سرویس», never renew, extras, «تمدید خودکار» or «انتقال سرویس» — whose
- * buttons from before are refused in MeteredGates' words. Its delete asks first, charges what it used last and removes
- * it (gathering its customer's charges, their last), or says why not; «سرویس‌های من» and the wallet say it is paid as used.
+ * a moment more though the wallet pays again, support's off, frozen with its server —, its price per GB, what it used and
+ * what that cost so far, the balance; «➕ افزایش موجودی» and «🗑️ حذف سرویس», never renew, extras, «تمدید خودکار» or
+ * «انتقال سرویس» — whose buttons from before are refused in MeteredGates' words. Its delete asks first, charges what it
+ * used last and removes it (gathering its customer's charges, their last), or says why not; «سرویس‌های من» and the wallet
+ * say it is paid as used.
  */
 final class BotUsageServiceTest extends BotTestCase
 {
@@ -96,6 +98,30 @@ final class BotUsageServiceTest extends BotTestCase
         // A «تغییر لینک» from before it went off changes nothing.
         $this->send($this->tap(SubscriptionHandler::serviceCallback($this->metered->id, 'rotate')));
         self::assertSame([self::text(BotText::ServiceInactive)], $this->said());
+    }
+
+    public function testFrozenWithItsServerItAsksForATopUpOnlyWhileTheWalletIsWhatKeepsItOffAfterwards(): void
+    {
+        $this->service(ServerFreezes::class)->freeze($this->server, ['notify' => false], $this->panelActor());
+
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($this->metered->id)));
+        self::assertSame(BotTexts::paragraphs($this->screen(BotText::ServiceStatusFrozen, '50000'), self::text(BotText::ServiceFrozenHint, ['note' => ''])), $this->params(0)['text']);
+        self::assertNotContains(TopUpHandler::START, $this->callbacks(0), 'nothing for them to do');
+
+        $this->wallet($this->ali, '0');
+        $this->metered->refresh()->forceFill(['meter_off_at' => now(), 'meter_off_reason' => Meter::WALLET, 'meter_panel_off' => true])->save();
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($this->metered->id)));
+        self::assertSame(BotTexts::paragraphs($this->screen(BotText::ServiceStatusFrozen, '0'), self::text(BotText::ServiceFrozenUnpaidHint, ['need' => $this->need(), 'note' => ''])), $this->params(0)['text']);
+        self::assertContains(TopUpHandler::START, $this->callbacks(0));
+
+        // Topped up, or off for its agent's traffic, no more of it helps.
+        $this->wallet($this->ali, '50000');
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($this->metered->id)));
+        self::assertNotContains(TopUpHandler::START, $this->callbacks(0));
+        $this->metered->refresh()->forceFill(['meter_off_reason' => Meter::POOL])->save();
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($this->metered->id)));
+        self::assertStringEndsWith(self::text(BotText::ServiceFrozenHint, ['note' => '']), $this->params(0)['text']);
+        self::assertNotContains(TopUpHandler::START, $this->callbacks(0));
     }
 
     public function testWhileTheShopDeletesServicesOffForTheBalanceItSaysWhenUnlessTheWalletIsToppedUp(): void

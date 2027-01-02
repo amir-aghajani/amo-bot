@@ -14,8 +14,9 @@ read the wallet, the wheel or the services.
 
 ## Services
 
-`GET /subscriptions?status=&page=` lists the customer's services, newest first (`status`: `active`, `expired`,
-`disabled`, `deleted`; anything else is every one); `GET /subscriptions/{id}` answers `{ "subscription": … }`. Both
+`GET /subscriptions?status=&page=` lists the customer's services, newest first (`status`: `active`, `frozen`,
+`expired`, `disabled`, `deleted`, or `current` for the active and the frozen together — what the customer has now;
+anything else is every one); `GET /subscriptions/{id}` answers `{ "subscription": … }`. Both
 show the service as the shop last read it from its server (`synced_at`; the shop reads every running service about
 every 15 minutes by default — the owner's [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)).
 
@@ -27,6 +28,7 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
     "name": "ali_1",
     "label": "گوشی من",
     "status": "active",
+    "frozen": null,
     "is_test": false,
     "claimed_at": null,
     "plan": { "id": 3, "name": "یک ماهه ۵۰ گیگ" },
@@ -43,6 +45,7 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
     "removes_at": null,
     "auto_renew": { "on": true, "offered": true, "days_before": 2 },
     "renewable": true,
+    "renewals_closed": false,
     "picks_plan": false,
     "plan_change": true,
     "renewal_ahead": { "starts_at": "2026-10-20T10:00:00+00:00", "count": 1, "plan_name": "یک ماهه ۵۰ گیگ" },
@@ -67,7 +70,7 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
 |---|---|
 | `name` | its name on the server (`ali_1`, `USER_7`) — what the customer quotes to support |
 | `label` | the customer's own name for it («نام دلخواه»), `null` for none ([a name of their own](#a-name-of-their-own)) — show it beside `name`, as the bot does |
-| `status` | `active` running (or waiting for its first connection); `expired` its time or traffic ran out; `disabled` switched off by support; `deleted` gone from its server |
+| `status` | `active` running (or waiting for its first connection); `frozen` stopped with its server for a while, its time and traffic kept (`frozen`); `expired` its time or traffic ran out; `disabled` switched off by support; `deleted` gone from its server |
 | `is_test` | a free test account the customer took, in the bot or here ([test accounts](#test-accounts), [Test accounts](Test-Accounts.md)): no plan (one brought from another bot may have one), never renewed — `renewable`, `picks_plan` and `plan_change` false —, every `extras` false, `auto_renew.offered` false (the field is there) — and once it ends, or if it is never connected, the shop may remove it, quietly (`removes_at`) |
 | `claimed_at` | when the customer added it to their account by its link ([adding a service by its link](#adding-a-service-by-its-link)): a service support made on its server by hand. `null` for every other service |
 | `plan` | the plan it was sold or last renewed on — a renewal onto another plan puts it on that one; `null` for a free test, for one added by its link or built by the customer until it is renewed on a plan |
@@ -80,10 +83,12 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
 | `delivery` | what its server hands its customers ([what customers get](Servers.md#what-customers-get)): `subscription` the link, `configs` the configs alone, `both` the link and the configs, `credentials` the username and password alone, `subscription_credentials` the link and the username and password |
 | `traffic` | `limit_bytes` (`0` unlimited), `used_bytes`, `remaining_bytes` (`null` when unlimited) |
 | `term` | `duration_hours` the term exactly, in hours (`0` never ends — a one-hour test says `1`, a month `720`), `duration_days` the same in whole days, rounded up (kept for the sites made before `duration_hours`), `starts_at` (the first connection), `expires_at`, `awaits_first_use` |
+| `frozen` | of a `frozen` service, `at` since when and `reason` the shop's words for its customers (`null` for none); `null` for any other ([a service stopped with its server](#a-service-stopped-with-its-server)) |
 | `ended_at` | when it ended — the deadline it passed, else when its server said its traffic was used up or it was gone; `null` while it runs (a renewal or an extra that brings it back clears it) |
 | `removes_at` | when the shop removes it by itself, from its server and the shop: an ended service while the shop's automatic removal is on, a free test by the shop's rules for tests; `null` when it does not. Show it on an ended service — "renew before … to keep it" — and drop the service from your screens once it is gone (`404`). A moment already passed means it goes at the shop's next check (every 15 minutes by default); an order about it still open makes it wait. For a service paid as it is used, see [there](#a-service-paid-as-it-is-used) |
 | `auto_renew` | `on` the customer's switch, `offered` whether it may be set, `days_before` how many days before its end the wallet renews it — the shop's rule, one for every service ([automatic renewal](#automatic-renewal)) |
 | `renewable` | it may be renewed now on its own plan ([a renewal](Store-API-Buying.md#a-renewal)): active or ended, no free test, its plan still there, sold for renewal («در تمدید») and renewing something — in an agent's shop covered by their traffic; on a server that sells packages, while its plan's package there is still the plan's ([Services](Services.md#a-service-on-a-server-that-sells-packages)). False for a service without a plan. False with `plan_change` true: its own plan renews it no more, and the customer picks another |
+| `renewals_closed` | it is not renewed for now: the shop closed its server's renewals, or stopped its services (true until this one runs again). `renewable`, `picks_plan`, `plan_change`, `extras.time` and `auto_renew.offered` are false meanwhile, and a renewal is refused on `status`. Say so in place of the renew button: it is for a while, and nothing the customer can change |
 | `picks_plan` | it may be renewed now on what the customer picks: it has no plan (added by its link, or built; never a free test), it is active or ended, and a plan on sale is sold on its server or the shop's builder is offered — list the choices with `GET …/renewal-plans`, send the plan picked as `plan_id` ([a renewal](Store-API-Buying.md#a-renewal)), or a package built as `gb` and `days` ([renewing with a package built](Store-API-Buying.md#renewing-with-a-package-built)). Renewed on a plan it has that plan, and `renewable` holds instead; renewed with a package it still picks |
 | `plan_change` | it may be renewed now onto another plan of its server: it has a plan, the shop lets customers change plan as they renew («تغییر پلن در تمدید», on by default) and another plan sold for renewal is sold on the same inbounds as its own (any plan, on a server without inbounds or one that sells packages) — list them with `GET …/renewal-plans`, its own first (`current`), and send the one picked as `plan_id` ([a renewal](Store-API-Buying.md#a-renewal)); once delivered it is the service's plan. False for a free test and a service without a plan (`picks_plan` covers it) |
 | `renewal_ahead` | a renewal already bought whose period has not begun: `starts_at` when that period begins — the end of the period in use; `null` while the service waits for its first connection (it begins after the first term, counted from then) —, `count` how many (more than one only for renewals bought before 0.13.0, which stacked), `plan_name` the latest one's plan (`null` for a package built). `null` when there is none, on a server that sells packages (the panel queues a package itself), and once `deleted`. Show it — "renewed; the next period starts on …" — so the customer does not renew again by mistake: a new renewal replaces it, and its money does not come back ([what it replaces](Store-API-Buying.md#a-renewal)) |
@@ -102,6 +107,26 @@ every 15 minutes by default — the owner's [«زمان‌بندی کارها»]
 **The term starts at the first connection.** A new service has `awaits_first_use: true`, `starts_at` and `expires_at`
 `null`: show "starts on first connection — 30 days" (or "— 1 hour" for an hourly plan's service: word the term from
 `duration_hours`). Once it connects, `expires_at` is its end.
+
+### A service stopped with its server
+
+When a server is in trouble its owner may stop its services for a while («توقف سرویس‌ها»,
+[Servers](Servers.md#stopping-its-services)). Such a service has `status` `frozen`:
+
+```json
+"status": "frozen",
+"frozen": { "at": "2026-10-12T08:30:00+00:00", "reason": "اختلال در شبکه سرور" }
+```
+
+- It does not connect, and loses nothing: `term.expires_at` moves on with the clock, so the days left stay the same. Show
+  them as they are; do not count them down.
+- It runs again by itself. There is nothing for the customer to do or buy: `renewals_closed` is true, every `extras`,
+  `link_rotation` and `auto_renew.offered` false.
+- List it with the running ones: `GET /subscriptions?status=current` answers both.
+- A usage service's `meter.state` is `frozen` then, and nothing is charged. One the wallet does not pay for either
+  (`resume_amount` set) comes on afterwards only once the wallet is topped up: say so, with a top-up.
+- The customer hears of it by `service_frozen` and `service_unfrozen`, when the shop asked for that
+  ([notice types](Store-API-Notifications.md#notice-types)).
 
 ### Renewing early
 
@@ -159,16 +184,16 @@ its end.
 
 | Field of `meter` | Meaning |
 |---|---|
-| `state` | `running` («روشن»); `off_for_balance` («خاموش به‌خاطر موجودی») — the wallet pays for it no more, and a top-up of `resume_amount` switches it on by itself, within a minute or so; `paused` («موقتا خاموش») — off while the wallet would pay for it: just topped up, or the agent's shop is out of traffic; it comes back by itself, and no top-up helps; `disabled` («غیرفعال») — switched off by support. Read `status` first: `deleted` is gone from its server, whatever the meter says |
+| `state` | `running` («روشن»); `frozen` («متوقف‌شده») — stopped with its server, nothing charged; it comes back by itself, unless the wallet is empty too (`resume_amount` set): then it needs a top-up as well; `off_for_balance` («خاموش به‌خاطر موجودی») — the wallet pays for it no more, and a top-up of `resume_amount` switches it on by itself, within a minute or so; `paused` («موقتا خاموش») — off while the wallet would pay for it: just topped up, or the agent's shop is out of traffic; it comes back by itself, and no top-up helps; `disabled` («غیرفعال») — switched off by support. Read `status` first: `deleted` is gone from its server, whatever the meter says |
 | `used_bytes` | «مصرف تا الان»: what it used since it was made. Show this, not `traffic.used_bytes`, which is its panel's own count and may start afresh |
 | `unbilled_bytes` | of that, what is not charged yet |
 | `spent` | «هزینه تا الان»: the Toman taken from the wallet for it in all |
 | `gb_price` | what each GB costs now, in Toman; `null` when it is not known (nothing is charged then) |
 | `last_charge` | its last charge — `amount`, `bytes`, `at` —; `null` before the first |
-| `off_at` | since when it is off for the wallet, or paused; else `null` |
+| `off_at` | since when it is off for the wallet, or paused — kept while it is `frozen` or `disabled` —; else `null` |
 | `covered_bytes` | about how much more traffic the wallet pays for before it goes off, once what all the customer's services of this kind owe is paid. They draw on the same wallet |
 | `low` | the wallet pays for less than the shop warns at («یادآوری کم شدن موجودی»): show a warning, with a top-up |
-| `resume_amount` | while `off_for_balance`, the least top-up that switches it on, in whole Toman; else `null` |
+| `resume_amount` | while `off_for_balance` — or `frozen`, with the wallet empty too —, the least top-up that switches it on, in whole Toman; else `null` |
 
 - **While it is off**, its `status` stays `active` and its `link` stands; a new link is not given (`link_rotation` false),
   nor are the configs inside its link opened.
@@ -214,6 +239,9 @@ rate now, it is not offered: turning it on is a `422` on `auto_renew` in that cu
 (`قیمت این مورد به تتر است و نرخ آن فعلا در دسترس نیست؛ کمی بعد دوباره امتحان کنید.`,
 [prices in another currency](Store-API-Buying.md#prices-in-another-currency)), and a service with it on is not renewed
 meanwhile — it is reminded of its end instead.
+
+While its server renews nothing (`renewals_closed`) it is not offered either. One that is on stays on, nothing is charged,
+and the service is renewed once renewals open again, if it is still due.
 
 ## A name of their own
 
@@ -532,7 +560,7 @@ when it was made — `[]` for none:
 |---|---|
 | `offer_name`, `mode` | the offer it came from, as it was then |
 | `kind`, `words`, `amount`, `traffic_gb`, `percent`, `max_amount`, `plan_name`, `code_days`, `for_friend` | the gift, as in the catalogue. A lucky box not drawn yet has `kind` `null`, `words` «یکی از این‌ها: …» and its gifts, each in words, in `options` (`[]` for every other) |
-| `status` | `promised` — given with the delivery —, `due` — on its way: the delivery has begun, or a gift that failed is tried again by itself, for three days —, `given` (`given_at`), `void` — not given, for the `reason` — or `taken_back` with the order's refund |
+| `status` | `promised` — given with the delivery —, `due` — on its way: the delivery has begun, or a gift that failed is tried again by itself, for three days, or for as long as the services of a free service's server are stopped —, `given` (`given_at`), `void` — not given, for the `reason` — or `taken_back` with the order's refund |
 | `reason` | why a `void` one was not given, in the customer's words (`این هدیه برای خرید اول بود.`, `این هدیه با سفارش دیگر شما داده شد.`), else `null` |
 | `code`, `code_ends_at`, `code_used` | a discount code given, when it ends, and whether an order was paid with it: show it with a copy button, struck out once used or ended; `code` is null once the shop forgot it, 8 weeks after an unused code ended |
 | `order_id`, `subscription` | a free service's own order, and — once delivered — its service as `{ id, name }`: link to it |

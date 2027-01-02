@@ -18,6 +18,8 @@ enum MeterState: string
     case Paused = 'paused';
     /** Switched off by support; no top-up switches it on. */
     case Disabled = 'disabled';
+    /** Frozen with its server («توقف سرویس‌ها»): on again, if its wallet pays, once the server's services run. */
+    case Frozen = 'frozen';
 
     /** The state as support reads it: a pause told apart by whether the agent's traffic is what it waits for (Meter::poolOut()). */
     public function asSupport(bool $poolOut): self
@@ -34,6 +36,7 @@ enum MeterState: string
             self::PoolOut => 'خاموش به‌خاطر حجم نمایندگی',
             self::Paused => 'موقتا خاموش',
             self::Disabled => SubscriptionStatus::Disabled->label(),
+            self::Frozen => SubscriptionStatus::Frozen->label(),
         };
     }
 }

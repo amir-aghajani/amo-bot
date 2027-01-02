@@ -705,8 +705,8 @@ How often each of these runs, and the hours below, are the defaults: you set the
   sign of life for 18 minutes (these two are fixed). A failed delivery waits for you.
 - **Unpaid orders** expire ([below](#unpaid-orders-expire)).
 - **Gifts left behind** — a gift that could not be given with its order's delivery is tried again, further apart each
-  time, for three days; then the report group is told, and it waits for you
-  ([Gifts with a purchase](Purchase-Gifts.md#when-each-gift-arrives)).
+  time, for three days — a free service whose server's services are stopped, until they run again —; then the report
+  group is told, and it waits for you ([Gifts with a purchase](Purchase-Gifts.md#when-each-gift-arrives)).
 - **Receipts approved by themselves** — a card's review window
   ([Payment methods](Payment-Methods.md#approving-receipts-by-themselves)).
 - **Online payments asked about** — a payment on an online gateway that is not paid yet (failed with its page, or

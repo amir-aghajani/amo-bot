@@ -478,6 +478,17 @@ return [
             $table->unsignedBigInteger('test_traffic_bytes')->default(524288000);
             $table->unsignedInteger('test_duration_hours')->default(24);
             $table->boolean('test_on_hold')->default(true);
+            // Since when its new purchases and its renewals are closed (null: open), and when renewals last opened again:
+            // an ended service's removal counts from no earlier (ServiceCleanup).
+            $table->timestamp('sales_closed_at')->nullable();
+            $table->timestamp('renewals_closed_at')->nullable();
+            $table->timestamp('renewals_opened_at')->nullable();
+            // Since when its services are frozen (null: they run), what their customers are told of why, whether they are
+            // told at all, and the last service its panel refused to switch off, or on again, with why.
+            $table->timestamp('frozen_at')->nullable();
+            $table->string('freeze_reason', 300)->nullable();
+            $table->boolean('freeze_notify')->default(false);
+            $table->string('freeze_failure', 500)->nullable();
             $table->timestamps();
 
             $table->index(['is_active', 'sort']);
@@ -712,6 +723,17 @@ return [
             // client is gone (DTO\KeptMove: encrypted JSON), kept before the old panel is asked to delete it. Null but
             // while a move is at that point, or its process died there: the next change of the service finishes it.
             $table->text('moving')->nullable();
+            // Frozen with its server (status `frozen`): since when — its dates here are as they were then, and read moved on
+            // by the time since (Models\Subscription) —, whether its panel has the client off, its freezes until then,
+            // which its dates have in them and the moments kept of its orders have not ("from-to" in unix time, in order,
+            // by commas, "+seconds" behind one for what its panel rounded its end up by: Subscription::frozenSeconds()),
+            // when its customer was told (null: they were not, and are not told that it runs again), and when its panel was
+            // last asked to switch it.
+            $table->timestamp('frozen_at')->nullable();
+            $table->boolean('frozen_off')->default(false);
+            $table->text('freezes')->nullable();
+            $table->timestamp('freeze_told_at')->nullable();
+            $table->timestamp('freeze_tried_at')->nullable();
             $table->timestamps();
 
             $table->unique(['server_id', 'remote_name']);
@@ -730,6 +752,8 @@ return [
             $table->index(['bot_id', 'period_ends_at']);
             // A shop's test accounts by state: the clean-up's and the screen's.
             $table->index(['bot_id', 'is_test', 'status']);
+            // Those whose customers were told of a freeze, looked through every minute for the ones that run again.
+            $table->index('freeze_told_at');
         },
 
         'test_accounts' => static function (Blueprint $table): void {

@@ -67,6 +67,8 @@ final class SubscriptionPresenter
             'name' => $subscription->remote_name,
             'label' => $subscription->label,
             'status' => $subscription->status->value,
+            // Frozen with its server: since when, and why, in the owner's words.
+            'frozen' => $subscription->isFrozen() ? ['at' => $subscription->frozenSince()?->toIso8601String(), 'reason' => $server->freeze_reason] : null,
             'is_test' => $subscription->is_test,
             'claimed_at' => $subscription->claimed_at?->toIso8601String(),
             'plan' => $plan === null ? null : ['id' => $plan->id, 'name' => $plan->name],
@@ -88,6 +90,9 @@ final class SubscriptionPresenter
             'removes_at' => $removesAt?->toIso8601String(),
             'auto_renew' => ['on' => $subscription->auto_renew, 'offered' => $autoRenewOffered, 'days_before' => $autoRenewDays],
             'renewable' => $renewable,
+            // Whether its server renews nothing now, or holds the service still: then none of the ways to renew it is
+            // offered.
+            'renewals_closed' => !$server->renews() || $subscription->isFrozen(),
             'picks_plan' => $picksPlan,
             'plan_change' => $planChange,
             'renewal_ahead' => self::ahead($subscription, $ahead),

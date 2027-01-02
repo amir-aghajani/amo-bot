@@ -15,11 +15,14 @@ use Illuminate\Support\Carbon;
 /**
  * The removal of the shop's services that are done with, by its two rules: its ended services' (ExpiredServicesSettings
  * — so many hours after one ended, off by default) and its free tests' (TestAccountSettings — so many hours after a test
- * ended, so many days after one never connected). The hours count from when a service ended (`ended_at`, or a deadline
- * passed before a sync said so). A service switched off by support is never removed, nor one about which an order is
- * open (Order::OPEN — a renewal waiting for its receipt, a delivery support must retry), nor a «پرداخت به ازای مصرف» one
- * for having ended — it has no end; its own rule is Metering's (`delete_after_days`) — but once gone from its panel, for
- * as long as it would be taken back at least (ProvisioningService::backUntil()).
+ * ended, so many days after one never connected was made, the time it stood frozen apart). The hours count from when a
+ * service ended (`ended_at`, or a deadline passed before a sync said so). A service switched off by support is never
+ * removed, nor one about which an order is open (Order::OPEN — a renewal waiting for its receipt, a delivery support must
+ * retry), nor a «پرداخت به ازای مصرف» one for having ended — it has no end; its own rule is Metering's
+ * (`delete_after_days`) — but once gone from its panel, for as long as it would be taken back at least
+ * (ProvisioningService::backUntil()). An ended service its customer cannot renew — its server's renewals closed, its
+ * services frozen — stays, and its hours count from when that was over at the earliest (`renewals_opened_at`); a free
+ * test, which nobody renews, goes at its time.
  *
  * removesAt() says when a service goes, for every screen; due() lists the current shop's whose time came, and
  * stillDue() judges one again as its panel has it now (Tasks\CleanupServicesTask, through ProvisioningService::deleteIf()).
@@ -50,15 +53,20 @@ final class ServiceCleanup
                 return $ended->copy()->addHours($this->tests->cleanupHours());
             }
             $days = $this->tests->unusedDays();
+            $made = $days > 0 && $subscription->isActive() && $subscription->awaitsFirstUse() ? $subscription->created_at : null;
 
-            return $days > 0 && $subscription->isActive() && $subscription->awaitsFirstUse() ? $subscription->created_at?->copy()->addDays($days) : null;
+            return $made?->copy()->addDays($days)->addSeconds($subscription->frozenSeconds($made));
         }
 
         if ($subscription->metered && $subscription->status !== SubscriptionStatus::Deleted) {
             return null;
         }
 
-        $at = $this->expired->enabled() ? self::endedAt($subscription, $now)?->copy()->addHours($this->expired->hours()) : null;
+        if (!$subscription->server->renews()) {
+            return null;
+        }
+        $ended = $this->expired->enabled() ? self::endedAt($subscription, $now) : null;
+        $at = $ended?->copy()->max($subscription->server->renewals_opened_at ?? $ended)->addHours($this->expired->hours());
 
         return $at?->max(ProvisioningService::backUntil($subscription) ?? $at);
     }
@@ -71,7 +79,8 @@ final class ServiceCleanup
 
     /**
      * The current shop's services whose time to go came at `$now`, by its rules: the ended tests and ended services past
-     * their hours, and the tests never connected past their days — none with an open order. At most BATCH of each.
+     * their hours — but one that cannot be renewed (notRenewing()) —, and the tests never connected past their days —
+     * none with an open order. At most BATCH of each.
      *
      * @return Collection<int, Subscription>
      */
@@ -82,8 +91,10 @@ final class ServiceCleanup
             $due = $due->merge(self::ended(Subscription::query()->where('is_test', true), $now, $this->tests->cleanupHours())->get());
             $days = $this->tests->unusedDays();
             if ($days > 0) {
-                $due = $due->merge(self::batch(Subscription::active()->where('is_test', true)->whereNull('expires_at')->where('duration_hours', '>', 0)
-                    ->where('created_at', '<=', $now->copy()->subDays($days)))->get());
+                // The days one stood frozen are its row's to tell (removesAt()): one of a batch still to come holds up no
+                // other.
+                $unused = Subscription::active()->where('is_test', true)->whereNull('expires_at')->where('duration_hours', '>', 0)->where('created_at', '<=', $now->copy()->subDays($days));
+                $due = $due->merge(self::inTurn($unused)->lazy(self::BATCH)->filter(fn(Subscription $test): bool => $this->removesAt($test)?->lte($now) === true)->take(self::BATCH));
             }
         }
         if ($this->expired->enabled()) {
@@ -91,7 +102,7 @@ final class ServiceCleanup
             $services = Subscription::query()->where('is_test', false)
                 ->where(static fn(Builder $kept) => $kept->where('metered', false)->orWhere(static fn(Builder $gone) => $gone->where('status', SubscriptionStatus::Deleted->value)
                     ->where(static fn(Builder $read) => $read->whereNull('last_synced_at')->orWhere('last_synced_at', '<=', $now->copy()->subSeconds(ProvisioningService::BACK_WITHIN_SECONDS)))));
-            $due = $due->merge(self::ended($services, $now, $this->expired->hours())->get());
+            $due = $due->merge(self::ended($services, $now, $this->expired->hours())->whereNotIn('server_id', self::notRenewing($now->copy()->subHours($this->expired->hours()))->select('id'))->get());
         }
 
         return $due->load('server');
@@ -103,6 +114,16 @@ final class ServiceCleanup
         $at = $this->removesAt($subscription);
 
         return $at !== null && $at->lte($now) && !self::openOrders()->where('subscription_id', $subscription->id)->exists();
+    }
+
+    /**
+     * The servers whose ended services cannot be renewed, or could not until after `$since`.
+     *
+     * @return Builder<Server>
+     */
+    private static function notRenewing(Carbon $since): Builder
+    {
+        return Server::query()->where(static fn(Builder $closed) => $closed->whereNotNull('renewals_closed_at')->orWhereNotNull('frozen_at')->orWhere('renewals_opened_at', '>', $since));
     }
 
     /**
@@ -118,18 +139,29 @@ final class ServiceCleanup
     }
 
     /**
-     * At most BATCH of `$services`, none with an order open, the lowest id first — after them those that need a panel
-     * that failed its last contact, so a server down for good never fills the batch and holds up the others.
+     * At most BATCH of `$services`, inTurn().
      *
      * @param Builder<Subscription> $services
      * @return Builder<Subscription>
      */
     private static function batch(Builder $services): Builder
     {
+        return self::inTurn($services)->limit(self::BATCH);
+    }
+
+    /**
+     * `$services`, none with an order open, the lowest id first — after them those that need a panel that failed its last
+     * contact, so a server down for good never fills a batch and holds up the others.
+     *
+     * @param Builder<Subscription> $services
+     * @return Builder<Subscription>
+     */
+    private static function inTurn(Builder $services): Builder
+    {
         $silent = Server::query()->selectRaw('COUNT(*)')->whereNotNull('last_error')->whereColumn('servers.id', 'subscriptions.server_id')
             ->where('subscriptions.status', '!=', SubscriptionStatus::Deleted->value);
 
-        return $services->whereNotIn('id', self::openOrders()->select('subscription_id'))->orderBy($silent)->orderBy('id')->limit(self::BATCH);
+        return $services->whereNotIn('id', self::openOrders()->select('subscription_id'))->orderBy($silent)->orderBy('id');
     }
 
     /** @return Builder<Order> The orders about a service that are not finished with. */

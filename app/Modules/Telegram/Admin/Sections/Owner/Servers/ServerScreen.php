@@ -26,11 +26,12 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * alone —, the SOCKS5 proxy, TLS, the timeout) — why nothing is sold on it now over it (or, for a «پنل سفارشی» sold
  * without a full test run, that it is), what a check just found (or its last error) under it —; then its actions:
  * «🔌 بررسی اتصال» (the main one), the inbounds read again from its panel, its inbounds for sale, its connection's form,
- * its free test accounts, the days and traffic given to its services, moving its services, and «🗑 حذف سرور» (red, asked
- * first). A server whose panel has no inbounds (ServerWords::soldWhole(), Hiddify's) says it is sold whole instead, with
- * nothing of inbounds to count, read or pick. One whose panel sells fixed packages (ServerWords::sellsPackages()) counts,
- * reads and lists its packages in their place, says the shop's credit there as last read, and offers no test accounts nor
- * moves — its grants only where its panel adds days. The server opened is kept for its sections (ServerWords::current()).
+ * its free test accounts, the days and traffic given to its services, its new purchases, renewals and services held
+ * (ServerStatesScreen), moving its services, and «🗑 حذف سرور» (red, asked first). A server whose panel has no inbounds
+ * (ServerWords::soldWhole(), Hiddify's) says it is sold whole instead, with nothing of inbounds to count, read or pick.
+ * One whose panel sells fixed packages (ServerWords::sellsPackages()) counts, reads and lists its packages in their
+ * place, says the shop's credit there as last read, and offers no test accounts nor moves — its grants only where its
+ * panel adds days. The server opened is kept for its sections (ServerWords::current()).
  *
  * Actions: `check`, `sync` (the inbounds read again; an older button on a server sold whole only says so), `del` (asks),
  * `gone` (deletes).
@@ -139,7 +140,8 @@ final class ServerScreen extends BaseScreen
         $delivery = Delivery::of($server['delivery'] ?? null);
         $packages = ServerWords::sellsPackages($server);
         $view = View::make(Icons::SERVERS . ' ' . Fmt::name((string) ($server['name'] ?? '')), Words::ROOT, Fmt::bare(ServersScreen::TITLE));
-        if ($reason !== null) {
+        // What the owner closed themselves is a fact of the card below, not a trouble over it.
+        if ($reason !== null && !ServerWords::heldByOwner($server)) {
             $view->line('⚠️ فعلا چیزی روی این سرور فروخته یا به آن منتقل نمی‌شود: ' . Fmt::e($reason));
         } elseif (is_array($server['sold_untried'] ?? null)) {
             $view->line(self::untried($server['sold_untried']));
@@ -147,6 +149,7 @@ final class ServerScreen extends BaseScreen
 
         $view->card([
             'وضعیت' => ServerWords::status($server),
+            'فروش و سرویس‌ها' => ServerWords::held($server),
             'آخرین بررسی' => is_string($server['last_checked_at'] ?? null) ? Fmt::date($server['last_checked_at'], true) : null,
             'کانکتور' => Fmt::ltr((string) ($server['driver_label'] ?? '')),
             'آدرس پنل' => Fmt::code($address),
@@ -209,6 +212,7 @@ final class ServerScreen extends BaseScreen
                 $packages || ServerWords::noQuota($server) ? null : Button::to(Icons::TESTS . ' اکانت تست', TestServerScreen::ID, 'srv', $id, TestServerScreen::FROM_SERVER),
                 $packages && !ServerWords::addsDays($server) ? null : Button::to(ServerGrantsScreen::TITLE, ServerGrantsScreen::ID, 'show', $id),
             )
+            ->row(Button::to(ServerStatesScreen::TITLE, ServerStatesScreen::ID, 'show', $id))
             ->row($packages ? null : Button::to(ServerMigrationsScreen::TITLE, ServerMigrationsScreen::ID, 'show', $id), $address !== '' ? Button::copy(Words::copy('آدرس پنل'), $address) : null)
             ->row(Button::to(Words::DELETE . ' سرور', self::ID, 'del', $id)->danger())
             ->help(match (true) {

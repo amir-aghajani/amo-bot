@@ -784,16 +784,94 @@ A customer claims a client made by hand on a panel by sending its link ([Service
 - **It renews on a plan its customer picks** (`CustomerRenewal::picksPlan()`), on a server full or switched off for sales
   too: a renewal makes no new client.
 
+## Freezing a server's services
+
+`ServerFreezes` is «توقف سرویس‌ها». The freeze is the server's (`servers.frozen_at`), and its services follow it. What the
+code calls frozen, the screens call «متوقف‌شده».
+
+**Time.** A service is `SubscriptionStatus::Frozen` from the moment its server is, and `subscriptions.frozen_at` says since
+when. `starts_at`, `expires_at` and `period_ends_at` stay in the database as they were at that moment, and the model reads
+each moved on by the time since (`Subscription::at()`). So what is left is the same whenever it is asked, and no task has
+to write it forward. A change that writes those dates writes `frozen_at` with them, to the moment they are of
+(`termAt()`, `ProvisioningService::frozenFrom()`).
+
+Once it runs again its dates are later by the time it stood still, and the moments kept beside them are not: when an order
+was delivered, the end a renewal replaced (`orders.expires_was`), when the device limit was last set. So each freeze is kept
+in `subscriptions.freezes`, and `Subscription::frozenSeconds()` says how long the service stood still since a moment. Code
+that puts such a moment on the term adds it, as `RefundQuotes::onTerm()` and `TakeBacks` do. `Subscription::momentOf()` is
+the other way round: when a date of the term, as it stands now, came. Code that compares a stored moment with such a date in
+a query asks it — whether a deadline was renewed already, or its short wallet told of (`AutoRenewal`) —, and so does code
+that keeps one: the end of a period as its mark (`countPeriodAfresh()`), and as the moment its devices went with it
+(`ServiceTerms::periodOver()`). Two stored moments are compared with each other as they are.
+
+A panel that keeps an end as a day (`Capabilities::$wholeDays`) rounds it up as the service runs again, so its dates move
+on by up to a day more than it stood still. That is kept with the freeze (`Subscription::roundedUp()`), and both methods
+count it.
+
+**Which services a query means:**
+
+| Ask | For |
+|---|---|
+| `Subscription::active()` | Work on a service that runs: the sync, renewals, reminders. Frozen ones are left out |
+| `Meter::services()` | What the wallet pays for: every metered one still on its panel, frozen ones too, whose use until they are off is counted |
+| `Subscription::inForce()`, `isInForce()` | What a customer has: counts, lists, a server's capacity. Active and frozen |
+| `runs()` | Whether a change sends its client switched on |
+| `runsElsewhere()` | The same on another server, which has no freeze of this one: a move asks it |
+
+**The work** (`run()`, by the server's open page or `ServerFreezesTask`):
+
+1. `mark()` marks every running service of a frozen server in one conditional `UPDATE` a batch. One that a change holds, or
+   that is being moved, is left for the next run; so is one sold in the same moment.
+2. `work()` asks each panel for its services in turn, those never asked for first. Each is claimed by `freeze_tried_at`
+   before the panel is asked. A service the panel refuses waits ten minutes, named in `servers.freeze_failure`. When an
+   answer never comes, one more service is asked for: if the panel answers about that one, the first waits as a refused one
+   does; if not, or if the panel was never reached, the server's turn ends.
+3. `tell()` tells the customers, claimed by `freeze_told_at`, so nobody is told twice. Who was not told of the freeze is
+   not told of its end.
+
+**On the panel** (`ProvisioningService`):
+
+- `freeze()` reads the client, switches it off and reads it again, so what was used until then is counted
+  (`frozen_off`). A server frozen again before all of its services ran has each of them looked at again: the panel may have
+  switched one on, its answer lost.
+- `thaw()` sends the service's own terms as they stand now (`ServiceTerms::standing()`) with the client switched on, and
+  writes the dates with the panel's answer. Until then the service stays frozen and loses nothing, however long the panel
+  takes. A panel that answers with the client off still is one that refused it.
+- `syncFrozen()`, in the sync, finds the clients that are on again in the panel's list — the panel put back from a backup,
+  or switched there by hand — and has them switched off anew. A panel that lists no clients is not asked.
+- In between, the panel still counts down to the end it was last sent. So a read takes its traffic and never its dates
+  (`mirrorFrozen()`), except for a service whose first connection came before it was off.
+- A renewal, an extra, a gift or a take-back delivered meanwhile works on what is left now and leaves the client off. A
+  service that had ended runs again by such a renewal until the next `mark()`.
+- A service whose client is gone from its panel leaves the freeze as deleted, with what was left of it on its dates.
+- A metered service its wallet keeps off stays off, its days off counted from then; its customer is told so if the wallet
+  ran out during the freeze (`thawed()`).
+- A move ends the freeze for that service: its new client is made running, and the row leaves the freeze in the same
+  transaction.
+
+**What is refused, and where.** `ServerReadiness::verdict()` — can the server take a client — has the freeze;
+`saleVerdict()` adds «بستن خرید». Every door that sells asks `saleVerdict()`; a delivery of what was paid, and a move, ask
+`verdict()`. So closed purchases never hold up a paid order, and a frozen server takes no client at all. Renewals ask
+`CustomerRenewal::heldBack()`, over `Server::renews()`. Extras ask `CustomerExtras::refusal()` at the door and
+`undeliverable()` at the delivery, which a freeze does not stop.
+
+**Where it is refused**: a panel without `Capabilities::$switches`, and one that sells packages (`refusal()`).
+
+**Known limit.** A client switched off by hand on its panel is switched on with the rest: the panel does not say who switched
+it off.
+
 ## The automatic removal
 
 `ServiceCleanup` is the one rule of when the shop removes a service by itself: `ExpiredServicesSettings` (off by default:
 so many hours after a service ended) and `TestAccountSettings` (so many hours after a test ended, or so many days after
-one was made and never connected). A service support switched off is never removed.
+one was made and never connected, not counting those it stood frozen). A service support switched off is never removed.
 
 - `removesAt()` says when a service goes, for every screen; open orders are left out of it, and the removal itself waits
   for them.
 - `due()` lists the current shop's, at most 100 of each rule, none with an open order; those on a server whose last contact
   failed come last, so one down for good never fills the batch.
+- An ended service whose server does not renew — its renewals closed, or its services frozen (`Server::renews()`) — is not
+  due, and its hours count from `servers.renewals_opened_at` at the earliest. A free test goes at its time all the same.
 - **`CleanupServicesTask` reads each from its panel again before deleting it** (`deleteIf()`, `stillDue()`), under the
   service's hold, so a renewal or a first connection since the sync is never lost. It goes through every bot's shop, one
   that stopped running too: its services sit on the installation's panels.
@@ -804,8 +882,9 @@ one was made and never connected). A service support switched off is never remov
 
 `SyncSubscriptionsTask` reads every running service from its panel every 15 minutes by default: one `listClients()` per
 server, then `apply()` per row — counters, quota, term, link, credentials, and the IP limit where the panel keeps one —,
-so what was changed by hand on the panel is what the next renewal builds on. `MeterUsageTask` reads the services paid as
-they are used by the same rules, every minute.
+so what was changed by hand on the panel is what the next renewal builds on. On a server whose services are frozen it looks
+for clients that are on all the same ([`syncFrozen()`](#freezing-a-servers-services)). `MeterUsageTask` reads the services
+paid as they are used by the same rules, every minute.
 
 - **A list that came back short never marks a service deleted**: a client missing from it is asked for on its own, and only
   that answer counts.

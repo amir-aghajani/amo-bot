@@ -125,6 +125,6 @@ final class StoreCatalog
         // A server the owner keeps from an agent's shop sells none of its plans.
         $servers = Server::shown()->whereIn('id', $plans)->withCount(Server::activeServicesCount())->oldest('sort')->oldest('id')->get();
 
-        return array_values($servers->map(fn(Server $server): array => ServerPresenter::status($server, $this->readiness->problem($server) === null))->all());
+        return array_values($servers->map(fn(Server $server): array => ServerPresenter::status($server, $this->readiness->saleProblem($server) === null))->all());
     }
 }

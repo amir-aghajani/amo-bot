@@ -42,15 +42,34 @@ export function LastError({ server }: { server: Pick<ServerRow, 'last_error' | '
   )
 }
 
-/**
- * Why nothing can be sold on the server now (switched off, no subscription links for a server handing them, configs on a
- * connector that gives none, full…), as the server words it; wraps in a narrow cell. A «پنل سفارشی» sold without a full
- * test run says so instead — no error.
- */
-export function UnsellableNote({ server }: { server: Pick<ServerRow, 'unsellable_reason' | 'sold_untried'> }) {
-  if (server.unsellable_reason === null) return server.sold_untried ? <span className="text-footnote text-muted-foreground">{SOLD_UNTRIED}</span> : null
+/** Whether what keeps the server from selling is its owner's own doing: its services frozen, or its new purchases closed (StatesCard). */
+export function heldByOwner({ unsellable_code }: Pick<ServerRow, 'unsellable_code'>): boolean {
+  return unsellable_code === 'frozen' || unsellable_code === 'sales_closed'
+}
 
-  return <span className="max-w-72 text-footnote whitespace-normal text-warning">{server.unsellable_reason}</span>
+/** What the owner holds on the server, in a line — «سرویس‌ها متوقف», «خرید و تمدید بسته», as the bot's servers say it —; null while nothing is. */
+function heldNote({ frozen_at, sales_closed_at, renewals_closed_at }: Pick<ServerRow, 'frozen_at' | 'sales_closed_at' | 'renewals_closed_at'>): string | null {
+  if (frozen_at !== null) return 'سرویس‌ها متوقف'
+  const closed = [sales_closed_at !== null && 'خرید', renewals_closed_at !== null && 'تمدید'].filter((what) => typeof what === 'string')
+  return closed.length > 0 ? `${closed.join(' و ')} بسته` : null
+}
+
+/**
+ * What the owner holds on the server themself (heldNote()), and why nothing can be sold on it now otherwise (switched off,
+ * no subscription links for a server handing them, configs on a connector that gives none, full…), as the server words
+ * it; wraps in a narrow cell. A «پنل سفارشی» sold without a full test run says so instead — no error.
+ */
+export function UnsellableNote({ server }: { server: ServerRow }) {
+  const held = heldNote(server)
+
+  return (
+    <>
+      {held !== null && <span className="text-footnote text-info">{held}</span>}
+      {server.unsellable_reason === null
+        ? server.sold_untried && <span className="text-footnote text-muted-foreground">{SOLD_UNTRIED}</span>
+        : !heldByOwner(server) && <span className="max-w-72 text-footnote whitespace-normal text-warning">{server.unsellable_reason}</span>}
+    </>
+  )
 }
 
 /** A «پنل سفارشی» sold without a full test run, by its owner's choice, as the screens name it (CustomWaiver::SOLD). */

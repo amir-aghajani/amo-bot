@@ -161,7 +161,7 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
                       {usage && ' آن را از پلن بردارید.'}
                     </p>
                   )}
-                  {server?.unsellable_reason && <p className="text-footnote text-warning">{server.unsellable_reason} تا درست نشود، مشتری این سرور را نمی‌بیند.</p>}
+                  {server?.unsellable_reason && <p className="text-footnote text-warning">{server.unsellable_reason} فعلا مشتری این سرور را نمی‌بیند.</p>}
                   {/* Not among the choices: a server the main shop's owner keeps from this (an agent's) shop. */}
                   {!server && options.data ? (
                     <p className="text-footnote text-warning">پشتیبانی فروشگاه اصلی این سرور را برای این فروشگاه پنهان کرده است؛ پلن روی آن فروخته نمی‌شود.</p>
@@ -241,7 +241,7 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
                     hint={
                       refusal(s) ??
                       (s.unsellable_reason
-                        ? `${s.unsellable_reason} تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.`
+                        ? `${s.unsellable_reason} فعلا مشتری این پلن را روی آن نمی‌بیند.`
                         : s.sold_whole
                           ? `کل سرور؛ ${SOLD_WHOLE}`
                           : `${formatNumber(s.inbounds.filter(sellable).length)} ${s.sells_packages ? 'پکیج' : 'اینباند'} قابل فروش`)

@@ -86,6 +86,16 @@ final class CustomServices
     }
 
     /**
+     * Whether a package the customer builds may renew a service now: switched on in the main shop, both lists priced, and
+     * servers set for it — whether or not one of them can take a new service now (full, its purchases closed), as a
+     * renewal makes none. What its own server says to one is asked apart (never(), Server::renews()).
+     */
+    public function renews(): bool
+    {
+        return $this->open() && $this->settings->serverIds() !== [];
+    }
+
+    /**
      * The servers a customer may build on now, in the servers' order: the builder's that can take a client
      * (ServerSelector::wholeServer()) and on which one may be built at all (never()). None while the builder is not
      * switched on and priced.

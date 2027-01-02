@@ -8,8 +8,8 @@ import { noQuota } from '@/lib/quota'
 interface ServerChoice {
   id: number
   name: string
-  /** Why nothing can be moved onto it now — the server's own answer (switched off, without subscription links, full…); null when it can. */
-  unsellable_reason: string | null
+  /** Why nothing can be moved onto it now — the server's own answer (switched off, without subscription links, full, frozen…); null when it can. */
+  moveRefusal: string | null
   /** Its running services, when the panel reads them (the owner's: every shop's); null otherwise. */
   active: number | null
   /** It sells fixed packages: no service is moved onto it (ServerSelector::NO_MOVE_TO_PACKAGES), though it may narrow the list. */
@@ -27,7 +27,7 @@ export const shopServerChoices: ServerChoices = () =>
     data.servers.map((server) => ({
       id: server.id,
       name: server.name,
-      unsellable_reason: server.unsellable_reason,
+      moveRefusal: server.move_refusal,
       active: null,
       packages: server.sells_packages,
       noQuota: noQuota(server),

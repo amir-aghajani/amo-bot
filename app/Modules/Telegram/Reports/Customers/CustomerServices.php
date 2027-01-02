@@ -18,6 +18,7 @@ use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\RefundQuotes;
 use App\Modules\Subscriptions\Services\SubscriptionActions;
+use App\Modules\Telegram\Admin\Sections\Sales\ServiceMeter;
 use App\Modules\Telegram\Admin\Sections\Sales\SubscriptionRefund;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Messages;
@@ -412,14 +413,14 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
     }
 
     /**
-     * The icon of where a service stands: ⚫️ gone from its panel, ⏸ switched off — by support, or for its balance (a
-     * metered one) —, 🔴 ended, 🟢 running.
+     * The icon of where a service stands: ⚫️ gone from its panel, ⏸ switched off — by support, with its server (frozen), or
+     * for its balance (a metered one) —, 🔴 ended, 🟢 running.
      */
     private static function icon(Subscription $service): string
     {
         return match (true) {
             $service->status === SubscriptionStatus::Deleted => '⚫️',
-            $service->status === SubscriptionStatus::Disabled, $service->meter_off_at !== null => '⏸',
+            $service->status === SubscriptionStatus::Disabled, $service->isFrozen(), $service->meter_off_at !== null => '⏸',
             self::ended($service) => '🔴',
             default => '🟢',
         };
@@ -442,6 +443,8 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
         return self::icon($service) . ' ' . match (true) {
             $service->status === SubscriptionStatus::Deleted => 'کلاینتش دیگر روی پنل نیست',
             $service->status === SubscriptionStatus::Disabled => $service->status->label() . ($meter === null ? '' : ' · شارژ کیف پول روشنش نمی‌کند'),
+            $service->isFrozen() && $service->meter_off_at !== null => $service->status->label() . ' · ' . ServiceMeter::FROZEN_UNPAID,
+            $service->isFrozen() => $service->status->label() . ' · با سرورش متوقف شده؛ زمان و حجمش کم نمی‌شود',
             $meter === MeterState::OffForBalance => $meter->label() . ' · با شارژ کیف پول خودکار روشن می‌شود',
             $meter === MeterState::PoolOut => $meter->label() . ' · با خرید حجم نمایندگی خودکار روشن می‌شود',
             $meter === MeterState::Paused => $meter->label() . ' · کیف پول تازه شارژ شده و خودکار روشن می‌شود',
@@ -630,7 +633,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
         if (!self::refundable($quote)) {
             $why = self::nothingBack($quote) . self::gifts($quote, refundable: false);
             $metered = $service->isMetered() && $service->status !== SubscriptionStatus::Deleted ? "\n" . self::METERED_DELETE : '';
-            $this->confirm($press, $service, $question . ($service->isActive() ? self::CUSTOMER_TOLD : '') . "\n" . $why . $metered, self::VIEW, CustomerCards::data(self::PREFIX, self::DELETE_SET, $press->user->id, $service->id, $quote->fingerprint), 'danger', $word, $alert);
+            $this->confirm($press, $service, $question . ($service->isInForce() ? self::CUSTOMER_TOLD : '') . "\n" . $why . $metered, self::VIEW, CustomerCards::data(self::PREFIX, self::DELETE_SET, $press->user->id, $service->id, $quote->fingerprint), 'danger', $word, $alert);
 
             return;
         }
@@ -643,7 +646,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
             ->row(CustomerCards::button('✏️ مبلغ دیگر', CustomerCards::data(self::PREFIX, self::DELETE_TYPED, $user->id, $service->id)))
             ->row(CustomerCards::button('⬅️ انصراف', CustomerCards::data(self::PREFIX, self::VIEW, $user->id, $service->id)))
             ->build()['inline_keyboard'];
-        $this->cards->show($press, $this->text($user, $service) . "\n\n" . self::breakdown($quote) . self::gifts($quote, refundable: true) . "\n\n" . $question . self::ASK_REFUND . ($service->isActive() ? self::CUSTOMER_TOLD : self::TOLD_IF_REFUND), $rows, $word, $alert);
+        $this->cards->show($press, $this->text($user, $service) . "\n\n" . self::breakdown($quote) . self::gifts($quote, refundable: true) . "\n\n" . $question . self::ASK_REFUND . ($service->isInForce() ? self::CUSTOMER_TOLD : self::TOLD_IF_REFUND), $rows, $word, $alert);
     }
 
     /** What becomes of the counted orders' gifts that do not go with the service, a line each (HTML), as the management says it. */
@@ -743,7 +746,7 @@ final class CustomerServices implements GroupHandler, AnswersPrompts
         $name = CustomerCards::name($service->remote_name);
         [$question, $yes] = $amount > 0
             ? [sprintf(self::ASK_DELETE_REFUND, $name, Money::format($amount)), CustomerCards::data(self::PREFIX, self::DELETE_REFUND, $user->id, $service->id, $amount, $seen)]
-            : [sprintf(self::ASK_DELETE, $name) . ($service->isActive() ? self::CUSTOMER_TOLD : ''), CustomerCards::data(self::PREFIX, self::DELETE_SET, $user->id, $service->id, $seen)];
+            : [sprintf(self::ASK_DELETE, $name) . ($service->isInForce() ? self::CUSTOMER_TOLD : ''), CustomerCards::data(self::PREFIX, self::DELETE_SET, $user->id, $service->id, $seen)];
         $rows = InlineKeyboard::make()->row(
             CustomerCards::button('⬅️ انصراف', CustomerCards::data(self::PREFIX, self::VIEW, $user->id, $service->id)),
             CustomerCards::button('✔️ بله', $yes, 'danger'),

@@ -48,6 +48,7 @@ const DERIVED: Record<Area, QueryKey[]> = {
     queryKeys.massGrants, // the mass gift's servers
     queryKeys.dashboards, // the servers whose panel failed
     queryKeys.everyServerTestAccount, // a server's test terms, on its page
+    queryKeys.everyServerFreeze, // whether its services are frozen, on its page
     queryKeys.testServers, // every server's test terms, and whether it gives a test now
     queryKeys.discountCodes, // the servers a code is limited to: one renamed, or gone
   ],
@@ -120,6 +121,7 @@ const DERIVED: Record<Area, QueryKey[]> = {
     queryKeys.serverChoices,
     queryKeys.everyServer,
     queryKeys.everyServerGrants, // whom a grant would reach
+    queryKeys.everyServerFreeze, // how many services its panel has switched off, or on again
     queryKeys.massGrants,
     queryKeys.dashboards,
     queryKeys.tests, // where each test stands: its service

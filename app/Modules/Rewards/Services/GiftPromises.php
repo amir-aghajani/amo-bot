@@ -137,7 +137,7 @@ final class GiftPromises
     public static function daysLeft(Subscription $subscription): int
     {
         $end = CustomerRenewal::periodInUseEnd($subscription);
-        $runs = $subscription->isActive() && !$subscription->isExpiredByTime() && !$subscription->isExpiredByTraffic();
+        $runs = $subscription->isInForce() && !$subscription->isExpiredByTime() && !$subscription->isExpiredByTraffic();
 
         return $runs && $end !== null ? max(0, intdiv($end->getTimestamp() - now()->getTimestamp(), ServiceTerms::DAY)) : 0;
     }
@@ -154,14 +154,14 @@ final class GiftPromises
             return null;
         }
         if ($order->type === OrderType::Purchase) {
-            return $server === null ? null : $this->roomOn($server, $plan, $order->amount, self::pool($plan->shop()), null, $this->delivers());
+            return $server === null ? null : $this->roomOn($server, $plan, $order->amount, self::pool($plan->shop()), null, $this->delivers(promised: true));
         }
         if ($subscription === null) {
             return null;
         }
         [$row, $pool] = $this->standing($subscription, null, self::pool($subscription->shop()));
 
-        return $this->roomOn($subscription->server, $plan, $order->amount, $pool, $row, $this->delivers());
+        return $this->roomOn($subscription->server, $plan, $order->amount, $pool, $row, $this->delivers(promised: true));
     }
 
     /**
@@ -321,16 +321,18 @@ final class GiftPromises
 
     /**
      * Whether a plan can be given as a free service now — on sale or not: it is one that may be (Rewards::givesPlan())
-     * and a server delivers it —, each plan asked once.
+     * and a server delivers it; for an order already paid (`$promised`) as it does for that (ServerSelector::promised()),
+     * or will once its services run again (awaited()): the gift waits for it —, each plan asked once.
      *
      * @return \Closure(Plan): bool
      */
-    private function delivers(): \Closure
+    private function delivers(bool $promised = false): \Closure
     {
         $delivers = [];
 
-        return function (Plan $plan) use (&$delivers): bool {
-            return $delivers[$plan->id] ??= Rewards::givesPlan($plan) && $this->selector->choices($plan) !== [];
+        return function (Plan $plan) use (&$delivers, $promised): bool {
+            return $delivers[$plan->id] ??= Rewards::givesPlan($plan)
+                && ($promised ? $this->selector->promised($plan) !== [] || $this->selector->awaited($plan) : $this->selector->choices($plan) !== []);
         };
     }
 

@@ -399,6 +399,40 @@ final class UpgradesTest extends TestCase
         self::assertSame(16, $steps, 'none after the sixteenth');
     }
 
+    /**
+     * 0.15.1's run stopped before any of its statements ends as a whole one when run again, closing and freezing nothing;
+     * and until its last, no reading of the tables alone takes it for done. Each leaves the run a place to rest.
+     */
+    public function testTheColumnsOf0151CutShortAnywhereAreFinishedWhenRunAgain(): void
+    {
+        $fresh = self::shape(self::freshInstall());
+        $upgrade = require self::ROOT . '/database/upgrades/0.15.1.php';
+        for ($stop = 1, $cut = true; $cut; $stop++) {
+            $installed = self::installedAt('0.15.0');
+            $cut = false;
+            $steps = $rests = 0;
+            $installed->beforeExecuting(static function (string $query) use (&$steps, &$cut, $stop): void {
+                if (preg_match('/^\s*(?:alter table|create index)\b/i', $query) === 1 && !$cut && ++$steps === $stop) {
+                    $cut = true;
+                    throw new \RuntimeException('stopped');
+                }
+            });
+            try {
+                $upgrade($installed->getSchemaBuilder(), $installed, static function () use (&$rests): void {
+                    $rests++;
+                });
+            } catch (\RuntimeException $e) {
+                self::assertSame('stopped', $e->getMessage());
+            }
+            self::assertSame($cut ? '0.15.0' : null, (new DatabaseVersion($installed))->shortOf('0.15.1'), "read off the tables before step {$stop}");
+            $upgrade($installed->getSchemaBuilder(), $installed);
+            foreach (['servers', 'subscriptions'] as $table) {
+                self::assertSame($fresh[$table], self::shape($installed)[$table], "{$table}, stopped before step {$stop}");
+            }
+        }
+        self::assertSame([13, 13], [$steps, $rests], 'seven columns of a server, five of a service, and an index');
+    }
+
     /** A development copy of 0.13.0 kept them there; on prefixed tables (DB_PREFIX), and nothing else of the settings is touched. */
     public function testTheGiftsKeptAmongTheSettingsGo(): void
     {

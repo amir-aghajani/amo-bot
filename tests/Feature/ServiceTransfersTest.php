@@ -30,6 +30,7 @@ use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\AutoRenewal;
 use App\Modules\Subscriptions\Services\ProvisioningService;
+use App\Modules\Subscriptions\Services\ServerFreezes;
 use App\Modules\Subscriptions\Services\ServiceTransfers;
 use App\Modules\Subscriptions\Tasks\AutoRenewTask;
 use App\Modules\Telegram\Handlers\SubscriptionHandler;
@@ -37,6 +38,7 @@ use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Notifications\ServiceCard;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Telegram\Texts\BotText;
+use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\WebText;
 use App\Modules\Users\Enums\UserStatus;
 use App\Modules\Users\Models\User;
@@ -572,6 +574,18 @@ final class ServiceTransfersTest extends DatabaseTestCase
         $said = $this->telegram()->sentTo(self::SARA);
         self::assertSame([$this->service(ServiceCard::class)->text($this->service->fresh() ?? self::fail('gone'), BotText::ServiceReceived, ['link_change' => ''])], $said);
         self::assertStringNotContainsString('«تغییر لینک»', $said[0]);
+    }
+
+    public function testAServiceFrozenWithItsServerIsSaidToBeAndNoLinkChangeIsPromised(): void
+    {
+        $this->service(ServerFreezes::class)->freeze($this->server, ['reason' => 'قطعی دیتاسنتر', 'notify' => false], $this->panelActor());
+
+        $this->transfers()->transfer($this->service->refresh(), $this->sara, $this->panelActor());
+
+        self::assertSame([BotTexts::paragraphs(
+            $this->service(ServiceCard::class)->text($this->service->fresh() ?? self::fail('gone'), BotText::ServiceReceived, ['link_change' => '']),
+            self::text(BotText::ServiceFrozenHint, ['note' => self::text(BotText::AdminNote, ['comment' => 'قطعی دیتاسنتر'])]),
+        )], $this->telegram()->sentTo(self::SARA), 'why it does not work yet, as its own screen says it');
     }
 
     public function testTheRecipientIsTheShopsCustomerByTheirTelegramId(): void

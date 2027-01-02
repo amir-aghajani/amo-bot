@@ -58,7 +58,7 @@ final class ListQueriesTest extends HttpTestCase
 
     /** What the panels' API answers with no list that grows with the shop's rows: settings, files, one row's own form. */
     private const NO_LIST = [
-        '/auth/me', '/changes', '/system', '/system/update', '/servers/drivers', '/servers/{id}/test-account', '/payments/{id}/receipt', '/payments/{id}/rikhtam', '/subscriptions/{id}/refund-quote',
+        '/auth/me', '/changes', '/system', '/system/update', '/servers/drivers', '/servers/{id}/test-account', '/servers/{id}/freeze', '/payments/{id}/receipt', '/payments/{id}/rikhtam', '/subscriptions/{id}/refund-quote',
         '/subscriptions/{id}/transfer', '/tickets/{id}/messages/{message}/attachment', '/deposits/settings', '/payment-methods/drivers', '/payment-methods/{id}/webhook', '/bot/settings', '/bot/qr-background',
         '/preferences', '/backups', '/backups/download', '/backups/kept/{name}', '/bot/report-group', '/keyboards', '/schedule', '/currencies', '/rates', '/agency/settings',
         '/bot/custom-emojis/{id}/image', '/bot/custom-emojis/{id}/animation', '/bot/texts', '/tutorials/media/{id}/file', '/website', '/mini-app', '/mini-app/logo',

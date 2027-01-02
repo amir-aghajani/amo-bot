@@ -11,7 +11,7 @@ use App\Modules\Accounts\Exceptions\AccountRefusedException;
 use App\Modules\Accounts\Http\Customer;
 use App\Modules\Accounts\Models\CustomerSession;
 use App\Modules\Notifications\Services\CustomerNotifier;
-use App\Modules\Subscriptions\Enums\SubscriptionStatus;
+use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\StaffAccounts;
 use Illuminate\Database\Eloquent\Builder;
@@ -61,7 +61,7 @@ final class MergeOffers
         }
 
         $token = $this->challenges->issue(ChallengePurpose::Merge, null, $user, ['other' => $other->id, 'holds' => $holds, 'apply' => array_filter($apply, is_string(...)), 'by_address' => $byAddress], self::TICKET_SECONDS);
-        $other->loadCount(['orders', 'subscriptions as running_count' => static fn(Builder $services) => $services->where('status', SubscriptionStatus::Active->value)]);
+        $other->loadCount(['orders', 'subscriptions as running_count' => static fn(Builder $services) => Subscription::inForce($services)]);
 
         return new MergeOffer($token, self::TICKET_SECONDS, [
             'name' => $other->name(),

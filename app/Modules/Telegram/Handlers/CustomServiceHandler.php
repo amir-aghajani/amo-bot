@@ -414,7 +414,7 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
     /**
      * The customer's service `$id` while it may be renewed with a package built; null once they were told otherwise: it
      * is not there; it has a plan since, or may not be renewed now (its renewal as it is now, RenewalHandler::checkout());
-     * or the builder is offered no more (said, with «بازگشت» to its renewal).
+     * or the builder renews no more (said, with «بازگشت» to its renewal).
      */
     private function renewing(Context $ctx, int $id, int $from): ?Subscription
     {
@@ -428,7 +428,7 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
 
             return null;
         }
-        if (!$this->custom->offered()) {
+        if (!$this->custom->renews()) {
             $this->unavailable($ctx, RenewalHandler::checkoutCallback($id, $from));
 
             return null;

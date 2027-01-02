@@ -332,6 +332,21 @@ final class CustomerNotifier
     }
 
     /**
+     * The service was frozen with its server (ServerFreezes), with the reason the owner gave, if any: nothing of it is
+     * lost.
+     */
+    public function serviceFrozen(Subscription $subscription, ?string $reason): void
+    {
+        $this->tell($subscription, NoticeType::ServiceFrozen, fn(): array => $this->serviceChanged($subscription, BotText::ServiceFrozen, ['note' => $this->adminNote($reason)]));
+    }
+
+    /** It runs again, with what was left of it. */
+    public function serviceUnfrozen(Subscription $subscription): void
+    {
+        $this->tell($subscription, NoticeType::ServiceUnfrozen, fn(): array => $this->message($this->card->text($subscription, BotText::ServiceUnfrozen), ['reply_markup' => $this->buttons->serviceOnly($subscription->id)]));
+    }
+
+    /**
      * Support deleted the service, with their note if they left one, and — `$refund`, what went back to the wallet with
      * it (Subscriptions\Services\RefundQuotes) — that amount after it, in the same slot; a wording the shop wrote without
      * that slot (%note%) has it after the message, never lost. The row is gone, so the notice is about their account,
@@ -405,13 +420,16 @@ final class CustomerNotifier
      * A service was handed to the customer (ServiceTransfers), by its previous owner or by support: what it is and where it
      * stands now, with «📊 مشاهده سرویس» — its screen has the link or configs. Its previous owner keeps those: where its
      * panel can change them (`$rotates`, ProvisioningService::rotates()), the notice says «تغییر لینک» cuts their devices
-     * off.
+     * off. One frozen with its server says that in its place: its link is not changed until it runs again.
      */
     public function serviceReceived(Subscription $subscription, bool $rotates): void
     {
-        $this->tell($subscription, NoticeType::ServiceReceived, fn(): array => $this->message($this->card->text($subscription, BotText::ServiceReceived, [
-            'link_change' => $rotates ? $this->texts->part(BotText::ServiceReceivedLinkChange) : '',
-        ]), ['reply_markup' => $this->buttons->serviceOnly($subscription->id)]));
+        $this->tell($subscription, NoticeType::ServiceReceived, fn(): array => $this->message(BotTexts::paragraphs(
+            $this->card->text($subscription, BotText::ServiceReceived, [
+                'link_change' => $rotates && !$subscription->isFrozen() ? $this->texts->part(BotText::ServiceReceivedLinkChange) : '',
+            ]),
+            $this->card->frozen($subscription),
+        ), ['reply_markup' => $this->buttons->serviceOnly($subscription->id)]));
     }
 
     /** The service got days and traffic (a grant's share, or support's extension): what, support's note, and where it stands now. */
@@ -431,6 +449,9 @@ final class CustomerNotifier
     public function expiryReminder(Subscription $subscription, bool $autoRenewHint): void
     {
         $this->tell($subscription, NoticeType::ExpiryReminder, function () use ($subscription, $autoRenewHint): array {
+            if (!$subscription->server->renews()) {
+                return $this->message($this->card->text($subscription, BotText::ExpiryReminderClosed), ['reply_markup' => $this->buttons->serviceOnly($subscription->id)]);
+            }
             $early = (string) $this->earlyGifts()->of($subscription);
             $hint = $autoRenewHint ? (string) $this->texts->part(BotText::ReminderAutoRenewHint) : '';
             $text = $this->card->text($subscription, BotText::ExpiryReminder, ['hint' => Html::of(($early === '' ? '' : "\n\n" . $early) . $hint)]);
@@ -446,7 +467,7 @@ final class CustomerNotifier
     /** «یادآوری»: most of the service's traffic is used — how much and what is left; the button opens its screen. */
     public function trafficReminder(Subscription $subscription): void
     {
-        $this->tell($subscription, NoticeType::TrafficReminder, fn(): array => $this->message($this->card->text($subscription, BotText::TrafficReminder, [
+        $this->tell($subscription, NoticeType::TrafficReminder, fn(): array => $this->message($this->card->text($subscription, $subscription->server->renews() ? BotText::TrafficReminder : BotText::TrafficReminderClosed, [
             'percent' => Messages::percent($subscription->usedBytes(), $subscription->traffic_limit_bytes),
         ]), ['reply_markup' => $this->buttons->serviceOnly($subscription->id)]));
     }

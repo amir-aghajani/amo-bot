@@ -377,7 +377,8 @@ final class OrderGifts
     }
 
     /**
-     * A lucky box's gift, drawn by weight among those it may give that can be given now; nothing left of it, it is void.
+     * A lucky box's gift, drawn by weight among those it may give that can be given now, or once a server whose services
+     * are frozen runs them again (GiftPromises::room()); nothing left of it, it is void.
      *
      * @return array<string, mixed>
      */

@@ -24,6 +24,7 @@ use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
+use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Exceptions\TermTooLongException;
 use App\Modules\Subscriptions\Models\Subscription;
@@ -483,6 +484,31 @@ final class PurchaseProvisioningTest extends DatabaseTestCase
             self::assertStringContainsString('«Multi»', $e->getMessage());
             self::assertDoesNotMatchRegularExpression('/[a-zA-Z]/', str_replace('Multi', '', $e->getMessage()), 'Persian, since the order note shows it');
         }
+    }
+
+    public function testAPaidOrderAndStaffsOwnAreRefusedWithTheServersNameAndReasonACustomerWithNeither(): void
+    {
+        $selector = $this->service(ServerSelector::class);
+        $refusal = function (bool $paid = false, bool $priced = true) use ($selector): string {
+            try {
+                $selector->resolve($this->plan, $this->berlin->id, $paid, $priced);
+            } catch (NoServerAvailableException $e) {
+                return $e->getMessage();
+            }
+
+            return 'sold';
+        };
+        $customers = "سرور \u{200E}#{$this->berlin->id} برای پلن «Multi» در دسترس نیست.";
+
+        $this->berlin->forceFill(['sales_closed_at' => now()])->save();
+        self::assertSame([$customers, '«Berlin»: ' . ServerReadiness::SALES_CLOSED, 'sold'], [$refusal(), $refusal(priced: false), $refusal(paid: true)], 'closed purchases');
+
+        $this->berlin->forceFill(['frozen_at' => now()])->save();
+        $frozen = '«Berlin»: ' . ServerReadiness::FROZEN;
+        self::assertSame([$customers, $frozen, $frozen], [$refusal(), $refusal(priced: false), $refusal(paid: true)], 'its services frozen');
+
+        $this->paris->forceFill(['is_active' => false])->save();
+        self::assertSame(['هیچ‌کدام از سرورهای پلن «Multi» الان در دسترس نیست.', $frozen], [$refusal(), $refusal(paid: true)], 'with no other server of the plan either');
     }
 
     public function testServersWithoutSubscriptionLinksAreNotOffered(): void

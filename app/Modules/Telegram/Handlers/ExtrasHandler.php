@@ -369,7 +369,7 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
     /**
      * The service cannot take the kind now: a popup on the button pressed, nothing else changes — or, for an amount
      * typed (no button to answer), a message with the way back to the service, the amount no longer awaited. Its words
-     * are ExtraUnavailable's — or, the kind's price written in a currency whose rate is not usable now, that currency's
+     * are ExtraUnavailable's — or, where it is the server or the kind's price that stops it for now, what those are
      * (paused()); for a service the wallet pays as it is used («پرداخت به ازای مصرف»), which takes none, MeteredGates'
      * (UsageExtrasRefused). An agent's shop whose selling is suspended sells no extra: it says so in place of the screen
      * (CheckoutScreen::paused()).
@@ -387,16 +387,21 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
     }
 
     /**
-     * Why `$kind` is not sold for the service now as far as its price goes, in the customer's words: the extras list it is
-     * sold from (its plan's own, else the shop's: ExtrasSettings::listFor()) is priced in a currency whose rate is not
-     * usable now (SellingCurrencies::refusal()), or a price of the kind comes past the most one may be at the rate now
-     * (CustomerExtras::TOO_MUCH) — as CustomerExtras::quote() refuses it. Null for any other reason, which
-     * ExtraUnavailable says: the shop sells no extras, or the service cannot take that kind now (CustomerExtras::refusal()).
+     * Why `$kind` is not sold for the service for now, in the customer's words, as CustomerExtras::quote() refuses it: its
+     * server's services are frozen, or its renewals — and time with them — closed; the extras list it is sold from (its
+     * plan's own, else the shop's: ExtrasSettings::listFor()) is priced in a currency whose rate is not usable now
+     * (SellingCurrencies::refusal()); or a price of the kind comes past the most one may be at the rate now
+     * (CustomerExtras::TOO_MUCH). Null for any other reason, which ExtraUnavailable says: the shop sells no extras, or the
+     * service itself cannot take that kind now (CustomerExtras::refusal()).
      */
     private function paused(Subscription $subscription, ExtraKind $kind): ?string
     {
-        if (!$this->settings->enabled() || $this->extras->refusal($subscription, $kind) !== null) {
+        if (!$this->settings->enabled()) {
             return null;
+        }
+        $refusal = $this->extras->refusal($subscription, $kind);
+        if ($refusal !== null) {
+            return in_array($refusal, [CustomerExtras::FROZEN, CustomerExtras::TIME_CLOSED], true) ? $refusal : null;
         }
         $list = $this->settings->listFor($subscription->plan);
         $paused = $this->currencies->refusal($list->currency);

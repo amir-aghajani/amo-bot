@@ -633,8 +633,15 @@ const METER_HINTS: Record<MeterState, string> = {
   off_for_balance: 'موجودی کیف پول مشتری تمام شده؛ بعد از شارژ کیف پول دوباره روشن می‌شود.',
   pool_out: 'کیف پول مشتری کافی است، ولی حجم نمایندگی این فروشگاه تمام شده؛ با خرید حجم نمایندگی خودکار دوباره روشن می‌شود.',
   paused: 'کیف پول مشتری شارژ شده و سرویس در اجرای بعدی خودکار روشن می‌شود.',
+  frozen: '',
   disabled: 'با شارژ کیف پول روشن نمی‌شود؛ «فعال کردن دوباره» را بزنید. اگر موجودی کیف پول هم تمام شده باشد، بعد از آن تا شارژ کیف پول خاموش می‌ماند.',
 }
+
+/** Under a service switched off by support while its server's services are frozen: nothing switches it on until they run. */
+const DISABLED_WHILE_FROZEN = 'سرویس‌های سرورش متوقف‌اند؛ بعد از راه افتادن دوباره آن‌ها می‌شود این سرویس را فعال کرد.'
+
+/** Under a frozen service its meter switched off too: the server running again is not enough for it. */
+const FROZEN_UNPAID = 'بعد از راه افتادن سرور هم فقط وقتی روشن می‌شود که موجودی کیف پول مشتری (و در فروشگاه نماینده، حجم نمایندگی) برایش کافی باشد.'
 
 /**
  * The service's one state line: its status — or, for one the wallet pays as it is used, its meter's state in its place
@@ -648,19 +655,37 @@ function ServiceState({ subscription }: { subscription: SubscriptionRow }) {
       <>
         <StatusBadge status={SUBSCRIPTION_STATUS[subscription.status]} />
         {subscription.status === 'disabled' && subscription.disabled_at && <span className="ms-2 text-footnote text-muted-foreground">از {formatDate(subscription.disabled_at)}</span>}
+        {subscription.status === 'disabled' && !subscription.actions.enable && <span className="block text-footnote text-muted-foreground">{DISABLED_WHILE_FROZEN}</span>}
+        <Frozen frozen={subscription.frozen} />
       </>
     )
   }
 
   const { off_at } = subscription.meter
-  const since = state === 'disabled' ? subscription.disabled_at : state === 'running' ? null : off_at
+  const since = state === 'disabled' ? subscription.disabled_at : state === 'running' || state === 'frozen' ? null : off_at
+  const hint = state === 'disabled' && !subscription.actions.enable ? DISABLED_WHILE_FROZEN : METER_HINTS[state]
   const pending = meterPending(state, subscription.meter)
   return (
     <>
       <StatusBadge status={METER_STATE[state]} />
       {since && <span className="ms-2 text-footnote text-muted-foreground">از {formatDate(since)}</span>}
-      {METER_HINTS[state] && <span className="block text-footnote text-muted-foreground">{METER_HINTS[state]}</span>}
+      {hint && <span className="block text-footnote text-muted-foreground">{hint}</span>}
       {pending && <span className="block text-footnote text-warning">{pending}</span>}
+      <Frozen frozen={subscription.frozen} />
+      {state === 'frozen' && off_at !== null && <span className="block text-footnote text-muted-foreground">{FROZEN_UNPAID}</span>}
+    </>
+  )
+}
+
+/** Since when a service is frozen with its server, what that means, and that its panel has not switched it off yet; nothing for any other. */
+function Frozen({ frozen }: { frozen: SubscriptionRow['frozen'] }) {
+  if (frozen === null) return null
+
+  return (
+    <>
+      {frozen.at && <span className="ms-2 text-footnote text-muted-foreground">از {formatDate(frozen.at)}</span>}
+      <span className="block text-footnote text-muted-foreground">با سرورش متوقف شده است؛ زمان و حجمش نگه داشته می‌شود و با راه افتادن سرویس‌های سرور ادامه می‌دهد.</span>
+      {!frozen.off && <span className="block text-footnote text-warning">هنوز روی پنل خاموش نشده است؛ مصرفش تا آن موقع حساب می‌شود.</span>}
     </>
   )
 }

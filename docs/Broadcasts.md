@@ -19,9 +19,9 @@ account. The panel follows the runs and controls them, and so does the bot's man
    - **«↪️ روش»** — «کپی» (from the bot, your link buttons under it) or «فوروارد» (with "Forwarded from" its first sender;
      a forward takes no buttons).
    - **«👥 مخاطب»** — «همه کاربران», «خریداران» (anyone who bought a service; a top-up alone is no purchase),
-     «غیرفعال‌ها» (no service running now), «غیرخریداران», one of the shop's customer groups, «نماینده‌ها» (the main bot's
-     agents), or one server's customers (a service running there) — each with how many it reaches. A list of more than
-     90 groups or servers comes in pages («بعدی», «قبلی»).
+     «غیرفعال‌ها» (no service running now, nor stopped with its server), «غیرخریداران», one of the shop's customer groups,
+     «نماینده‌ها» (the main bot's agents), or one server's customers (a service there, running or stopped with it) — each
+     with how many it reaches. A list of more than 90 groups or servers comes in pages («بعدی», «قبلی»).
    - **«📌 پین»** — pinned, quietly, in each chat.
    - **«🔘 دکمه‌ها»** — link buttons under a copy: a row a line, the buttons of a row apart by `|`, each `text - link`
      (an `http://`, `https://` or `tg://` link; 8 rows of 4 at most):
@@ -69,9 +69,9 @@ From the panel, «ادامه» leaves the next batch to the scheduler. An agent'
 
 - **«به چه سرویس‌هایی»** — «همه سرویس‌ها», «فقط سرویس‌های نماینده‌ها» (the services sold by the bots of agents whose
   agency stands), «سرویس‌های یک سرور» or «سرویس‌های مشتری‌های یک گروه». For the last, pick «گروه مشتریان»: one of the
-  main shop's customer groups ([«گروه‌ها»](Customers.md#groups), on the users page), each shown with how many of its
-  customers' services run, free tests aside. The gift then reaches the running services of the customers in that group
-  as each one's turn comes.
+  main shop's customer groups ([«گروه‌ها»](Customers.md#groups), on the users page), each shown with how many services of
+  its customers run or are stopped with their server, free tests aside. The gift then reaches those of the customers in
+  that group as each one's turn comes.
 - «تعداد روز» (0 to 365), «حجم (گیگابایت)» (0 to 10000), «دلیل» (300 characters, the customers read it), «سرویس‌های در
   انتظار اولین اتصال هم شامل شوند» (off) and «پیام به مشتری‌ها» (on) — as a [server's](Servers.md#adding-days-and-traffic).
 

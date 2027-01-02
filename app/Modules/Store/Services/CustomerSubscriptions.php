@@ -64,6 +64,12 @@ final class CustomerSubscriptions
     /** What a service shows of its own, and its customer (whose renewal prices AutoRenewal judges), loaded with it. */
     private const RELATIONS = ['plan', 'server', 'user'];
 
+    /**
+     * The list's `status` that is none: the services a customer has now — running, or frozen with their server
+     * (Subscription::inForce()).
+     */
+    private const CURRENT = 'current';
+
     /** The refusal of a new link the panel did not give, followed by what happened in a word. */
     public const NOT_ROTATED = 'لینک این سرویس عوض نشد: ';
 
@@ -127,13 +133,18 @@ final class CustomerSubscriptions
         private readonly LoggerInterface $logger,
     ) {}
 
-    /** A page of the customer's services, newest first, narrowed to a `status` when the query names one. */
+    /**
+     * A page of the customer's services, newest first, narrowed to a `status` when the query names one, or to those they
+     * have now (CURRENT).
+     */
     public function page(User $customer, PageRequest $request): Page
     {
         $query = self::of($customer)->latest('id');
         $status = $request->enum('status', SubscriptionStatus::class);
         if ($status !== null) {
             $query->where('status', $status->value);
+        } elseif ($request->text('status') === self::CURRENT) {
+            Subscription::inForce($query);
         }
 
         return Page::fetchTogether($query->with(self::RELATIONS), $request, $this->presentAll(...));

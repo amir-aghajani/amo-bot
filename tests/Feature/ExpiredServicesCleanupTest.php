@@ -246,10 +246,14 @@ final class ExpiredServicesCleanupTest extends DatabaseTestCase
             $this->subscription($this->ali, $this->plan, $this->server, 'test_ali_1', $test + ['expires_at' => now()->addHour()]),
             $this->subscription($this->ali, $this->plan, $this->server, 'test_ali_2', $test + ['starts_at' => null, 'expires_at' => null, 'duration_hours' => 24]),
             $this->subscription($this->ali, $this->plan, $this->server, 'test_ali_3', $test + ['status' => SubscriptionStatus::Expired, 'ended_at' => now()]),
+            // Never connected, and frozen with its server for two days of its time: those are no days of it.
+            $this->subscription($this->ali, $this->plan, $this->server, 'test_ali_4', $test + ['starts_at' => null, 'expires_at' => null, 'duration_hours' => 24])
+                ->forceFill(['freezes' => now()->addHours(2)->getTimestamp() . '-' . now()->addDays(2)->addHours(2)->getTimestamp()]),
         ];
+        end($services)->save();
         $cleanup = $this->service(ServiceCleanup::class);
 
-        $moments = ['2026-10-07 12:00:00', '2026-10-07 13:00:00', '2026-10-07 13:29:59', '2026-10-07 13:30:00', '2026-10-07 14:00:00', '2026-10-08 12:00:00', '2026-11-08 12:00:00'];
+        $moments = ['2026-10-07 12:00:00', '2026-10-07 13:00:00', '2026-10-07 13:29:59', '2026-10-07 13:30:00', '2026-10-07 14:00:00', '2026-10-08 12:00:00', '2026-10-10 11:59:59', '2026-10-10 12:00:00', '2026-11-08 12:00:00'];
         foreach ($moments as $moment) {
             Carbon::setTestNow($moment);
             $due = $cleanup->due(now())->modelKeys();
@@ -258,6 +262,20 @@ final class ExpiredServicesCleanupTest extends DatabaseTestCase
                 self::assertSame($at !== null && $at->lte(now()), in_array($service->id, $due, true), "{$service->remote_name} at {$moment}");
             }
         }
+    }
+
+    public function testFreeTestsThatStoodStillHoldUpNoOthers(): void
+    {
+        $this->botSettings('test_accounts', ['test_enabled' => true, 'test_cleanup' => true, 'test_cleanup_hours' => 1, 'test_unused_days' => 3]);
+        $test = ['plan_id' => null, 'is_test' => true, 'starts_at' => null, 'expires_at' => null, 'duration_hours' => 24];
+        $freeze = now()->subDays(6)->getTimestamp() . '-' . now()->subDay()->getTimestamp();
+        foreach (range(1, 101) as $i) {
+            $this->subscription($this->ali, $this->plan, $this->server, "test_ali_{$i}", $test)->forceFill(['freezes' => $freeze])->save();
+        }
+        $due = $this->subscription($this->ali, $this->plan, $this->server, 'test_ali_due', $test);
+        Subscription::query()->toBase()->update(['created_at' => now()->subDays(7)]);
+
+        self::assertSame([$due->id], $this->service(ServiceCleanup::class)->due(now())->modelKeys(), 'more than one batch of them are still to come');
     }
 
     /**

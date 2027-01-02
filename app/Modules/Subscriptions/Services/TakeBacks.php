@@ -17,6 +17,7 @@ use App\Modules\Subscriptions\Exceptions\TermTooLongException;
 use App\Modules\Subscriptions\Models\Subscription;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Carbon;
 
 /**
  * What an order gave a service, taken off it again: by its refund (undone()), or by a newer renewal that replaces it
@@ -160,7 +161,7 @@ final class TakeBacks
                 default => [],
             } + match (true) {
                 $order->gave_term => ['gave_term' => true, 'term_was' => null, 'expires_was' => null],
-                $keepsTerm => ['gave_term' => false, 'term_was' => $order->term_was, 'expires_was' => $order->expires_was, 'reset_term' => true, 'given_hours' => $hours - $between[0]],
+                $keepsTerm => ['gave_term' => false, 'term_was' => $order->term_was, 'expires_was' => self::endedAt($order, $subscription)?->subSeconds(self::frozenSince($next, $subscription)), 'reset_term' => true, 'given_hours' => $hours - $between[0]],
                 default => [],
             } + match (true) {
                 $order->gave_quota => ['gave_quota' => true, 'quota_was' => null],
@@ -172,8 +173,8 @@ final class TakeBacks
         [$extraHours, $extraBytes] = [0, 0];
         if ($last && ($keepsTerm || $keepsQuota)) {
             [$extraHours, $extraBytes] = self::extrasAfter($order, $subscription);
-            $row = (clone $subscription)->forceFill(
-                ($keepsTerm ? ['expires_at' => $order->expires_was, 'duration_hours' => $order->term_was] : [])
+            $row = $subscription->asOfNow()->forceFill(
+                ($keepsTerm ? ['expires_at' => self::endedAt($order, $subscription), 'duration_hours' => $order->term_was] : [])
                 + ($keepsQuota ? ['traffic_limit_bytes' => $subscription->usedBytes() + (int) $order->quota_was] : []),
             );
         }
@@ -283,6 +284,21 @@ final class TakeBacks
                 ->map(static fn(Order $after): Order => clone $after);
 
         return $after->filter(static fn(Order $after): bool => $after->type === OrderType::Renewal || $after->reset_term)->values();
+    }
+
+    /**
+     * The deadline of the term the renewal ended (`expires_was`) as it would stand now: later by the time the service
+     * stood frozen since.
+     */
+    private static function endedAt(Order $order, Subscription $subscription): ?Carbon
+    {
+        return $order->expires_was?->copy()->addSeconds(self::frozenSince($order, $subscription));
+    }
+
+    /** How long, in seconds, the service stood frozen since it had the order. */
+    private static function frozenSince(Order $order, Subscription $subscription): int
+    {
+        return $order->fulfilled_at === null ? 0 : $subscription->frozenSeconds($order->fulfilled_at);
     }
 
     /**

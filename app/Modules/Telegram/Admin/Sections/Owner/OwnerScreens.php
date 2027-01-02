@@ -35,6 +35,7 @@ use App\Modules\Telegram\Admin\Sections\Owner\Rates\RateSourcesScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Rates\RatesScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerDriversScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerFormScreen;
+use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerFreezeFormScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerGrantFormScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerGrantsScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerInboundsScreen;
@@ -43,6 +44,7 @@ use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerMigrationFormScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerMigrationsScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServersScreen;
+use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerStatesScreen;
 
 /**
  * The management screens of servers, the agency, payment methods and «نرخ ارز»: their ids (Telegram\Admin\Ui\Screens)
@@ -59,6 +61,8 @@ final class OwnerScreens
         ServerDriversScreen::ID => ServerDriversScreen::class,
         ServerFormScreen::ID => ServerFormScreen::class,
         ServerInboundsScreen::ID => ServerInboundsScreen::class,
+        ServerStatesScreen::ID => ServerStatesScreen::class,
+        ServerFreezeFormScreen::ID => ServerFreezeFormScreen::class,
         ServerGrantsScreen::ID => ServerGrantsScreen::class,
         ServerGrantFormScreen::ID => ServerGrantFormScreen::class,
         ServerMigrationsScreen::ID => ServerMigrationsScreen::class,

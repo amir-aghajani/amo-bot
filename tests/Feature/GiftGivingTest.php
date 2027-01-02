@@ -372,6 +372,32 @@ final class GiftGivingTest extends DatabaseTestCase
         self::assertSame(GiftNotGivenException::NOT_WAITING, $this->notGiven($gift), 'once');
     }
 
+    public function testAFreeServiceWaitsForItsFrozenServerPastTheDaysOfTryingAndIsGivenOnceItRuns(): void
+    {
+        $this->reportGroup();
+        $gift = $this->due($this->buy($this->ali, $this->plan, $this->server), GiftKind::Service, ['plan_id' => $this->week->id]);
+        $this->server->forceFill(['frozen_at' => now()])->save();
+
+        $this->later((GiftGiving::GIVE_UP_DAYS + 1) * 24 * 60);
+        $this->later(24 * 60);
+        self::assertSame([OrderGiftStatus::Due, 0], [$gift->refresh()->status, ReportMessage::query()->where('topic', Topic::Errors->value)->count()], 'not given up on, and nobody told so');
+
+        $this->server->forceFill(['frozen_at' => null])->save();
+        $this->later(3 * 60);
+        self::assertSame(OrderGiftStatus::Given, $gift->refresh()->status);
+    }
+
+    public function testAFreeServiceAFrozenServerWouldNotGiveAnywayIsGivenUpOn(): void
+    {
+        $order = $this->buy($this->ali, $this->plan, $this->server);
+        $service = $this->due($order, GiftKind::Service, ['plan_id' => $this->week->id]);
+        $this->server->forceFill(['frozen_at' => now(), 'is_active' => false])->save();
+
+        $this->later(GiftGiving::GIVE_UP_DAYS * 24 * 60);
+
+        self::assertSame([OrderGiftStatus::Void, GiftVoid::Failed], [$service->refresh()->status, $service->reason]);
+    }
+
     public function testAFreeServiceSupportCouldNotPayLeavesNoOpenOrder(): void
     {
         $order = $this->buy($this->ali, $this->plan, $this->server);

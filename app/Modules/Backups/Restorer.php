@@ -27,11 +27,12 @@ use Psr\Log\LoggerInterface;
  * Puts a checked backup file (BackupReader::read()) back in one transaction, all of it or nothing (docs/Backups.md):
  * - the whole installation: every table it holds emptied and filled from the file, the sign-ins, chats half-way and
  *   queued reports emptied (BackupTables::TRANSIENT); who is the owner in the bot (keepOwnerLinks()), each bot's webhook
- *   secret and the panels' sign-outs (keepSignOuts()) stay as they are now;
+ *   secret and the panels' sign-outs (keepSignOuts()), and which servers are frozen (KeptFreezes) stay as they are now;
  * - one shop: the same for its own rows alone — never the owner's (OWNERS_COLUMNS, OWNER_ONLY_COLUMNS,
  *   REVIEWER_COLUMNS), nor another shop's. A row naming a server that is gone now goes as its key would have it
  *   (SHOP_REFERENCES), and its «پرداخت به ازای مصرف» services go on from their panels' counts (ShopMeters). All of it
  *   in statements over sets of rows, never one a row: a shop with many orders restores as a small one does.
+ * Either way a service is frozen with its server, or not, as the panels have it now (KeptFreezes).
  * What a file is too old to hold stays as it is now: «آموزش», the payment methods' rules, the cards' customer groups,
  * «هدیه همراه خرید» (the before…() checks). Once committed, the guides' files are set straight with the restored rows
  * (TutorialFiles::sweep()).
@@ -185,6 +186,7 @@ final class Restorer
         $restore = fn(): array => ForeignKeys::without($this->db, fn(): array => $this->db->transaction(function () use ($path, $scope, $tables, $analysis, $deleteActs, $keptTutorials, $keptGifts, $keepsRules, $keepsCardGroups, $contents, $holds): array {
             // First: what the transaction reads from here on is as it is with the services' rows locked.
             $meters = $scope->shop !== null ? ShopMeters::read($this->db, $scope->shop, $analysis->metered) : null;
+            $freezes = KeptFreezes::read($this->db, $scope);
             $owners = $scope->isShop() ? $this->ownersRows($scope, $deleteActs) : null;
             $bots = $scope->isShop() ? [] : $this->db->table('bots')->get(['id', 'panel_epoch', 'webhook_secret'])->all();
             $links = $scope->isShop() ? null : $this->ownerLinks();
@@ -198,7 +200,7 @@ final class Restorer
                 $this->rowsOf($table, $scope)->delete();
             }
 
-            $rows = $this->insertAll($path, $tables, $analysis, $meters);
+            $rows = $this->insertAll($path, $tables, $analysis, $meters, $freezes);
             // Before what is put back beside the file's rows: that looks for the rows it names.
             $orphans = Orphans::settle($this->db, $tables, $scope);
             foreach ($orphans['left_out'] as $table => $count) {
@@ -223,6 +225,7 @@ final class Restorer
             } elseif ($links !== null) {
                 $this->keepSignOuts($bots);
                 $this->keepOwnerLinks($links);
+                $freezes->keepServers($this->fileColumns['servers'] ?? []);
                 $this->forgetPanelErrors($contents);
             }
             $meters?->carryOver($this->traffic);
@@ -503,11 +506,13 @@ final class Restorer
     /**
      * A metered service that comes back switched off for its balance is off since now: its shop's «حذف سرویس خاموش‌شده»
      * (Metering\Tasks\RollupUsageTask) counts its days from the restore, or it would delete at once one that was topped up
-     * since the backup and is off again only for what the restore took back.
+     * since the backup and is off again only for what the restore took back. Not one frozen with its server: its days
+     * count from when it runs again, and its customer would be told anew of a wallet that ran out meanwhile
+     * (ProvisioningService::thawed()).
      */
     private function restartOffClocks(BackupScope $scope): void
     {
-        $this->rowsOf('subscriptions', $scope)->where('metered', true)->whereNotNull('meter_off_at')->update(['meter_off_at' => Carbon::now()]);
+        $this->rowsOf('subscriptions', $scope)->where('metered', true)->whereNotNull('meter_off_at')->where('status', '!=', 'frozen')->update(['meter_off_at' => Carbon::now()]);
     }
 
     /**
@@ -564,13 +569,14 @@ final class Restorer
 
     /**
      * Every row of the file into its table, a batch at a time; a shop's row naming what is gone, as its key would have it,
-     * and its services' as `$meters` puts them right (ShopMeters::incoming()).
+     * and its services' as `$meters` puts them right (ShopMeters::incoming()); every service's as `$freezes` does
+     * (KeptFreezes::incoming()).
      * The columns the file holds of each table are noted (`fileColumns`).
      *
      * @param list<string> $tables
      * @return array<string, int>
      */
-    private function insertAll(string $path, array $tables, BackupAnalysis $analysis, ?ShopMeters $meters): array
+    private function insertAll(string $path, array $tables, BackupAnalysis $analysis, ?ShopMeters $meters, KeptFreezes $freezes): array
     {
         $restored = array_fill_keys($tables, 0);
         /** @var list<list<mixed>> $batch */
@@ -586,7 +592,7 @@ final class Restorer
             }
             if ($table !== $batchTable) {
                 $this->flush($batchTable, $batchColumns, $batch, $restored);
-                [$batchTable, $batchColumns] = [$table, $columns];
+                [$batchTable, $batchColumns] = [$table, $table === 'subscriptions' ? KeptFreezes::columns($columns) : $columns];
                 $this->fileColumns[$table] = $columns;
             }
 
@@ -612,8 +618,8 @@ final class Restorer
                 $row[$at] = null;
             }
 
-            $batch[] = $table === 'subscriptions' && $meters !== null ? $meters->incoming($columns, $row) : $row;
-            if (count($batch) * max(1, count($columns)) >= self::INSERT_VALUES) {
+            $batch[] = $table === 'subscriptions' ? $freezes->incoming($batchColumns, $meters?->incoming($columns, $row) ?? $row) : $row;
+            if (count($batch) * max(1, count($batchColumns)) >= self::INSERT_VALUES) {
                 $this->flush($batchTable, $batchColumns, $batch, $restored);
             }
         }

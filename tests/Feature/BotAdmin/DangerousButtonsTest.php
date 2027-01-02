@@ -231,6 +231,7 @@ final class DangerousButtonsTest extends BotTestCase
         return [
             // The servers.
             Nav::to('svv', 'gone', $this->server->id), Nav::to('svf', 'new', '3x-ui'), Nav::to('svf', 'save'), Nav::to('svm', 'forgot', $this->server->id), Nav::to('svgn', 'save'), Nav::to('svmn', 'start'),
+            Nav::to('svc', 'sale', $this->server->id, 1), Nav::to('svc', 'renew', $this->server->id, 1), Nav::to('svc', 'thawed', $this->server->id), Nav::to('svcf', 'save'),
             // The program's own files and what runs it.
             Nav::to('ppu', 'go', '99.0.0'), Nav::to('ppu', 'step'), Nav::to('ppu', 'cancel'), Nav::to('ppu', 'rollback'), Nav::to('ppj', 'defaults'), Nav::to('ppjt', 'df', 0, 0), Nav::to('ppw', 'onn'), Nav::to('ppw', 'offf'),
             Nav::to('ppa', 'save'), Nav::to('ppt', 'save'), Nav::to('ppt', 'g', 'webhook_secret'), Nav::to('ppd', 'save'), Nav::to('ppd', 'test'), Nav::to('ppm', 'save'), Nav::to('ppn', 'save'), Nav::to('ppv', 'cron'),

@@ -25,6 +25,7 @@ use App\Modules\Subscriptions\Tasks\GrantsTask;
 use App\Modules\Subscriptions\Tasks\MigrationsTask;
 use App\Modules\Subscriptions\Tasks\NextPeriodTask;
 use App\Modules\Subscriptions\Tasks\SendRemindersTask;
+use App\Modules\Subscriptions\Tasks\ServerFreezesTask;
 use App\Modules\Subscriptions\Tasks\SyncSubscriptionsTask;
 use App\Modules\Support\Tasks\PruneTicketsTask;
 use App\Modules\Telegram\Tasks\DailyReportTask;
@@ -55,6 +56,7 @@ final class ShopScheduleTest extends DatabaseTestCase
             SendBroadcastsTask::class => [1, 'each shop', '00:00'],
             AutoRenewTask::class => [30, 'each shop', '00:00'],
             NextPeriodTask::class => [10, 'each shop', '00:00'],
+            ServerFreezesTask::class => [1, 'across shops', '00:00'],
             GrantsTask::class => [1, 'across shops', '00:00'],
             MigrationsTask::class => [1, 'across shops', '00:00'],
             SyncSubscriptionsTask::class => [15, 'across shops', '00:05'],

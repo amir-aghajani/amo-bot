@@ -465,4 +465,17 @@ final class CustomerServicesTest extends CustomerCardTestCase
     {
         return $this->subscription($this->ali, $this->plan, $this->server, $name, $overrides);
     }
+
+    public function testAServiceFrozenWithItsServerIsShownOffAndItsDeleteSaysTheCustomerIsTold(): void
+    {
+        $id = $this->ali->id;
+        $service = $this->owned('ali_1');
+        $service->forceFill(['status' => SubscriptionStatus::Frozen, 'frozen_at' => now()])->save();
+
+        $this->send($this->press("us:o:{$id}"));
+        self::assertStringContainsString("\n⏸ <code>ali_1</code>", $this->params(0)['text']);
+
+        $this->send($this->press("us:r:{$id}:{$service->id}"));
+        self::assertStringContainsString('این کار برگشت ندارد. مشتری خبردار می‌شود.', $this->params(0)['text'], 'as of a running one');
+    }
 }

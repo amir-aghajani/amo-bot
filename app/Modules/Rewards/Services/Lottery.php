@@ -234,9 +234,10 @@ final class Lottery
     private function winners(LotteryDraw $draw, Reward $prize, array $entries): array
     {
         if ($prize->kind->onService()) {
-            // Days and traffic go on a service: those with none running that may take them (Rewards::serviceFor()) are left
-            // out at once, as each would be passed over once drawn — the others' chances are the same.
-            $running = Subscription::active()->where('is_test', false)->where('metered', false)->whereIn('user_id', array_keys($entries))->distinct()->pluck('user_id')->all();
+            // Days and traffic go on a service: those with none (one frozen with its server is one) that may take them
+            // (Rewards::serviceFor()) are left out at once, as each would be passed over once drawn — the others' chances
+            // are the same.
+            $running = Subscription::inForce(Subscription::query())->where('is_test', false)->where('metered', false)->whereIn('user_id', array_keys($entries))->distinct()->pluck('user_id')->all();
             $entries = array_intersect_key($entries, array_flip($running));
         }
         $customers = User::query()->whereIn('id', array_keys($entries))->get()->keyBy('id');

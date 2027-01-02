@@ -1076,7 +1076,7 @@ final class ShopReports
             sprintf("🎁 <b>هدیه سفارش \u{200E}#%d داده نشد</b>", $order->id),
             '👤 ' . self::customer($order->user),
             '🎁 ' . self::field($gift->line()?->words() ?? $gift->offer_name) . ' · ' . self::inLine($gift->offer_name),
-            sprintf('ربات %s روز تلاش کرد و نتوانست هدیه را بدهد (سروری برای تحویلش در دسترس نبود یا فروش متوقف بود). برای امتحان دوباره، در صفحه همین سفارش «دوباره بده» را بزنید.', Persian::number(GiftGiving::GIVE_UP_DAYS)),
+            sprintf('ربات دست‌کم %s روز تلاش کرد و نتوانست هدیه را بدهد (سروری برای تحویلش در دسترس نبود یا فروش متوقف بود). برای امتحان دوباره، در صفحه همین سفارش «دوباره بده» را بزنید.', Persian::number(GiftGiving::GIVE_UP_DAYS)),
         ]), 'keyboard' => self::managing($order->user)]);
     }
 

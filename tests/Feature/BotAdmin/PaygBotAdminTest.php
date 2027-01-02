@@ -309,6 +309,14 @@ final class PaygBotAdminTest extends BotTestCase
         $this->tapAs(Nav::to('sb'));
         self::assertNotEmpty(array_filter($this->buttonLabels(0), static fn(string $label): bool => str_contains($label, 'ali_m · مصرفی · خاموش')), 'its row says it');
 
+        // Frozen with its server besides: what it waits for afterwards is said, and of one that is not off, nothing.
+        foreach ([true, false] as $off) {
+            $service->refresh()->forceFill(['status' => SubscriptionStatus::Frozen, 'frozen_at' => now()] + ($off ? [] : ['meter_off_at' => null]))->save();
+            $this->tapAs(Nav::to('sbv', 'show', $service->id));
+            self::assertSame([1, $off ? 1 : 0], [substr_count($this->said()[0], 'متوقف‌شده'), substr_count($this->said()[0], ServiceMeter::FROZEN_UNPAID)]);
+        }
+        $service->refresh()->forceFill(['status' => SubscriptionStatus::Active, 'frozen_at' => null])->save();
+
         // Its delete: nothing goes back, no «only from the shop», asked once.
         $this->tapAs(Nav::to('sbv', 'de', $service->id));
         $asked = $this->said()[0];
@@ -697,5 +705,10 @@ final class PaygBotAdminTest extends BotTestCase
         $this->send($this->groupTap("us:e:{$this->ali->id}:{$service->id}", 5252, $threads['users']));
         self::assertSame('⏸ دیگر غیرفعال نیست، ولی هنوز خاموش است؛ دلیلش در وضعیت سرویس آمده است.', $this->popup());
         self::assertStringContainsString('🚦 وضعیت: ⏸ خاموش به‌خاطر موجودی', $this->lastSaid());
+
+        // Frozen with its server besides: what it waits for once that runs again.
+        $service->refresh()->forceFill(['status' => SubscriptionStatus::Frozen, 'frozen_at' => now()])->save();
+        $this->send($this->groupTap("us:v:{$this->ali->id}:{$service->id}", 5252, $threads['users']));
+        self::assertStringContainsString('🚦 وضعیت: ⏸ متوقف‌شده · ' . ServiceMeter::FROZEN_UNPAID, (string) ($this->params(0)['text'] ?? ''));
     }
 }

@@ -69,7 +69,7 @@ final class Sales
 
     private const ORDER_MARKS = ['pending' => '⏳', 'paid' => '🟡', 'processing' => '🟡', 'fulfilled' => '✅', 'failed' => '🔴', 'cancelled' => '🚫', 'refunded' => '↩️'];
     private const PAYMENT_MARKS = ['pending' => '⏳', 'awaiting_review' => '🧾', 'paid' => '✅', 'failed' => '🔴', 'cancelled' => '🚫', 'refunded' => '↩️'];
-    private const SUBSCRIPTION_MARKS = ['active' => '🟢', 'expired' => '⌛️', 'disabled' => '⏸', 'deleted' => '🗑'];
+    private const SUBSCRIPTION_MARKS = ['active' => '🟢', 'frozen' => '❄️', 'expired' => '⌛️', 'disabled' => '⏸', 'deleted' => '🗑'];
     private const DEPOSIT_MARKS = ['received' => '🟡', 'matched' => '✅', 'unmatched' => '❓', 'ambiguous' => '⚖️', 'ignored' => '🙈', 'test' => '🧪'];
 
     /** Under an online payment held for support. */
@@ -447,7 +447,7 @@ final class Sales
             'id' => (int) ($server['id'] ?? 0),
             // As every line and button shows it (Fmt::name()): its id is what a button carries.
             'name' => Fmt::name((string) ($server['name'] ?? '')),
-            'reason' => Json::text($server, 'unsellable_reason'),
+            'reason' => Json::text($server, 'move_refusal'),
             'active' => $owner && is_numeric(Json::part($server, 'counts')['active_subscriptions'] ?? null) ? (int) Json::part($server, 'counts')['active_subscriptions'] : null,
             // The owner's rows say it among their capabilities, the plan form's in a word of their own.
             'packages' => Json::on($owner ? Json::part($server, 'capabilities') : $server, $owner ? 'packages' : 'sells_packages'),
@@ -536,6 +536,37 @@ final class Sales
     public static function removal(string $iso): string
     {
         return Fmt::date($iso, true) . ' (' . (Fmt::moment($iso)?->isFuture() === true ? self::left($iso) : 'در نوبت حذف') . ')';
+    }
+
+    /**
+     * Whether the service still has its term to live: it runs, or is frozen with its server.
+     *
+     * @param array<array-key, mixed> $service
+     */
+    public static function inForce(array $service): bool
+    {
+        return in_array($service['status'] ?? null, SubscriptionStatus::IN_FORCE, true);
+    }
+
+    /**
+     * A service's state, and since when where it was switched off or frozen — one its panel has not switched off yet
+     * says so, its use counting until then — (HTML).
+     *
+     * @param array<string, mixed> $service
+     */
+    public static function standing(array $service): string
+    {
+        $status = (string) ($service['status'] ?? '');
+        $frozen = Json::part($service, 'frozen');
+        $since = match ($status) {
+            'disabled' => Json::text($service, 'disabled_at'),
+            'frozen' => Json::text($frozen, 'at'),
+            default => null,
+        };
+
+        return Fmt::e(self::word(self::subscriptionStatuses(), $status))
+            . ($since === null ? '' : ' · از ' . Fmt::date($since, true))
+            . ($status === 'frozen' && !Json::on($frozen, 'off') ? ' <i>(هنوز روی پنل خاموش نشده؛ مصرفش تا خاموش شدن حساب می‌شود)</i>' : '');
     }
 
     /**

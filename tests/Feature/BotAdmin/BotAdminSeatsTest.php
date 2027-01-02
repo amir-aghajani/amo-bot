@@ -57,7 +57,7 @@ final class BotAdminSeatsTest extends BotTestCase
 {
     /** The owner's seat alone, in any shop: the servers, the agency, the mass gift, the update, the webhooks, the shop switcher. */
     private const OWNERS = [
-        'sv', 'sva', 'svf', 'svg', 'svgn', 'svi', 'svm', 'svmf', 'svmn', 'svv', 'tsrv',
+        'sv', 'sva', 'svc', 'svcf', 'svf', 'svg', 'svgn', 'svi', 'svm', 'svmf', 'svmn', 'svv', 'tsrv',
         'ag', 'age', 'agh', 'agk', 'agkn', 'agkv', 'agl', 'agr', 'agra', 'agrn', 'agrv', 'ags', 'agt', 'agv',
         'mg', 'mgn', 'mgv', 'ppu', 'ppw', 'shop',
     ];

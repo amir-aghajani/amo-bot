@@ -13,6 +13,7 @@ use App\Modules\Accounts\Services\EmailSignIn;
 use App\Modules\Accounts\Services\MergeOffers;
 use App\Modules\Auth\Exceptions\SignInRefusedException;
 use App\Modules\Store\Models\Website;
+use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Users\Models\User;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
@@ -587,5 +588,15 @@ final class IdentitiesTest extends HttpTestCase
         $sent = $mail->to($address);
 
         return $this->postJson($this->storeApi($this->website, '/me/identities/email/verify'), ['email' => $address, 'code' => RecordingMailTransport::codeIn($sent[array_key_last($sent)])]);
+    }
+
+    public function testAnAccountsFrozenServiceIsCountedInTheMergeOffered(): void
+    {
+        $this->telegramLogin();
+        $ali = $this->customer(['username' => 'ali']);
+        $server = $this->fakeServer();
+        $this->subscription($ali, $this->plan([], $server), $server, 'ali_1')->forceFill(['status' => SubscriptionStatus::Frozen, 'frozen_at' => now()])->save();
+        $this->bearer($this->customerSession($this->webCustomer()));
+        self::assertSame(1, $this->decode($this->linkTelegram())['merge']['account']['services']);
     }
 }

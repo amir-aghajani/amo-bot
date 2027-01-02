@@ -7,7 +7,7 @@ namespace App\Modules\Users\Services;
 use App\Core\Database\Page;
 use App\Core\Database\PageRequest;
 use App\Modules\Auth\Services\Reviewers;
-use App\Modules\Subscriptions\Enums\SubscriptionStatus;
+use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Gates\PhoneRequirement;
 use App\Modules\Users\Contracts\CustomerTiers;
 use App\Modules\Users\Enums\UserRole;
@@ -188,13 +188,16 @@ final class UserDirectory
         ];
     }
 
-    /** @return array<int|string, string|\Closure> withCount()/loadCount() argument: plain counts plus the active-subscriptions one. */
+    /**
+     * @return array<int|string, string|\Closure> withCount()/loadCount() argument: plain counts plus that of the services
+     *                                            in force.
+     */
     private static function counts(): array
     {
         return [
             'orders',
             'subscriptions',
-            'subscriptions as active_subscriptions_count' => static fn(Builder $q) => $q->where('status', SubscriptionStatus::Active->value),
+            'subscriptions as active_subscriptions_count' => static fn(Builder $q) => Subscription::inForce($q),
         ];
     }
 

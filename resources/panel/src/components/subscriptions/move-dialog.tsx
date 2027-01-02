@@ -106,7 +106,7 @@ function MoveBody({ subscriptions, batch, servers: readServers, onClose }: { sub
               {options.map((server) => {
                 // A server that cannot take a service now shows the server's reason; one selling fixed packages takes none moved,
                 // one whose panel holds no traffic limit none that has one.
-                const refused = server.unsellable_reason ?? (server.packages ? NO_MOVE_TO_PACKAGES : server.noQuota && limited > 0 && limited === movable.length ? NO_QUOTA_MOVE : null)
+                const refused = server.moveRefusal ?? (server.packages ? NO_MOVE_TO_PACKAGES : server.noQuota && limited > 0 && limited === movable.length ? NO_QUOTA_MOVE : null)
                 return (
                   <SelectItem
                     key={server.id}

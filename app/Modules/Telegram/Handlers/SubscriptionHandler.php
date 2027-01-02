@@ -7,7 +7,6 @@ namespace App\Modules\Telegram\Handlers;
 use App\Core\Exceptions\DomainRuleException;
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Bots\CurrentBot;
-use App\Modules\Catalog\Services\SellingCurrencies;
 use App\Modules\Metering\Enums\MeterState;
 use App\Modules\Metering\MeteredGates;
 use App\Modules\Metering\Services\Meter;
@@ -133,7 +132,6 @@ final class SubscriptionHandler implements Handler
         private readonly LoggerInterface $logger,
         private readonly PriceDisplay $prices,
         private readonly CustomerRenewal $renewals,
-        private readonly SellingCurrencies $currencies,
         private readonly SubscriptionActions $actions,
         private readonly MeteringSettings $metering,
         private readonly EarlyRenewalGifts $earlyGifts,
@@ -386,11 +384,11 @@ final class SubscriptionHandler implements Handler
     /**
      * «تمدید خودکار» set `$on`, as the button tapped says — so a second tap of it before the buttons were redrawn sets
      * the same again —: only the buttons are redrawn. Turning it on says when it renews and what the wallet pays.
-     * Refused, the popup says so — in its plan's currency's words while that is what stops it (a plan priced in a currency
-     * whose rate is not usable now renews nothing: SellingCurrencies::planRefusal()) —: the buttons are redrawn without the
-     * switch — or, the service handed to someone else meanwhile, nothing of it is drawn: the screen says it was not
-     * found, as any of its buttons would. A service the wallet pays as it is used has no switch, whatever the button sets
-     * (UsageAutoRenewRefused).
+     * Refused, the popup says what stops it for now where the customer has words for it (AutoRenewUnavailableException:
+     * its server's services frozen or its renewals closed, its plan's currency), else that it is not available: the
+     * buttons are redrawn without the switch — or, the service handed to someone else meanwhile, nothing of it is drawn:
+     * the screen says it was not found, as any of its buttons would. A service the wallet pays as it is used has no
+     * switch, whatever the button sets (UsageAutoRenewRefused).
      */
     private function setAutoRenew(Context $ctx, Subscription $subscription, bool $on): void
     {
@@ -402,10 +400,8 @@ final class SubscriptionHandler implements Handler
         }
         try {
             $this->autoRenewal->set($subscription, $on);
-        } catch (AutoRenewUnavailableException) {
-            $plan = $on ? $subscription->plan : null;
-            $paused = $plan !== null && $plan->for_renewal ? $this->currencies->planRefusal($plan)?->getMessage() : null;
-            $ctx->answer($paused ?? $this->texts->get(BotText::AutoRenewUnavailable), alert: true);
+        } catch (AutoRenewUnavailableException $e) {
+            $ctx->answer($e->why ?? $this->texts->get(BotText::AutoRenewUnavailable), alert: true);
             $still = $this->services->find($ctx, $subscription->id);
             if ($still !== null) {
                 $ctx->editKeyboard($this->keyboard($still, $this->rotates($still)));
@@ -424,12 +420,13 @@ final class SubscriptionHandler implements Handler
     }
 
     /**
-     * Whether «تغییر لینک» is offered: its panel can change a client's link — and the service is not switched off for its
-     * balance (`meter_off_at`: its panel may hand a switched-off client's notice configs, ProvisioningService::rotatable()).
+     * Whether «تغییر لینک» is offered: its panel can change a client's link — and the service is not frozen with its server,
+     * nor switched off for its balance (`meter_off_at`: its panel may hand a switched-off client's notice configs,
+     * ProvisioningService::rotatable()).
      */
     private function rotates(Subscription $subscription): bool
     {
-        return $subscription->meter_off_at === null && $this->provisioning->rotates($subscription);
+        return !$subscription->isFrozen() && $subscription->meter_off_at === null && $this->provisioning->rotates($subscription);
     }
 
     /** Whether the service's link may change now: it is active, and not switched off for its balance. */
@@ -585,6 +582,7 @@ final class SubscriptionHandler implements Handler
 
         return BotTexts::paragraphs(
             $text,
+            $this->card->frozen($subscription),
             $this->credentials($subscription),
             $ahead,
             (string) $ahead === '' ? $this->earlyGifts->of($subscription) : '',
@@ -653,6 +651,7 @@ final class SubscriptionHandler implements Handler
 
         return BotTexts::paragraphs(
             $text,
+            $this->card->frozen($subscription),
             $this->credentials($subscription),
             $state === BotText::ServiceStatusUsageOff ? $this->texts->part(BotText::ServiceUsageOffHint, ['need' => $this->card->resumeNeed($meter)]) : '',
             $removal === null ? '' : $this->texts->part(BotText::ServiceUsageRemoval, ['date' => Persian::date($removal, withTime: true)]),
@@ -673,6 +672,7 @@ final class SubscriptionHandler implements Handler
 
         return match ($this->metering->stateOf($meter, $customer->spendable())) {
             MeterState::Disabled => BotText::ServiceStatusDisabled,
+            MeterState::Frozen => BotText::ServiceStatusFrozen,
             MeterState::Running => BotText::ServiceStatusUsageOn,
             MeterState::OffForBalance => BotText::ServiceStatusUsageOff,
             MeterState::Paused, MeterState::PoolOut => BotText::ServiceStatusUsagePaused,
@@ -705,6 +705,7 @@ final class SubscriptionHandler implements Handler
         return $this->texts->part(match (true) {
             $subscription->status === SubscriptionStatus::Deleted => BotText::ServiceStatusDeleted,
             $subscription->status === SubscriptionStatus::Disabled => BotText::ServiceStatusDisabled,
+            $subscription->isFrozen() => BotText::ServiceStatusFrozen,
             $subscription->isExpiredByTraffic() => BotText::ServiceStatusDepleted,
             $subscription->isExpiredByTime(), $subscription->status === SubscriptionStatus::Expired => BotText::ServiceStatusExpired,
             $client !== null && !$client->enabled => BotText::ServiceStatusDisabled,
@@ -755,7 +756,8 @@ final class SubscriptionHandler implements Handler
     /**
      * A metered service's buttons («پرداخت به ازای مصرف»): refresh; what it hands over (deliveryButtons()); «➕ افزایش
      * موجودی», the wallet's top-up, while the shop takes top-ups (Bot::sells()) and the wallet is what keeps it running or
-     * switches it on (Meter::stateOf(): Running, OffForBalance — never while paused, nor switched off by support);
+     * switches it on (Meter::stateOf(): Running, OffForBalance, or Frozen with the wallet empty — never while paused, nor
+     * switched off by support);
      * report | change link, «📚 آموزش اتصال», as keyboard() lays them out; «🗑️ حذف سرویس»; back to the list page the
      * service is on.
      *
@@ -781,7 +783,11 @@ final class SubscriptionHandler implements Handler
     /** Whether a metered service's screen offers «➕ افزایش موجودی» (usageKeyboard()). */
     private function topsUp(Subscription $subscription): bool
     {
-        return CurrentBot::get()->sells() && in_array($this->metering->stateOf($subscription, $subscription->user->spendable()), [MeterState::Running, MeterState::OffForBalance], true);
+        return CurrentBot::get()->sells() && match ($this->metering->stateOf($subscription, $subscription->user->spendable())) {
+            MeterState::Running, MeterState::OffForBalance => true,
+            MeterState::Frozen => $this->card->offForWallet($subscription),
+            default => false,
+        };
     }
 
     /**

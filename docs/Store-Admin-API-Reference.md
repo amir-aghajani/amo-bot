@@ -1756,7 +1756,7 @@ All the shop's services: sold, renewed or given, the free test accounts, and tho
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
-| `status` | query | string | no | The status tab: a SubscriptionStatus, or `expiring` (active services ending within `meta.expiring_days`, free test accounts aside). Empty for all |
+| `status` | query | string | no | The status tab: a SubscriptionStatus, `expiring` (active services ending within `meta.expiring_days`, free test accounts aside), or `current` (those their customers have now: active or frozen). Empty for all |
 | `kind` | query | [SubscriptionKind](API-Schemas.md#subscriptionkind) | no | Only the services of this kind. Empty for all |
 | `server` | query | integer | no | A server's id: only the services on it |
 | `user` | query | integer | no | A customer's id: only their rows (their page links here) |

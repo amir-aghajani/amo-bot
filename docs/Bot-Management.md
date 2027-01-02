@@ -714,7 +714,7 @@ A start or an end is typed as a Jalali day, an hour after it if you like, in the
   سرویس · ۲/۲ اینباند»). A server's card — its state, connector, panel address, inbounds, services, what its customers
   get («تحویل سرویس») —: «🔌 بررسی اتصال» (blue), «🔄 خواندن اینباندها از پنل», «📡 اینباندها» (each a button «🟢» for sale
   or «⏸» not, a tap the other), «✏️ تنظیمات اتصال» (its connector's own form), «🧪 اکانت تست», «🎁 افزودن زمان و حجم» to
-  its services, «🔀 انتقال سرویس‌ها» to another server, «📋 کپی آدرس پنل», and «🗑 حذف سرور» in red. A server whose panel
+  its services, «🔀 انتقال سرویس‌ها» to another server, «🚦 فروش و توقف», «📋 کپی آدرس پنل», and «🗑 حذف سرور» in red. A server whose panel
   has no inbounds (Hiddify Manager, wg-easy, X-Panel, «پنل سفارشی») is sold whole: its row says «کل سرور», and its card
   says so in place of the inbounds' count, without «🔄 خواندن اینباندها از پنل» or «📡 اینباندها». A panel serving no
   subscription links is told what to do in its connector's words; a server delivering configs, or a username and
@@ -737,6 +737,11 @@ A start or an end is typed as a Jalali day, an hour after it if you like, in the
   the web panel) is said over the list, «ℹ️ …: بدون آزمایش کامل», and over its card with what that means and since when;
   a save here keeps that choice while its address and «تحویل سرویس» stay
   ([selling without the full test](Custom-Panel.md#selling-without-the-full-test)).
+  - **«🚦 فروش و توقف»** — the panel's «فروش و توقف سرویس‌ها»: «خرید» and «تمدید», each closed or opened at a tap, and «❄️
+    توقف سرویس‌ها», which opens a form that says what it does and asks the reason and «خبر به مشتری‌ها». While stopped, the
+    card says since when, why and how many services the panel has switched off, with «▶️ راه انداختن سرویس‌ها» (asked
+    first), «دلیل و خبر به مشتری‌ها» and, while work is left, «⏩ پیشبرد» to do some of it now — the scheduler does it
+    anyway ([Servers](Servers.md#stopping-its-services)).
 - **«🤝 نمایندگان»** (the owner's) — a card of the program, its «درخواست‌های در انتظار» saying how many are renewals
   («۳ (۱ تمدید)»); «📥 درخواست‌ها» (by state, by kind — «هر دو نوع», «🤝 نمایندگی», «🔄 تمدید» —, «↕️ تازه‌ترین اول»
   or «قدیمی‌ترین اول»; a request to become an agent approved with a level, credit, end and monthly minimum — «✔️ تایید

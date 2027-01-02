@@ -21,6 +21,7 @@ less than a day before its end the bot and the panels give its hour too, and the
 |---|---|
 | «همه» | Every service |
 | «فعال» | Running, or waiting for their first connection |
+| «متوقف‌شده» | Stopped with their server («توقف سرویس‌ها», [Servers](Servers.md#stopping-its-services)): off for now, their time and traffic kept |
 | «رو به انقضا» | Active services ending within three days (counted beside it); one still waiting has no end yet, and a free test is never here |
 | «منقضی‌شده» | Ended by time or traffic — renewed, they run again |
 | «غیرفعال» | Switched off by support |
@@ -71,6 +72,11 @@ be done with it now:
 | «انتقال به مشتری دیگر» | Anything but a free test or a service gone from its panel | [Below](#handing-a-service-to-another-customer) | Both told: it left the one, it is the other's |
 | «حذف سرویس» | While no order of it is open | Asks for an optional note, and offers part of what was paid back to the wallet ([below](#money-back-with-a-delete)); the client off its panel and the service off the shop — no trace but the report group's «حذف سرویس‌ها», which names who deleted it; the orders that sold it keep their record | Told when it was still active, or money went back to their wallet; otherwise an ended or switched-off one goes quietly |
 
+**A service stopped with its server** («متوقف‌شده») says since when in its dialog, and that its panel has not
+switched it off yet, while it has not. Its end moves on with the clock, so the days left stay the same. It is read, given days and traffic, moved, handed on and deleted as an active
+one; «غیرفعال کردن» waits until it runs: «این سرویس همراه سرورش متوقف شده است و …». Moved to another server, it runs there at
+once ([Servers](Servers.md#stopping-its-services)).
+
 **«حذف سرویس» waits for the service's open orders.** While a renewal or an extra of it is unpaid, being delivered or
 failed, the button is not offered, and a delete sent from elsewhere is refused: «سفارش #… این سرویس هنوز تمام نشده
 است…». Deliver, cancel or refund that order first ([Orders and payments](Orders-And-Payments.md)), then delete the
@@ -111,8 +117,8 @@ the [mass gift](Broadcasts.md#the-mass-gift).
 
 ### Moving services
 
-«انتقال به سرور دیگر» — from a service's dialog, or the bar under the list for the services ticked — moves active
-services to another server. Pick «سرور مقصد»: a server that cannot take a service is shown with why (switched off, full,
+«انتقال به سرور دیگر» — from a service's dialog, or the bar under the list for the services ticked — moves services
+that run, or are stopped with their server, to another server. Pick «سرور مقصد»: a server that cannot take a service is shown with why (switched off, full,
 not checked, no subscription links, no configs or username and password from its connector, its connector missing, one
 that sells packages: «این سرور پکیجی است؛ سرویسی به آن منتقل نمی‌شود.»); one whose panel holds no traffic limit
 (wg-easy, or a «پنل سفارشی» whose recipe [does not send it](Custom-Panel.md#a-traffic-limit-on-the-panel)) takes only
@@ -120,7 +126,7 @@ services of unlimited traffic («پنل این سرور حجم را محدود �
 [Servers](Servers.md#a-server-whose-panel-holds-no-traffic-limit)); and a server whose inbounds offer nothing to sell
 for a service's plan refuses it («اینباند قابل فروشی ندارد؛ …»). A service on a server that sells packages is not moved:
 «این سرور پکیجی است؛ سرویسی از آن منتقل نمی‌شود.» «انتقال n سرویس» then moves them one at a time, a line of progress
-each; services not active, or on that server already, are left as they are.
+each; any other, or one on that server already, is left as it is.
 
 For each: the old panel is read, one client is made on the target — the same name unless the target has it, the traffic
 left as its quota, the same end (or the same term still waiting for its first connection) —, then the old client is
@@ -363,6 +369,9 @@ is the shop's renewal method ([Bot settings](Bot-Settings.md#renewal)); what it 
   mistake.
 - **A server that sells packages** queues nothing of the shop's: each renewal buys the package again, and nothing is
   replaced ([above](#a-service-on-a-server-that-sells-packages)).
+- **Not while its server is closed to renewals, or stopped**: no service there is renewed, by its customer or by
+  «تمدید خودکار», until you open it ([Servers](Servers.md#closing-purchases-and-renewals)). A renewal paid before that is
+  delivered.
 - **In an agent's shop** the agent's pool gets back the traffic a replaced renewal drew, less what the customer used of
   it («بازگشت حجم مصرف‌نشده تمدید جایگزین‌شده · سفارش #…»), and that traffic counts as the pool is weighed for the new
   renewal.
@@ -510,8 +519,11 @@ How often each of these runs is a default: you set it in
   device limit takes over and — with the traffic not carried — what is left of the old traffic goes and the new
   period's begins. A renewal before then replaces the one queued ([renewals](#renewals)). The dialog's «دوره بعدی» shows the traffic part; «کاربر هم‌زمان» says from when the plan's device
   limit holds («از …: ۱ کاربر») while it differs from the one now — also for a renewal whose traffic counted at once.
+- **A stopped server's services** — every minute by default, those of a server whose services you stopped are switched off
+  on its panel, or on again once you let them run, and their customers told
+  ([Servers](Servers.md#stopping-its-services)).
 - **«یادآوری»** — a service near its end, or near its traffic's end, is told once while it stays there (both off until
-  switched on, [Bot settings](Bot-Settings.md#reminders)). A free test never is.
+  switched on, [Bot settings](Bot-Settings.md#reminders)). A free test never is, nor a service stopped with its server.
 - **The automatic removal**, every 15 minutes by default, after the sync, in every shop that has ended services or tests
   — a stopped agent's too —, by each shop's rules, quietly (the customer not told; the report group's «حذف سرویس‌ها»
   lists the ended services each run removed, in one report): a service that ended — its time or traffic ran out, or its
@@ -522,13 +534,15 @@ How often each of these runs is a default: you set it in
   when its panel said its traffic was used up or its client gone; one that runs again starts afresh. Each is read from
   its panel again first, so one renewed, extended or connected to since the sync stays. One switched off here is left
   for you, and one with an order about it still open — a renewal waiting for its receipt, a delivery waiting for
-  support's retry — waits for it. A run takes at most 100 of each rule in a shop, the oldest first; the rest wait for
+  support's retry — waits for it. So does one whose server is closed to renewals or stopped: its hours count from when its
+  customer can renew again. A run takes at most 100 of each rule in a shop, the oldest first; the rest wait for
   the next. The bot's service screen and the shop's website tell the customer when an ended service goes.
 
 ## Watch out for
 
 - **«حذف سرویس» leaves no trace** and cannot be undone; the customer of a running service is told. To stop a service
-  for a while, switch it off.
+  for a while, switch it off; its days go on meanwhile. To stop a whole server's with their days kept, see
+  [«توقف سرویس‌ها»](Servers.md#stopping-its-services).
 - **No service may end after 17 January 2038 («۲۸ دی ۱۴۱۶»)**, the last day the shop can keep. A purchase, a renewal,
   extra days or days you give that would end one later are refused before anything is charged or sent to a panel: «تاریخ
   پایان سرویس نمی‌تواند بعد از ۲۸ دی ۱۴۱۶ باشد؛ مدت کوتاه‌تری انتخاب کنید.» A new service is judged as if it connected

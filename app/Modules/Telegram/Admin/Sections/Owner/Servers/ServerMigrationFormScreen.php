@@ -247,7 +247,7 @@ final class ServerMigrationFormScreen extends BaseScreen
                 continue;
             }
             $name = Fmt::name((string) ($server['name'] ?? ''));
-            $closed = is_string($server['unsellable_reason'] ?? null) ? $server['unsellable_reason'] : (ServerWords::sellsPackages($server) ? SubscriptionActions::PACKAGE_MOVE_TO : null);
+            $closed = is_string($server['move_refusal'] ?? null) ? $server['move_refusal'] : (ServerWords::sellsPackages($server) ? SubscriptionActions::PACKAGE_MOVE_TO : null);
             if ($closed !== null) {
                 $view->line('⛔️ ' . Fmt::e($name) . ' — ' . Fmt::e($closed));
 

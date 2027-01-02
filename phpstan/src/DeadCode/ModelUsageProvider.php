@@ -28,7 +28,8 @@ use ShipMonk\PHPStan\DeadCode\Provider\MemberUsageProvider;
  * What Eloquent calls on a model by name: the hooks it boots a model with (`boot<Trait>` — BelongsToBot's shop scope),
  * and a relation read without its method being called — as a property (`$order->payments`) or by its name, in the
  * calls that take relation names (`with('payments.order')`, `withCount()`, `whereHas()`, `load()` …, each segment of a
- * path) or in a list a model hands such a call (Bot::statCounts(): 'customers', 'orders as sold_count'). The
+ * path) or in a list a model hands such a call (Bot::statCounts(): 'customers', 'orders as sold_count') —, and the
+ * accessor of a column read as a property (`$service->expires_at`: its expiresAt()). The
  * detector's own Eloquent support counts every relation as used, while here a relation exists only with a caller
  * (docs/Conventions.md), so phpstan.neon switches that support off for this.
  */
@@ -135,16 +136,17 @@ final class ModelUsageProvider implements MemberUsageProvider
     }
 
     /**
-     * A relation read as a property of a model.
+     * A relation read as a property of a model, or a column's accessor: the method is the property's name in camel case.
      *
      * @return list<ClassMethodUsage>
      */
     private function asProperty(Type $type, string $name, Node $node, Scope $scope): array
     {
         $usages = [];
+        $method = lcfirst(str_replace('_', '', ucwords($name, '_')));
         foreach ($type->getObjectClassNames() as $class) {
             if ((new ObjectType(self::MODEL))->isSuperTypeOf(new ObjectType($class))->yes()) {
-                $usages[] = $this->usage($class, $name, $node, $scope);
+                $usages[] = $this->usage($class, $method, $node, $scope);
             }
         }
 

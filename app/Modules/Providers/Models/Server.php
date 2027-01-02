@@ -48,9 +48,17 @@ use Illuminate\Support\Carbon;
  * @property int $test_traffic_bytes a test's traffic
  * @property int $test_duration_hours a test's term
  * @property bool $test_on_hold whether a test's term counts from its first connection, else from the moment it is made
+ * @property Carbon|null $sales_closed_at since when nothing new is sold on it («بستن خرید»); null while it is open
+ * @property Carbon|null $renewals_closed_at since when none of its services is renewed («بستن تمدید»); null while it is open
+ * @property Carbon|null $renewals_opened_at when renewals last opened again, closed or frozen before: the removal of an
+ *                                           ended service counts from no earlier (ServiceCleanup)
+ * @property Carbon|null $frozen_at since when its services are frozen («توقف سرویس‌ها», Subscriptions\Services\ServerFreezes)
+ * @property string|null $freeze_reason why, as their customers read it
+ * @property bool $freeze_notify whether their customers are told that their service is frozen, and that it runs again
+ * @property string|null $freeze_failure the last service its panel refused to switch off, or on again, and why
  * @property Carbon|null $created_at
- * @property Carbon|null $updated_at when its form was last saved: what the shop learns of the panel, and the tests' terms, are
- *                                   written without it (Core\Database\OpenedRow)
+ * @property Carbon|null $updated_at when its form was last saved: what the shop learns of the panel, the tests' terms, and
+ *                                   what is closed or frozen, are written without it (Core\Database\OpenedRow)
  * @property-read Collection<int, ServerInbound> $inbounds
  * @property-read Collection<int, Subscription> $subscriptions
  */
@@ -110,6 +118,11 @@ class Server extends Model
         'test_traffic_bytes' => 'integer',
         'test_duration_hours' => 'integer',
         'test_on_hold' => 'boolean',
+        'sales_closed_at' => 'datetime',
+        'renewals_closed_at' => 'datetime',
+        'renewals_opened_at' => 'datetime',
+        'frozen_at' => 'datetime',
+        'freeze_notify' => 'boolean',
     ];
 
     /**
@@ -189,18 +202,33 @@ class Server extends Model
         return $origin === null ? $address : $origin . rtrim((string) parse_url(trim($address), PHP_URL_PATH), '/');
     }
 
-    /** Room for one more client: no capacity set, or fewer active services on it than it. */
+    /** Whether its services are frozen, or being so: none of them runs, and nothing is sold or renewed on it. */
+    public function isFrozen(): bool
+    {
+        return $this->frozen_at !== null;
+    }
+
+    /** Whether its customers may renew their services there, as far as the server itself goes. */
+    public function renews(): bool
+    {
+        return $this->renewals_closed_at === null && !$this->isFrozen();
+    }
+
+    /** Room for one more client: no capacity set, or fewer active services on it than it, frozen ones among them. */
     public function hasCapacity(): bool
     {
         return $this->capacity === null || $this->activeServices() < $this->capacity;
     }
 
-    /** Its active services, every bot's: the count a list read with it (activeServicesCount()), else counted now. */
+    /**
+     * Its active services, every bot's, those frozen among them (they run again by themselves): the count a list read with
+     * it (activeServicesCount()), else counted now.
+     */
     public function activeServices(): int
     {
         return array_key_exists('active_subscriptions_count', $this->attributes)
             ? (int) $this->attributes['active_subscriptions_count']
-            : Subscription::active($this->subscriptions()->getQuery())->count();
+            : Subscription::inForce($this->subscriptions()->getQuery())->count();
     }
 
     /**
@@ -210,7 +238,7 @@ class Server extends Model
      */
     public static function activeServicesCount(): array
     {
-        return ['subscriptions as active_subscriptions_count' => static fn(Builder $services) => Subscription::active($services)];
+        return ['subscriptions as active_subscriptions_count' => static fn(Builder $services) => Subscription::inForce($services)];
     }
 
     /**

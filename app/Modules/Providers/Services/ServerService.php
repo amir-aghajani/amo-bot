@@ -146,7 +146,7 @@ final class ServerService
         $about = $driver?->describe();
         $tried = $driver instanceof SoldOnceTried ? $driver : null;
         $untried = $tried?->soldUntriedSince($server);
-        $unsellable = $this->readiness->verdict($server);
+        $unsellable = $this->readiness->saleVerdict($server);
         // Kept on one line (ProviderErrorPresenter::join()), shown on two: the diagnosis, and the panel's or cURL's words.
         $lastError = $server->last_error === null ? null : ProviderErrorPresenter::split($server->last_error);
 
@@ -159,6 +159,11 @@ final class ServerService
             // The form as the server keeps it; none while this installation lacks its connector.
             'form' => $driver === null || $about === null ? null : self::form($about->form, $driver->capabilities()->delivery)->present(self::kept($server)),
             'is_active' => $server->is_active,
+            // The owner's three switches beside the form: since when new purchases and renewals are closed (close()), and
+            // its services frozen (Subscriptions\Services\ServerFreezes, which says how far that is).
+            'sales_closed_at' => $server->sales_closed_at?->toIso8601String(),
+            'renewals_closed_at' => $server->renewals_closed_at?->toIso8601String(),
+            'frozen_at' => $server->frozen_at?->toIso8601String(),
             'capacity' => $server->capacity,
             'sort' => $server->sort,
             'notes' => $server->notes,
@@ -171,6 +176,8 @@ final class ServerService
             'capabilities' => $this->providers->capabilities($server)->traits(),
             'unsellable_reason' => $unsellable[1] ?? null,
             'unsellable_code' => ($unsellable[0] ?? null)?->value,
+            // No service can be moved to it either; one closed to new purchases takes them.
+            'move_refusal' => $this->readiness->problem($server),
             // «پنل سفارشی» (SoldOnceTried): whether a pass of a full test run of what it holds sells it, or else its owner's
             // choice to sell it without one (when it was made).
             'recipe_passed' => $tried?->passed($server) ?? false,
@@ -237,6 +244,33 @@ final class ServerService
             $columns['meta'] = self::metaOf($columns) + array_intersect_key($server->meta ?? [], [PanelBalances::META => true, 'link_configs' => true]);
             $server->fill($columns)->save();
         });
+
+        return $server;
+    }
+
+    /**
+     * Close the server's new purchases or its renewals, or open them again; what is not sent stays. A service there runs
+     * on, and what was paid for before is delivered. Renewals opened again are written down: the removal of an ended
+     * service counts from then, so its customer has the time to renew it (Subscriptions\Services\ServiceCleanup).
+     *
+     * @param array<string, mixed> $input {sales_closed?, renewals_closed?}
+     * @throws ValidationException 422 on the one sent that is no boolean: nothing is closed or opened by it
+     */
+    public function close(Server $server, array $input): Server
+    {
+        $now = now();
+        if (array_key_exists('sales_closed', $input)) {
+            $server->sales_closed_at = Input::switch($input, 'sales_closed') ? $server->sales_closed_at ?? $now : null;
+        }
+        if (array_key_exists('renewals_closed', $input)) {
+            $closed = Input::switch($input, 'renewals_closed');
+            if (!$closed && $server->renewals_closed_at !== null) {
+                $server->renewals_opened_at = $now;
+            }
+            $server->renewals_closed_at = $closed ? $server->renewals_closed_at ?? $now : null;
+        }
+        // No save of the server's form (OpenedRow).
+        Server::withoutTimestamps(static fn(): bool => $server->save());
 
         return $server;
     }
@@ -793,7 +827,7 @@ final class ServerService
     {
         return $query->withCount([
             ...Server::activeServicesCount(),
-            'subscriptions as shop_active_subscriptions_count' => static fn(Builder $services) => Subscription::active($services)->where($services->qualifyColumn('bot_id'), CurrentBot::id()),
+            'subscriptions as shop_active_subscriptions_count' => static fn(Builder $services) => Subscription::inForce($services)->where($services->qualifyColumn('bot_id'), CurrentBot::id()),
             'inbounds',
             'inbounds as selectable_inbounds_count' => static fn(Builder $q) => $q->where('is_selectable', true)->where('enabled', true),
         ]);

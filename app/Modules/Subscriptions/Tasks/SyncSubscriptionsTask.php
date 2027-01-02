@@ -19,13 +19,14 @@ use Psr\Log\LoggerInterface;
 
 /**
  * Keeps the shop's copy of every running service (every bot's) close to its panel, every 15 minutes: one client list per
- * server with active services (ProvisioningService::syncServer()) — and of every «پنل سفارشی» server, with services or
- * not, the shop's account on its panel (PanelBalances::read()), so one blocked there stops selling and one paid up sells
- * again. A panel in backoff is skipped — every attempt costs its connect timeout, and under bot:poll the bot waits that
- * long — and the run stops at its share of the scheduler's time, in the middle of a server whose panel is asked for each
- * client too: the servers read longest ago come first, and on each the services read longest ago, so the next runs go on
- * with the ones it did not reach. A server that breaks is logged and stops no other; one whose connector this installation
- * does not have reads as down, said once like any (ServerHealth).
+ * server with active services (ProvisioningService::syncServer()), and per server whose services are frozen, whose clients
+ * are to be off there (syncFrozen()) — and of every «پنل سفارشی» server, with services or not, the shop's account on its
+ * panel (PanelBalances::read()), so one blocked there stops selling and one paid up sells again. A panel in backoff is
+ * skipped — every attempt costs its connect timeout, and under bot:poll the bot waits that long — and the run stops at
+ * its share of the scheduler's time, in the middle of a server whose panel is asked for each client too: the servers read
+ * longest ago come first, and on each the services read longest ago, so the next runs go on with the ones it did not
+ * reach. A server that breaks is logged and stops no other; one whose connector this installation does not have reads as
+ * down, said once like any (ServerHealth).
  */
 final class SyncSubscriptionsTask implements Task
 {
@@ -43,6 +44,7 @@ final class SyncSubscriptionsTask implements Task
         $until = $this->budget->deadline();
         $servers = Server::query()
             ->whereIn('id', Subscription::active(Subscription::acrossShops())->select('server_id'))
+            ->orWhereNotNull('frozen_at')
             ->orWhere('driver', CustomDriver::KEY)
             ->oldest('last_checked_at')
             ->oldest('id')
@@ -74,6 +76,7 @@ final class SyncSubscriptionsTask implements Task
             return;
         }
         $this->provisioning->syncServer($server, $until);
+        $this->provisioning->syncFrozen($server);
         if ($server->driver === CustomDriver::KEY) {
             $this->balances->read($server);
         }

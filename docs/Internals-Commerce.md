@@ -1195,7 +1195,8 @@ transaction each gift promised is `due` from then on, or `void` with its reason 
 | `closed` | the order was closed without its delivery, cancelled or refunded |
 
 A lucky box is drawn here (`Support\WeightedDraw`), once, by weight among what can be given now: its row becomes the gift that
-came out. What is surely the order's takes up its room first.
+came out. A free service whose server is [frozen](Internals-Services.md#freezing-a-servers-services) is among it
+(`ServerSelector::awaited()`), as it is given once the server runs again. What is surely the order's takes up its room first.
 
 **The service is made with them.** Days, traffic and devices (`GiftKind::onTerms()`) go in the one panel call that makes or
 renews it: `Order::givenPackage()` is `Order::package()` — what was paid for, and what `delivered_*` keep for refunds — with
@@ -1224,7 +1225,8 @@ in a transaction of its own under the order's row lock and then the gift's:
 
 What fails stays `due`, its `tried_at` written. `GiveGiftsTask` (every minute, in each shop) takes it up from 2 minutes after
 the delivery, then after waits that double, 3 hours at most, and gives up `GIVE_UP_DAYS` (3) after the delivery: void as
-`failed`, and `ShopReports::giftGivenUp()` tells the report group. In an agent's shop whose selling is suspended only wallet credit
+`failed`, and `ShopReports::giftGivenUp()` tells the report group. A free service that only waits for a frozen server of its
+plan (`Rewards::awaited()`) is not given up on while the freeze lasts. In an agent's shop whose selling is suspended only wallet credit
 is given; the rest waits. The delivery's own message lists the gifts (`Telegram\Notifications\GiftLines`), the free services
 follow it with cards of their own (`sendServices()`, each once), and what comes later is told by
 `CustomerNotifier::purchaseGifts()` (`NoticeType::PurchaseGifts`).

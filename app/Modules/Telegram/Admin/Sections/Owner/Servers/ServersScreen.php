@@ -52,6 +52,13 @@ final class ServersScreen extends BaseScreen
             $view->total(count($servers), 'سرور', $failing > 0 ? Fmt::number($failing) . ' با خطا' : '');
         }
         foreach ($shown as $server) {
+            $held = ServerWords::held($server);
+            if ($held !== null) {
+                $view->line('<b>' . Fmt::e(Fmt::name((string) ($server['name'] ?? ''))) . '</b>: ' . $held);
+            }
+            if (ServerWords::heldByOwner($server)) {
+                continue;
+            }
             if (is_string($server['unsellable_reason'] ?? null)) {
                 $view->line('⚠️ <b>' . Fmt::e(Fmt::name((string) ($server['name'] ?? ''))) . '</b>: ' . Fmt::e($server['unsellable_reason']));
             } elseif (is_array($server['sold_untried'] ?? null)) {
@@ -66,7 +73,7 @@ final class ServersScreen extends BaseScreen
         $view->row(Button::to(Words::add('سرور'), ServerDriversScreen::ID)->success())
             ->pager($page, $pages, self::ID, 'page');
 
-        return $view->help('هر سرور یک پنل (مثل ' . Fmt::ltr('3x-ui') . ' یا ' . Fmt::ltr('Marzban') . ') است که کانفیگ‌های مشتری‌ها روی آن ساخته می‌شود. در صفحه هر سرور: بررسی اتصال، اینباندهای فروش، تنظیمات اتصال، اکانت تست، افزودن زمان و حجم به سرویس‌ها و انتقال سرویس‌ها به سرور دیگر.')
+        return $view->help('هر سرور یک پنل (مثل ' . Fmt::ltr('3x-ui') . ' یا ' . Fmt::ltr('Marzban') . ') است که کانفیگ‌های مشتری‌ها روی آن ساخته می‌شود. در صفحه هر سرور: بررسی اتصال، اینباندهای فروش، تنظیمات اتصال، اکانت تست، بستن خرید و تمدید، توقف سرویس‌ها، افزودن زمان و حجم به سرویس‌ها و انتقال سرویس‌ها به سرور دیگر.')
             ->back(Screens::HOME)
             ->refresh(self::ID);
     }

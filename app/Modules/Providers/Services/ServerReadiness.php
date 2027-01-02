@@ -31,12 +31,33 @@ final class ServerReadiness
     /** The panel last said an unpaid invoice blocks the shop's account there (PanelBalances::blocked()). */
     public const BLOCKED = 'حساب فروشگاه در پنل مسدود است (صورتحساب پرداخت‌نشده).';
 
+    /** Its services are frozen (Server::isFrozen()); its new purchases closed by the owner. Agents read both. */
+    public const FROZEN = 'سرویس‌های این سرور متوقف شده‌اند؛ تا دوباره راه نیفتند، سرویس تازه‌ای روی آن ساخته نمی‌شود.';
+    public const SALES_CLOSED = 'خرید تازه روی این سرور بسته است.';
+
     public function __construct(private readonly ProviderRegistry $providers) {}
 
     /** Why the server cannot take a new client now, in words; null when it can. */
     public function problem(Server $server): ?string
     {
         return $this->verdict($server)[1] ?? null;
+    }
+
+    /** Why nothing new is sold on the server now, in words (saleVerdict()); null while it is. */
+    public function saleProblem(Server $server): ?string
+    {
+        return $this->saleVerdict($server)[1] ?? null;
+    }
+
+    /**
+     * What keeps the server from being sold on now: that it can take no client (verdict()), else that the owner closed its
+     * new purchases — no matter for what was paid before, nor for a service moved there, which ask problem() alone.
+     *
+     * @return array{Unsellable, string}|null
+     */
+    public function saleVerdict(Server $server): ?array
+    {
+        return $this->verdict($server) ?? ($server->sales_closed_at !== null ? [Unsellable::SalesClosed, self::SALES_CLOSED] : null);
     }
 
     /**
@@ -56,6 +77,7 @@ final class ServerReadiness
 
         return match (true) {
             $own !== null => [Unsellable::Connector, $own],
+            $server->isFrozen() => [Unsellable::Frozen, self::FROZEN],
             !$server->is_active => [Unsellable::SwitchedOff, 'سرور غیرفعال است.'],
             $delivery->link() && $server->serves_subscriptions === null => [Unsellable::Unchecked, 'سرور هنوز بررسی نشده است؛ تا معلوم نشود لینک اشتراک می‌دهد، به مشتری نشان داده نمی‌شود.'],
             $delivery->link() && !$server->servesSubscriptions() => [Unsellable::NoLinks, 'سرور لینک اشتراک نمی‌دهد؛ ' . self::noLinks($panel)],

@@ -156,7 +156,7 @@ final class ServiceReminders
 
     /**
      * Clear the mark of every service back under its threshold (`$under`) or no longer running, so it is reminded again
-     * the next time it gets near.
+     * the next time it gets near. One frozen keeps it: it runs again as near as it was.
      *
      * @param \Closure(Builder<Subscription>): mixed $under
      */
@@ -164,7 +164,7 @@ final class ServiceReminders
     {
         Subscription::query()
             ->whereNotNull($mark)
-            ->where(static fn(Builder $q) => $q->where('status', '!=', SubscriptionStatus::Active->value)->orWhere($under))
+            ->where(static fn(Builder $q) => $q->whereNotIn('status', SubscriptionStatus::IN_FORCE)->orWhere($under))
             ->update([$mark => null]);
     }
 

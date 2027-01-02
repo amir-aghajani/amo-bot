@@ -324,11 +324,13 @@ against it; the list and its page say the first that does:
    («دستورهای پنل سفارشی کامل نیست؛ …»), or with neither a full test run passed for the recipe, address and «تحویل
    سرویس» it holds, nor the choice to sell it without one («آزمایش کامل این پنل با دستورها، آدرس پنل و تحویل سرویس
    فعلی هنوز موفق نشده و فروش بدون آن هم انتخاب نشده؛ …») ([Custom panel](Custom-Panel.md#when-it-can-sell)).
-3. «سرور غیرفعال است.»
-4. «سرور هنوز بررسی نشده است؛ …» — for a server that hands over the subscription link («لینک اشتراک», «لینک اشتراک
+3. «سرویس‌های این سرور متوقف شده‌اند؛ …» — its services are [stopped](#stopping-its-services): nothing new is made on it
+   until they run again.
+4. «سرور غیرفعال است.»
+5. «سرور هنوز بررسی نشده است؛ …» — for a server that hands over the subscription link («لینک اشتراک», «لینک اشتراک
    و کانفیگ» or «لینک اشتراک و نام کاربری و رمز»): no check has learned yet whether it serves subscription links (a new
    server whose first check could not connect says this too).
-5. «سرور لینک اشتراک نمی‌دهد؛ …» — likewise: its services get the subscription link, so a panel that serves none cannot
+6. «سرور لینک اشتراک نمی‌دهد؛ …» — likewise: its services get the subscription link, so a panel that serves none cannot
    sell them. Five connectors may find a panel so, and the reason goes on with what to do in that connector's
    words — the same sentence a check, a refused sale and the bot say: a 3X-UI, W-UI or VPN-UI panel whose subscription
    service is off, as it is on a new W-UI or VPN-UI (its «آدرس اشتراک» changes where the links point, never whether
@@ -340,16 +342,18 @@ against it; the list and its page say the first that does:
    choice to make instead, in one sentence of its connector's. For the five, where the server can hand over something
    else, it ends by offering that — «به جای آن می‌توانید «تحویل سرویس» سرور را «کانفیگ» کنید.», and on a «پنل سفارشی»
    «نام کاربری و رمز», or either of the two, by what its recipe gives ([what customers get](#what-customers-get)).
-6. «این اتصال کانفیگ نمی‌دهد؛ «تحویل سرویس» سرور را «لینک اشتراک» کنید.» — it hands over configs, and its connector
+7. «این اتصال کانفیگ نمی‌دهد؛ «تحویل سرویس» سرور را «لینک اشتراک» کنید.» — it hands over configs, and its connector
    gives none. IBSng has no link either, so there it says «نام کاربری و رمز» in the link's place.
-7. «این اتصال نام کاربری و رمز مشتری را نمی‌دهد؛ …» — it hands over the username and password, and its panel gives
+8. «این اتصال نام کاربری و رمز مشتری را نمی‌دهد؛ …» — it hands over the username and password, and its panel gives
    none (the form refuses to save so: this is for a server saved before its recipe stopped giving them).
-8. «حساب فروشگاه در پنل مسدود است (صورتحساب پرداخت‌نشده).» — the panel last said an unpaid invoice blocks the shop's
+9. «حساب فروشگاه در پنل مسدود است (صورتحساب پرداخت‌نشده).» — the panel last said an unpaid invoice blocks the shop's
    account there («اعتبار پنل», [below](#a-server-that-sells-packages)); the next 15-minute sync after you pay it sells
    again.
-9. «ظرفیت سرور پر است.»
+10. «ظرفیت سرور پر است.»
+11. «خرید تازه روی این سرور بسته است.» — you [closed its new purchases](#closing-purchases-and-renewals). Services are
+    still moved onto it, and what was paid before is delivered.
 
-A server delivering configs, or a username and password, alone is held to neither 4 nor 5: whether its panel serves
+A server delivering configs, or a username and password, alone is held to neither 5 nor 6: whether its panel serves
 links does not matter.
 
 A plan sold on a server that cannot sell is simply not offered there; one with nowhere left to sell leaves the bot
@@ -476,6 +480,8 @@ the other scheduled jobs pass it by, its services left as they are, and the repo
   under «تنظیمات پیشرفته». When the server is saved elsewhere meanwhile (another tab), what you typed stays and the form
   says so; «دیدن نسخه تازه» shows the saved one instead. What the shop itself learns of the panel meanwhile — a check, a
   sync — is no such save, and never holds yours back.
+- **«فروش و توقف سرویس‌ها»** — its new purchases and its renewals, each [closed or open](#closing-purchases-and-renewals),
+  and its services [stopped](#stopping-its-services) with their time and traffic kept.
 - **«افزودن زمان و حجم»** — days and traffic for its services ([below](#adding-days-and-traffic)).
 - **«انتقال سرویس‌ها»** — every shop's services on it moved to another server, to empty it or to rescue them from a
   panel that is gone ([below](#moving-its-services)).
@@ -524,6 +530,79 @@ A server that sells packages gives no tests — a test's terms are the shop's, w
 [whose panel holds no traffic limit](#a-server-whose-panel-holds-no-traffic-limit), since a test always has one: «پنل
 این سرور حجم را محدود نمی‌کند؛ اکانت تست همیشه حجم محدود دارد، پس روی آن ساخته نمی‌شود.»
 
+### Closing purchases and renewals
+
+Two switches on the card «فروش و توقف سرویس‌ها», each saved as you turn it. They hold in every shop, your agents' too,
+and for everybody, support included.
+
+| Switch | What stops | What goes on |
+|---|---|---|
+| **«بستن خرید»** | Anything new on the server: purchases, built services, free tests, a service made by hand or given as a gift | Its services run, and are renewed. Orders paid before are delivered, with the free services promised with them. Services may be moved onto it |
+| **«بستن تمدید»** | Renewals of its services, by hand and by «تمدید خودکار», and extra time | Its services run to their end. Renewals and extra time paid before are delivered. Extra traffic and devices are sold; a service may be moved to another server, and renewed there |
+
+- **A plan sold on other servers too** stays on sale there; one sold on this server alone is not offered while its
+  purchases are closed.
+- **The customer is told why**: on a closed renewal they read «تمدید سرویس‌های این سرور فعلا بسته است؛ …», and a reminder
+  of the end, or of traffic running low, says that it can be renewed once renewals open, in place of asking for it.
+- **«تمدید خودکار» keeps its switch.** Nothing is charged while renewals are closed; once they open, a service still due
+  is renewed.
+- **Ended services are not removed by themselves** while renewals are closed, and «فاصله حذف» counts from when you open
+  them: whoever could not renew gets the whole of it.
+
+### Stopping its services
+
+For a server in trouble — its network is down, its panel is being moved — «توقف سرویس‌ها» holds the time and the traffic of
+every running service on it, in every shop, until you let them run again. Nobody loses a day to the outage.
+
+**Stopping.** «توقف سرویس‌ها» opens a dialog with two fields:
+
+- «دلیل» — optional, 300 characters at most: the customers read it in the message and on their service's page;
+- «خبر به مشتری‌ها» — on: each customer is told that their service stopped for now and nothing is taken from it, and told
+  again when it runs. By their shop's bot, or by email when Telegram cannot reach them; the notice is kept on their
+  website too.
+
+From that moment every running service is «متوقف‌شده» and its time stands still. Then each is switched off on the panel,
+one at a time: by the card while the page is open, else by the scheduler, every minute by default. The card says how many
+are off. On a server with many services that takes a while — some tens of them a minute, by how fast its panel answers —
+and costs nobody time.
+
+- **What a service uses until the panel has it off is counted**: nothing else can hold traffic that flows.
+- **A panel that does not answer** holds nothing up but the switching off: the time is kept from the moment you stopped.
+  The card says what the panel said, and it is tried again by itself.
+- **A service the panel refused to switch**, or gave no answer about while it answers about the others, is tried again ten
+  minutes later; the card names the last one.
+- **Services that ended, or that support switched off,** stay as they are. One that ended and gets a renewal paid before
+  is stopped with the rest within a minute.
+
+**While it is stopped:**
+
+- nothing new is made on the server, and nothing there is renewed — as with both switches above, whatever they say;
+- no extras are bought and no link is changed. A renewal or an extra paid before is added to the service, and it stays
+  off; a **new service** paid before waits for a retry under «سفارش‌ها» › «نیازمند رسیدگی». A free service promised with an
+  order waits for the server, and is given within a few hours of its running again;
+- days and traffic you give ([below](#adding-days-and-traffic)) are added, and a service may be deleted;
+- **a service moved to another server runs there at once**, with what was left of it: so you can empty the server
+  meanwhile ([below](#moving-its-services));
+- «پرداخت به ازای مصرف» services are off too, and nothing is charged;
+- «دلیل و خبر» changes the reason, and whether those not told yet are told.
+
+**Running again.** «راه انداختن سرویس‌ها», asked first. Each service is switched on with the time and the traffic it had: one
+that had 12 days left has 12 days from then. A service the panel has not switched on yet stays stopped and loses nothing.
+Who was told of the stop is told it runs again, with its new end — but not of a service that is over by then, its traffic
+used up before the panel had it off. «بستن خرید» and «بستن تمدید» stay as you left them.
+
+**A client you had switched off on the panel itself comes on with the rest**: the panel does not say who switched it off. To
+keep a service off, switch it off in the shop.
+
+**A client that comes on again on the panel meanwhile** — switched on there by hand, or the panel put back from a backup of
+its own — is switched off again within some minutes: the sync, every 15 minutes by default, sees it in the panel's list.
+What it used counts. A panel the shop must ask for each client — a «پنل سفارشی», and a panel signed in to as an admin who
+sees only their own users — shows no such list: look yourself after you restore one.
+
+**Where it is not offered**: a server whose panel cannot switch a client off and on with its traffic kept — wg-easy, and a
+«پنل سفارشی» whose recipe has no such requests —, and one that [sells packages](#a-server-that-sells-packages), whose panel
+counts the days itself. The card says so; purchases and renewals can still be closed there.
+
 ### Adding days and traffic
 
 «افزودن زمان و حجم» › «افزودن به سرویس‌ها» gives the services on this server days and traffic — an outage made good, a
@@ -537,7 +616,7 @@ gift:
   the notice is kept on their website.
 
 **Who gets it**: the services of every shop that were on this server when you gave it — none bought afterwards, and no
-free test — and running. Running is the panel's word, asked at each service's turn: one that ended by time or traffic,
+free test — and running, or [stopped with it](#stopping-its-services). Running is the panel's word, asked at each service's turn: one that ended by time or traffic,
 or was switched off — by support or on the panel — is passed by; days go only to a service that ends some day, traffic
 only to one with a quota — so a «پرداخت به ازای مصرف» service, which has neither, gets nothing. A service the days would end after [the last day](Services.md#watch-out-for) the shop can keep
 is passed by whole, its traffic too. The dialog counts whom it reaches from the shop's copy now; the card's progress says how many
@@ -577,7 +656,7 @@ service at a time, so it is the batch of [moving services](Services.md#moving-se
 Nothing moves from or to a server that sells packages — a package is its panel's to make, never carried over: on such a
 server the card says «این سرور پکیجی است؛ سرویسی از آن منتقل نمی‌شود.» in place of the button.
 
-- «سرور مقصد» — any other server that can sell now; one that cannot shows why (switched off, full, no subscription links,
+- «سرور مقصد» — any other server that can take a service now, one closed to purchases too; one that cannot shows why (switched off, full, no subscription links,
   never checked, no configs or username and password from its connector, one that sells packages, one whose panel holds
   no traffic limit while a service chosen has one). What it delivers («تحویل سرویس») is what the moved services get.
 - «روش»:
@@ -2079,7 +2158,10 @@ from a console as «تست اتصال» does — any but a «پنل سفارشی
 ## Watch out for
 
 - **A server whose panel is down still sells**: its purchases are paid, then wait under «سفارش‌ها» › «نیازمند رسیدگی»
-  for a retry. For a long outage, switch the server off («تنظیمات اتصال» › «تنظیمات پیشرفته» › «فعال»).
+  for a retry. For an outage that lasts, [stop its services](#stopping-its-services): nothing is sold there meanwhile, and
+  the customers it has lose no time. To stop selling alone, turn «بستن خرید» on.
+- **While a server is stopped, leave its clients alone on the panel**: one you switch on there by hand runs until the
+  shop sees it and switches it off again, its traffic counted.
 - **After changing the panel, press «بررسی اتصال»**: the subscription service turned off on 3X-UI, W-UI or VPN-UI is
   noticed only by a check — until then sales are offered and fail («… لینک اشتراک نساخت …») —, and inbounds
   added or deleted there are unknown until a check or «به‌روزرسانی از پنل».

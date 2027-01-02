@@ -780,15 +780,15 @@ final class ServerMigrations
     }
 
     /**
-     * The services a job from the server moves, every shop's: the active ones — and those support switched off, with
-     * `$switchedOff` —, only `$plans`' when given.
+     * The services a job from the server moves, every shop's: the active ones and those frozen with the server, which run
+     * again on the target — and those support switched off, with `$switchedOff` —, only `$plans`' when given.
      *
      * @param list<int>|null $plans
      * @return Builder<Subscription>
      */
     private static function services(int $serverId, bool $switchedOff, ?array $plans): Builder
     {
-        $statuses = $switchedOff ? [SubscriptionStatus::Active->value, SubscriptionStatus::Disabled->value] : [SubscriptionStatus::Active->value];
+        $statuses = [...SubscriptionStatus::IN_FORCE, ...($switchedOff ? [SubscriptionStatus::Disabled->value] : [])];
 
         return Subscription::acrossShops()
             ->where('server_id', $serverId)

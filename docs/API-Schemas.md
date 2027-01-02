@@ -1175,7 +1175,8 @@ A plan category.
 | `switches` | boolean | yes | The server's panel switches a client off and on (`switches` among its capabilities; a «پنل سفارشی» recipe that cannot switch, false): a `usage` plan («پرداخت به ازای مصرف») is sold only on such a server that sells no packages — any other is refused under `servers`. False for a connector this install lacks. |
 | `no_quota` | boolean: `true` | no | Sent only where it is so: the server's panel holds no client to a traffic limit (`no_quota` among its capabilities), so a plan with `traffic_gb` above 0 is not sold on it, and a save that puts one there is a 422 on `servers`. Left out otherwise, and for a connector this install lacks. |
 | `inbounds` | list of [PlanInboundRef](#planinboundref) | yes |  |
-| `unsellable_reason` | string or null | yes | Why nothing can be sold on the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full…); null when it can. |
+| `unsellable_reason` | string or null | yes | Why nothing can be sold on the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full, its services frozen, its new purchases closed…); null when it can. |
+| `move_refusal` | string or null | yes | Why no service can be moved to the server now, as `unsellable_reason` but for new purchases the owner closed; null when one can. |
 
 ### PlanOptions
 
@@ -1617,13 +1618,13 @@ The meter of a service the wallet pays as it is used («پرداخت به ازا
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `state` | string: `running`, `off_for_balance`, `paused`, `disabled` | yes | `running` — on, the wallet paying for it; `off_for_balance` («خاموش به‌خاطر موجودی») — switched off as the wallet pays for it no more: a top-up switches it on again within a minute or so (one that leaves the wallet a little above where it stops may not: it is switched on only above that by the least charge); `paused` — switched off while the wallet would pay for it: in an agent's shop out of the agent's traffic, or just topped up — switched on again by itself; `disabled` — switched off by support (`status` `disabled`), whatever the wallet: «فعال کردن دوباره» (`enable`) switches it on, never a top-up. `status` stays `active` while it is off for the wallet. |
+| `state` | string: `running`, `off_for_balance`, `paused`, `disabled`, `frozen` | yes | `running` — on, the wallet paying for it; `off_for_balance` («خاموش به‌خاطر موجودی») — switched off as the wallet pays for it no more: a top-up switches it on again within a minute or so (one that leaves the wallet a little above where it stops may not: it is switched on only above that by the least charge); `paused` — switched off while the wallet would pay for it: in an agent's shop out of the agent's traffic, or just topped up — switched on again by itself; `disabled` — switched off by support (`status` `disabled`), whatever the wallet: «فعال کردن دوباره» (`enable`) switches it on, never a top-up; `frozen` — held with its server's services (`status` `frozen`): it comes on once they run again, unless it is off for the wallet or the agent's traffic too (`off_at` set). `status` stays `active` while it is off for the wallet. |
 | `pool_out` | boolean | yes | While `paused`: the agent's traffic of its shop is used up (at or below zero) — what keeps it off, whatever its customer's wallet; it is switched on once the agent buys traffic. False otherwise, and always in the main shop. |
 | `used_bytes` | integer | yes | «مصرف تا الان»: what it used since it was made, in bytes — charged, and not yet (`unbilled_bytes`). Its panel's own count (`traffic.used`) may differ: it may start afresh, and what it read before the service was made is not this service's. |
 | `unbilled_bytes` | integer | yes | Of `used_bytes`, what is not charged yet: it waits for the next charge (at least the shop's least charge, or a day after the last), and less than a Toman of it stays for the one after. |
 | `spent` | string | yes | «هزینه تا الان»: the Toman charged to the wallet for it in all. |
 | `gb_price` | string or null | yes | «قیمت هر گیگابایت»: what each GB it uses is charged now, in Toman — its plan's `gb_price` as last worked out (while its currency's rate is not usable, the last one stands), else the price it was last charged at; null when neither is known (nothing is charged then). |
-| `off_at` | string (date-time) or null | yes | Since when it is switched off for the wallet (`off_for_balance` or `paused`); null while it is not. |
+| `off_at` | string (date-time) or null | yes | Since when it is switched off for the wallet (`off_for_balance` or `paused`, and kept while it is `disabled` or `frozen`); null while it is not. |
 | `panel_off` | boolean | yes | Whether its client is switched off on its panel, as the panel last took it: true with `off_at` null for a moment after a top-up (switched on at the meter's next run), false with `off_at` set while its panel has not taken the switch yet (tried again every run). |
 | `charged_at` | string (date-time) or null | yes | When the wallet was last charged for it; null before its first charge. |
 
@@ -1671,6 +1672,9 @@ A service, as a row of the subscriptions screen: a client on a panel, as last re
 |---|---|---|---|
 | `id` | integer | yes |  |
 | `status` | [SubscriptionStatus](#subscriptionstatus) | yes |  |
+| `frozen` | object or null | yes | While `status` is `frozen`: since when, and whether its panel has switched it off yet (what it uses until then still counts). `starts_at`, `expires_at` and `next_period` are read as they would be if it ran again now: they move on with the clock. Null otherwise. |
+| `frozen.at` | string (date-time) or null | yes |  |
+| `frozen.off` | boolean | yes |  |
 | `name` | string | yes | The client's name on the panel ("amir_2", "USER_7"). |
 | `link` | string or null | yes | The client's subscription link, as the shop keeps it — a deleted service's too, which works no more. Null when its panel gave none (a server that delivers configs alone may serve no links). |
 | `configs` | list of string or null | yes | The client's config links (vless://, vmess:// …, as its panel gives them; one that starts with `conf://` is a file: `conf://<its text in URL-safe base64>#<its name>`), as last read: on creation, support's «به‌روزرسانی از پنل» (`POST …/sync`; never the scheduled sync), a move, a new link, or the customer's own read. Null until read — a server delivering the link alone never reads them, and one delivering the link and configs may hand a service over with none read yet —; empty when its panel gave none. |
@@ -1698,7 +1702,7 @@ A service, as a row of the subscriptions screen: a client on a panel, as last re
 | `last_synced_at` | string (date-time) or null | yes | When the panel was last read for it; the numbers are from then. |
 | `disabled_at` | string (date-time) or null | yes |  |
 | `ended_at` | string (date-time) or null | yes | When it ended: the deadline it passed, or when the shop found its traffic used up or its client gone from the panel. Null while it runs, and past a deadline until the shop next reads its panel. |
-| `removes_at` | string (date-time) or null | yes | When the shop removes it from its panel and the shop by itself, by its rules now: `expired_cleanup_hours` after it ended while `expired_cleanup` is on; a test, while `test_cleanup` is on, `test_cleanup_hours` after it ended — or, never connected, `test_unused_days` after it was made. Null when no rule removes it: it runs (a test never connected aside), it is switched off, or the rule is off. A service the wallet pays as it is used (`meter`) has it while its customer's wallet keeps it switched off (`meter.state` `off_for_balance`) and `payg_delete_after_days` is above 0: that many days after the wallet switched it off — time it was paused never counts. A moment already past: it goes at the next check (every 15 minutes by default, one the wallet switched off every 5: «زمان‌بندی کارها»), unless an order of it is still open. |
+| `removes_at` | string (date-time) or null | yes | When the shop removes it from its panel and the shop by itself, by its rules now: `expired_cleanup_hours` after it ended while `expired_cleanup` is on; a test, while `test_cleanup` is on, `test_cleanup_hours` after it ended — or, never connected, `test_unused_days` after it was made, the time it stood frozen apart. Null when no rule removes it: it runs (a test never connected aside), it is frozen, it is switched off, its server renews nothing now (its renewals closed or its services frozen: its hours count from when that is over — but an ended test, which nobody renews, goes at its time all the same), or the rule is off. A service the wallet pays as it is used (`meter`) has it while its customer's wallet keeps it switched off (`meter.state` `off_for_balance`) and `payg_delete_after_days` is above 0: that many days after the wallet switched it off — time it was paused never counts. A moment already past: it goes at the next check (every 15 minutes by default, one the wallet switched off every 5: «زمان‌بندی کارها»), unless an order of it is still open. |
 | `created_at` | string (date-time) or null | yes |  |
 | `meter` | [SubscriptionMeter](#subscriptionmeter) or null | yes | A service the wallet pays as it is used («پرداخت به ازای مصرف»): its meter. Null for any other service. Such a service has no quota (`traffic.limit` 0) and no end; it stays `active` while switched off for the wallet (`meter.off_at`), and `extend` and `transfer` are never allowed. |
 | `move_cut_short` | boolean | yes | A move of it to another server was cut short and nobody could finish it yet: its client may be on that server alone. While that server does not answer, or has no such client, a move with `leave_previous` may be to its own server (`server`) too: its client is made anew there. |
@@ -1713,13 +1717,15 @@ A service, as a row of the subscriptions screen: a client on a panel, as last re
 
 ### SubscriptionSort
 
-The services list's sort keys: creation time (the default), end date (services that never end or have not started come after every deadline), or traffic used.
+The services list's sort keys: creation time (the default), end date (ascending, services frozen with their server, whose end stands still, come after those whose end comes nearer, and services that never end or have not started come last; descending is the exact reverse), or traffic used.
 
 String: `created`, `expires`, `used`.
 
 ### SubscriptionStatus
 
-String: `active`, `expired`, `disabled`, `deleted`.
+`active` — running, or waiting for its first connection; `frozen` («متوقف‌شده») — held with every service of its server by the owner («توقف سرویس‌ها»): off on its panel, its time and traffic standing still until it runs again by itself; `expired` — its time or traffic ran out; `disabled` — switched off by support; `deleted` — gone from its panel.
+
+String: `active`, `frozen`, `expired`, `disabled`, `deleted`.
 
 ### SubscriptionTransferRecipientResponse
 

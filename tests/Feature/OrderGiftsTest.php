@@ -29,6 +29,7 @@ use App\Modules\Rewards\Enums\OrderGiftStatus;
 use App\Modules\Rewards\Exceptions\GiftsChangedException;
 use App\Modules\Rewards\Models\GiftOffer;
 use App\Modules\Rewards\Models\OrderGift;
+use App\Modules\Rewards\Services\GiftGiving;
 use App\Modules\Rewards\Services\GiftPromises;
 use App\Modules\Rewards\Support\GiftUses;
 use App\Modules\Subscriptions\Tasks\AutoRenewTask;
@@ -486,6 +487,48 @@ final class OrderGiftsTest extends BotTestCase
         self::assertSame([[OrderGiftStatus::Void, GiftVoid::Gone]], self::states($empty), 'nothing of it left');
     }
 
+    #[TestWith([GiftMode::All])]
+    #[TestWith([GiftMode::Random])]
+    public function testAFreeServiceWhoseServerClosedItsPurchasesSinceIsGivenAllTheSame(GiftMode $mode): void
+    {
+        $berlin = $this->sellingServer('Berlin', ['base_url' => 'https://de.test']);
+        $order = $this->openWithFree($mode, $berlin);
+        $berlin->forceFill(['sales_closed_at' => now()])->save();
+
+        $this->pay($order);
+
+        self::assertSame([[OrderGiftStatus::Given, null]], self::states($order), 'promised before, with an order that is paid');
+        self::assertSame($berlin->id, Order::query()->findOrFail($order->gifts()->sole()->gift_order_id)->subscription?->server_id);
+    }
+
+    #[TestWith([GiftMode::All])]
+    #[TestWith([GiftMode::Random])]
+    public function testAFreeServiceWhoseServerIsFrozenIsKeptAndGivenOnceItRuns(GiftMode $mode): void
+    {
+        $berlin = $this->sellingServer('Berlin', ['base_url' => 'https://de.test']);
+        $order = $this->openWithFree($mode, $berlin);
+        $berlin->forceFill(['frozen_at' => now()])->save();
+
+        $this->pay($order);
+        self::assertSame([[OrderGiftStatus::Due, null]], self::states($order), 'it waits; a box is drawn with it');
+        self::assertSame([GiftKind::Service, null], [$order->gifts()->sole()->kind, $order->gifts()->sole()->gift_order_id], 'and nothing is made there meanwhile');
+
+        $berlin->forceFill(['frozen_at' => null])->save();
+        $this->service(GiftGiving::class)->give($order);
+        self::assertSame([[OrderGiftStatus::Given, null]], self::states($order));
+    }
+
+    public function testALuckyBoxLeavesOutAFreeServiceItsServerWouldNotGiveOnceItRuns(): void
+    {
+        $berlin = $this->sellingServer('Berlin', ['base_url' => 'https://de.test']);
+        $order = $this->openWithFree(GiftMode::Random, $berlin);
+        $berlin->forceFill(['frozen_at' => now(), 'is_active' => false])->save();
+
+        $this->pay($order);
+
+        self::assertSame([[OrderGiftStatus::Void, GiftVoid::Gone]], self::states($order));
+    }
+
     public function testDaysThatNoLongerFitAreLeftOutAndTheOrderDelivered(): void
     {
         $days = (int) floor((LocalTime::last()->getTimestamp() - now()->getTimestamp()) / 86400);
@@ -721,6 +764,14 @@ final class OrderGiftsTest extends BotTestCase
     private function open(?GiftAsk $gifts = null, ?User $user = null, ?Plan $plan = null, ?OrderKey $key = null): Order
     {
         return $this->service(OrderService::class)->openPurchase($user ?? $this->ali, ($plan ?? $this->month)->refresh(), $this->server, $key, gifts: $gifts)->load('gifts');
+    }
+
+    /** An open order promised a free service of a plan on `$server` alone, surely or by a lucky box of nothing else. */
+    private function openWithFree(GiftMode $mode, Server $server): Order
+    {
+        $this->giftOfferRow('هدیه نوروز', [['kind' => GiftKind::Service, 'plan_id' => $this->plan(['name' => 'هفتگی'], $server)->id]], ['mode' => $mode]);
+
+        return $this->open();
     }
 
     /** Paid from the wallet, its amount put there first: it is `$status` then (null: whatever it came to). */

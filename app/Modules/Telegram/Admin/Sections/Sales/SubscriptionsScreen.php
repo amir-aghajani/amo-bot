@@ -67,6 +67,7 @@ final class SubscriptionsScreen extends SalesList
             self::ANY => 'همه',
             'active' => $said['active'],
             'expiring' => '⏳ رو به انقضا',
+            'frozen' => $said['frozen'],
             'expired' => $said['expired'],
             'disabled' => $said['disabled'],
             'deleted' => $said['deleted'],
@@ -107,12 +108,12 @@ final class SubscriptionsScreen extends SalesList
 
     protected function item(array $row): Button
     {
-        // What is left of a running one (the list's «پایان»), «⏳» marking one ending soon.
+        // What is left of a running or a frozen one (the list's «پایان»), «⏳» marking one ending soon.
         $expires = Json::text($row, 'expires_at');
         $left = match (true) {
             // Paid for as used: no end — «مصرفی», and «خاموش» while off for the balance.
             ServiceMeter::of($row) !== null => ServiceMeter::mark($row),
-            ($row['status'] ?? '') !== 'active' => null,
+            !Sales::inForce($row) => null,
             $expires !== null => (Json::on($row, 'expiring_soon') ? '⏳ ' : '') . Sales::left($expires),
             (int) ($row['duration_hours'] ?? 0) > 0 => 'منتظر اتصال',
             default => null,

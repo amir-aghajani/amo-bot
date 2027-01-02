@@ -9,7 +9,7 @@ import type { SubscriptionMeter, SubscriptionRow, UsageChargeRow } from '@/lib/a
 import { SUBSCRIPTION_STATUS, type Status } from '@/lib/statuses'
 
 /**
- * A metered service's state as support reads it: the server's (SubscriptionDirectory::meter(), the mini app's four),
+ * A metered service's state as support reads it: the server's (SubscriptionDirectory::meter(), the mini app's),
  * with its `paused` told apart by why — the agent's traffic used up (`pool_out`), or a top-up the next run switches it
  * on for.
  */
@@ -21,6 +21,7 @@ export const METER_STATE: Record<MeterState, Status> = {
   pool_out: { label: 'خاموش به‌خاطر حجم نمایندگی', tone: 'warning' },
   paused: { label: 'موقتا خاموش', tone: 'info' },
   disabled: { label: 'غیرفعال', tone: 'neutral' },
+  frozen: { label: 'متوقف‌شده', tone: 'info' },
 }
 
 /** A service's meter state; null for a service by the term, and for one deleted — nothing runs. */

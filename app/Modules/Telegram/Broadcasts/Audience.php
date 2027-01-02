@@ -17,9 +17,9 @@ use Illuminate\Database\Eloquent\Collection;
 
 /**
  * Whom a broadcast goes to — always the current bot's active customers with a Telegram account: everyone, buyers,
- * non-buyers, the inactive (no running service), a customer group, the agents (main bot only), or one server's
- * customers. Only servers this bot's customers are on can be named, so an agent never learns the shop's other servers.
- * An audience whose group or server is gone reaches nobody — never everyone.
+ * non-buyers, the inactive (no service, running or frozen with its server), a customer group, the agents (main bot only),
+ * or one server's customers. Only servers this bot's customers are on can be named, so an agent never learns the shop's
+ * other servers. An audience whose group or server is gone reaches nobody — never everyone.
  */
 final class Audience
 {
@@ -73,7 +73,7 @@ final class Audience
     {
         $counts = $key === self::GROUP
             ? CustomerGroup::query()->whereKey($ids)->withCount(['users as reached' => static fn(Builder $users): Builder => self::reachable($users)])->pluck('reached', 'id')
-            : Subscription::active()->whereIn('server_id', $ids)->whereIn('user_id', self::reachable(User::query())->select('id'))
+            : Subscription::inForce(Subscription::query())->whereIn('server_id', $ids)->whereIn('user_id', self::reachable(User::query())->select('id'))
                 ->groupBy('server_id')->selectRaw('server_id, COUNT(DISTINCT user_id) AS reached')->pluck('reached', 'server_id');
         $sizes = [];
         foreach ($ids as $id) {
@@ -129,7 +129,7 @@ final class Audience
         };
     }
 
-    /** @return Collection<int, Server> The servers this bot's customers have a running service on. */
+    /** @return Collection<int, Server> The servers this bot's customers have a service on, one frozen with it too. */
     public static function servers(): Collection
     {
         return self::serversQuery()->oldest('id')->get();
@@ -151,10 +151,10 @@ final class Audience
         return match ($this->key) {
             self::BUYERS => $users->whereIn('id', $buyers),
             self::NON_BUYERS => $users->whereNotIn('id', $buyers),
-            self::INACTIVE => $users->whereNotIn('id', Subscription::active()->select('user_id')),
+            self::INACTIVE => $users->whereNotIn('id', Subscription::inForce(Subscription::query())->select('user_id')),
             self::GROUP => $users->whereHas('groups', fn(Builder $groups) => $groups->whereKey($this->id)),
             self::AGENTS => $users->whereNotNull('agency_level_id'),
-            self::SERVER => $users->whereIn('id', Subscription::active()->where('server_id', $this->id)->select('user_id')),
+            self::SERVER => $users->whereIn('id', Subscription::inForce(Subscription::query())->where('server_id', $this->id)->select('user_id')),
             default => $users,
         };
     }
@@ -183,7 +183,7 @@ final class Audience
     /** @return Builder<Server> */
     private static function serversQuery(): Builder
     {
-        return Server::query()->whereIn('id', Subscription::active()->select('server_id'));
+        return Server::query()->whereIn('id', Subscription::inForce(Subscription::query())->select('server_id'));
     }
 
     private static function named(string $key, string $name): string

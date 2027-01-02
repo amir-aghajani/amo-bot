@@ -198,6 +198,24 @@ and last of all the column `chain_asks.looked`, by which `DatabaseVersion::SIGNS
 as this version has every key that a transfer, or an amount, is one payment's by. A backup made before 0.15.0 is
 restored as it was.
 
+### What 0.15.1 changed
+
+`database/upgrades/0.15.1.php` brings a 0.15.0 database to 0.15.1, for a server closed to purchases or renewals and for
+services stopped with their server ([how a freeze works](Internals-Services.md#freezing-a-servers-services)):
+
+| Table | Columns |
+|---|---|
+| `servers` | `sales_closed_at`, `renewals_closed_at`, `renewals_opened_at`, `frozen_at`, `freeze_reason`, `freeze_notify`, `freeze_failure` |
+| `subscriptions` | `frozen_at`, `frozen_off`, `freezes`, `freeze_told_at` (indexed), `freeze_tried_at` |
+
+Every column is empty or off, so no server is closed, no service stopped and no row changes. It takes 13 steps, each
+guarded on its own; last of all `subscriptions.freeze_tried_at`, by which `DatabaseVersion::SIGNS` knows the version. A
+backup made before 0.15.1 holds none of them: restored, each server and its services stay stopped and closed, or not, as
+they are now ([restoring](Architecture.md#backups)).
+
+**`starts_at`, `expires_at` and `period_ends_at` of a frozen service are as they were at its `frozen_at`.** A report that
+reads them by SQL adds the time since; the model does it by itself.
+
 ## What the schema must keep
 
 What every supported database takes, measured on MySQL and MariaDB. `tests/Unit/Database/SchemaTest` holds

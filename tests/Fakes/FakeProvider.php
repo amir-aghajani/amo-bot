@@ -48,6 +48,9 @@ final class FakeProvider implements ProviderInterface
     /** Whether the panels list their clients at once; false plays a panel that is asked for each. */
     public static bool $lists = true;
 
+    /** Plays panels that take a client sent switched on, and leave it off. */
+    public static bool $staysOff = false;
+
     /** @var list<int> Servers whose panel alone cannot be reached */
     public static array $down = [];
 
@@ -137,6 +140,7 @@ final class FakeProvider implements ProviderInterface
         self::$defersClock = true;
         self::$unreachable = false;
         self::$lists = true;
+        self::$staysOff = false;
         self::$down = [];
         self::$refusing = [];
         self::$failing = [];
@@ -267,7 +271,7 @@ final class FakeProvider implements ProviderInterface
         $this->answer(__FUNCTION__);
         $client = $this->existing($spec->name);
         self::$updated[] = $spec;
-        $updated = self::$clients[$this->server->id][$spec->name] = self::changed($client, ['enabled' => $spec->enabled, 'totalBytes' => $spec->totalBytes, 'expiry' => self::kept($spec->expiry), 'ipLimit' => self::ipLimitOf($spec)]);
+        $updated = self::$clients[$this->server->id][$spec->name] = self::changed($client, ['enabled' => $spec->enabled && !self::$staysOff, 'totalBytes' => $spec->totalBytes, 'expiry' => self::kept($spec->expiry), 'ipLimit' => self::ipLimitOf($spec)]);
         $this->unanswered(__FUNCTION__);
         $this->unread(__FUNCTION__);
 

@@ -558,18 +558,21 @@ final class AdminServersApiTest extends HttpTestCase
 
         $this->panelServer('NoCredentials', ['serves_subscriptions' => true, 'meta' => ['delivery' => 'credentials']]);
         $this->panelServer('Blocked', ['serves_subscriptions' => true, 'meta' => [PanelBalances::META => ['available' => '0', 'blocked' => true, 'read_at' => '2026-12-01T00:00:00+00:00']]]);
+        $this->panelServer('Frozen', ['serves_subscriptions' => true])->forceFill(['frozen_at' => Carbon::now()])->save();
+        $this->panelServer('Closed', ['serves_subscriptions' => true])->forceFill(['sales_closed_at' => Carbon::now()])->save();
 
         $servers = $this->decode($this->get('/api/admin/servers'))['servers'];
         $reasons = array_column($servers, 'unsellable_reason', 'name');
         self::assertEquals([
             'Ready' => null, 'Unchecked' => 'unchecked', 'NoLinks' => 'no_links', 'HiddifyNoLinks' => 'no_links', 'MarzbanNoLinks' => 'no_links', 'Off' => 'switched_off',
-            'Full' => 'full', 'Gone' => 'no_connector', 'NoCredentials' => 'no_credentials', 'Blocked' => 'blocked',
+            'Full' => 'full', 'Gone' => 'no_connector', 'NoCredentials' => 'no_credentials', 'Blocked' => 'blocked', 'Frozen' => 'frozen', 'Closed' => 'sales_closed',
         ], array_column($servers, 'unsellable_code', 'name'), 'what a screen tells the reasons apart by');
         $untried = $this->service(ServerReadiness::class)->verdict(new Server(['name' => 'Untried', 'driver' => 'custom', 'is_active' => true]));
         self::assertSame(Unsellable::Connector, $untried[0] ?? null, 'the connector\'s own word: a «پنل سفارشی» with nothing tried');
         self::assertEqualsCanonicalizing(array_column(Unsellable::cases(), 'value'), ['connector', 'no_configs', ...array_values(array_unique(array_filter(array_column($servers, 'unsellable_code'))))], 'every one of them, but the one no connector here has any more (ConfigDeliveryTest)');
         foreach ($servers as $server) {
             self::assertSame($server['unsellable_reason'] === null, $server['unsellable_code'] === null, $server['name']);
+            self::assertSame($server['name'] === 'Closed' ? null : $server['unsellable_reason'], $server['move_refusal'], "{$server['name']}: a service may be moved to a server closed to new purchases alone");
         }
 
         self::assertNull($reasons['Ready']);

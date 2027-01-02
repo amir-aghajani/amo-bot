@@ -31,11 +31,18 @@ import { usePagedList } from '@/lib/use-paged-list'
 import { useSelection, type Selection } from '@/lib/use-selection'
 import { cn } from '@/lib/utils'
 
-/** A status, or the one tab that is not: active services ending within the shop's window (the dashboard links here). */
-type Filter = SubscriptionStatus | 'expiring'
+/**
+ * A status, or one of the two tabs that are not: active services ending within the shop's window (the dashboard links
+ * here), and those customers have now, active or frozen with their server (a server's page links here).
+ */
+type Filter = SubscriptionStatus | 'expiring' | 'current'
 
-const QUEUE: Filter[] = ['active', 'expiring', 'expired', 'disabled', 'deleted']
-const TABS: Record<Filter, Status> = { ...SUBSCRIPTION_STATUS, expiring: { label: 'رو به انقضا', tone: 'warning' } }
+const QUEUE: Filter[] = ['active', 'frozen', 'expiring', 'expired', 'disabled', 'deleted']
+const TABS: Record<Filter, Status> = {
+  ...SUBSCRIPTION_STATUS,
+  expiring: { label: 'رو به انقضا', tone: 'warning' },
+  current: { label: 'فعال و متوقف‌شده', tone: 'success' },
+}
 
 /**
  * The kind pill's words: the free test accounts, every service neither a test nor added by its link — sold, renewed or
@@ -61,13 +68,13 @@ export function SubscriptionsPage({ servers: readServers = shopServerChoices, se
   // An agent's shop takes no service by its link: it has no such kind.
   const mainShop = useMainShop()
   const kinds = (Object.keys(KINDS) as SubscriptionKind[]).filter((kind) => mainShop || kind !== 'claimed')
-  // A server's page links here with ?server=&status=active (its services, to move them off it); the dashboard with
-  // ?status=expiring; an order with ?search=#id; a customer's page with ?user=.
+  // A server's page links here with ?server=&status=current (the services it counts, to move them off it); the
+  // dashboard with ?status=expiring; an order with ?search=#id; a customer's page with ?user=.
   const list = usePagedList({
     queryKey: queryKeys.subscriptions,
     read: (query) => api.get<SubscriptionsResponse>('/subscriptions', query),
     list: 'subscriptions',
-    statuses: ['', ...QUEUE],
+    statuses: ['', 'current', ...QUEUE],
     params: ['server', 'user', 'kind'],
     ids: ['server', 'user'],
     choices: { kind: kinds },
@@ -83,6 +90,8 @@ export function SubscriptionsPage({ servers: readServers = shopServerChoices, se
   // A ticked service the list read again (ended, moved or deleted meanwhile) is moved as it is now.
   selection.follow(list.rows)
   const days = list.meta?.expiring_days
+  // «فعال و متوقف‌شده» is a link's: a tab only while it is the one chosen.
+  const order: Filter[] = list.filter === 'current' ? ['current', ...QUEUE] : QUEUE
 
   // The customer the list is narrowed to (?user=), when it is: a service handed to another customer leaves their list.
   const customer = customerId(list.params.user ?? '')
@@ -117,7 +126,7 @@ export function SubscriptionsPage({ servers: readServers = shopServerChoices, se
         description={`سرویس‌های مشتری‌ها (${mainShop ? 'خریده‌شده، هدیه، اکانت تست یا افزوده‌شده با لینک مشتری' : 'خریده‌شده، هدیه یا اکانت تست'})، همان‌طور که فروشگاه آخرین بار از پنل دید. هر کدام را باز کنید تا لینک یا کانفیگ‌ها و مصرفش را ببینید، از پنل به‌روزش کنید، زمان و حجمش را بیشتر کنید، به سرور دیگری منتقلش کنید، به مشتری دیگری بدهید، غیرفعال یا حذفش کنید؛ برای انتقال چند سرویس با هم به سرور دیگر، انتخابشان کنید.`}
       />
 
-      <PageTabs id={tabs} value={list.filter} tabs={statusTabs(TABS, QUEUE, { expiring: list.meta?.expiring })} onChange={list.setFilter} aria-label="وضعیت اشتراک" />
+      <PageTabs id={tabs} value={list.filter} tabs={statusTabs(TABS, order, { expiring: list.meta?.expiring })} onChange={list.setFilter} aria-label="وضعیت اشتراک" />
 
       <div {...tabPanel(tabs, list.filter)} className="grid gap-4">
         <div className="flex flex-wrap items-center gap-2">

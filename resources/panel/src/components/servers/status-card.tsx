@@ -3,7 +3,7 @@ import { Callout } from '@/components/callout'
 import { isSecretState } from '@/components/driver-form/draft'
 import { Fact, FactList } from '@/components/fact-list'
 import { noLinksAdvice, ProbeResult } from '@/components/servers/probe-result'
-import { LastError, ServerStatus, UntriedNote } from '@/components/servers/server-status'
+import { heldByOwner, LastError, ServerStatus, UntriedNote } from '@/components/servers/server-status'
 import { TextLink } from '@/components/text-link'
 import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import type { DriverDescription, DriverValues, Probe, ServerRow } from '@/lib/api-types'
@@ -78,12 +78,15 @@ export function StatusCard({ server, probe, driver }: { server: ServerRow; probe
             </Callout>
           )
         )}
-        {server.unsellable_reason ? (
-          <Callout tone="warning" icon={TriangleAlert} className="text-footnote">
-            فعلا چیزی روی این سرور فروخته یا به آن منتقل نمی‌شود: {server.unsellable_reason}
-          </Callout>
-        ) : (
+        {/* What its owner holds themself is the card's under this one («فروش و توقف سرویس‌ها»): no warning here. */}
+        {server.unsellable_reason === null ? (
           <UntriedNote server={server} />
+        ) : (
+          !heldByOwner(server) && (
+            <Callout tone="warning" icon={TriangleAlert} className="text-footnote">
+              فعلا چیزی روی این سرور فروخته یا به آن منتقل نمی‌شود: {server.unsellable_reason}
+            </Callout>
+          )
         )}
         <FactList className="grid-cols-[minmax(5.5rem,auto)_1fr] gap-x-4 gap-y-2 text-footnote">
           {/* The way in is named by the connector's own label, shown once its description is read. */}
@@ -198,15 +201,16 @@ function SubscriptionLinks({ server, subscriptionUrl, advice }: { server: Server
 }
 
 /**
- * The server's running services across all shops (what its capacity counts) and, of them, the open shop's, linked to the
- * subscriptions screen. The link says whose they are when other shops have services there too.
+ * The server's services across all shops, active or frozen with it (what its capacity counts), and, of them, the open
+ * shop's, linked to the same ones on the subscriptions screen. The link says whose they are when other shops have
+ * services there too.
  */
 function ActiveServices({ server }: { server: ServerRow }) {
   const shop = useSession().shop
   const mainShop = useMainShop()
   const { active_subscriptions: all, shop_active_subscriptions: here } = server.counts
   const others = all - here
-  const list = `/subscriptions?server=${server.id}&status=active`
+  const list = `/subscriptions?server=${server.id}&status=current`
   const capacity = server.capacity != null && <span className="text-muted-foreground"> از {formatNumber(server.capacity)}</span>
 
   if (others === 0) {

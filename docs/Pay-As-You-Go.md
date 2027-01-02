@@ -159,7 +159,8 @@ old, held or missing, the plan is **not sold**, but the services sold already go
 With «حذف سرویس خاموش‌شده» above `0`, a service its customer's wallet kept off for that many days is deleted from the
 panel and the shop, and the customer is told; the report group's «حذف سرویس‌ها» hears of it. Its page says the date
 beforehand. Only days off **for the wallet** count: neither those support switched it off for, nor those it was off for
-an agent's traffic. The removal of ended services («حذف خودکار سرویس‌های منقضی‌شده») takes one only once its client is
+an agent's traffic. Once a stopped server runs again ([stopping its services](Servers.md#stopping-its-services)), the days
+of a service still off start over, and its page says the new date. The removal of ended services («حذف خودکار سرویس‌های منقضی‌شده») takes one only once its client is
 gone from the panel, since it has no end otherwise. Neither removes one in the three days a client gone from its panel may
 still come back in; the date its page says counts them.
 
@@ -229,7 +230,8 @@ you:
   حجم نمایندگی» took from the agent's traffic alone, and nothing from the customer. The bot shows the same («🧾 همه
   برداشت‌ها»).
 - **The states** in your lists: «روشن», «خاموش به‌خاطر موجودی», «خاموش به‌خاطر حجم نمایندگی», «موقتا خاموش» (just topped
-  up, back within a minute or so) and «غیرفعال» (switched off by support).
+  up, back within a minute or so), «متوقف‌شده» (stopped with its server, nothing charged:
+  [Servers](Servers.md#stopping-its-services)) and «غیرفعال» (switched off by support).
 - **The report group** hears of each purchase and each deletion, with the service's usage and cost in all — never of
   each charge. **The daily report** has a line for the day: «📶 پرداخت به ازای مصرف: …», the traffic used, what the
   wallets paid and how many customers. It is neither income nor a sale: the income was the top-up. An agent's report also
@@ -252,6 +254,7 @@ wallet.
 | «✅ روشن» | It works, and the wallet pays for it | Nothing |
 | «🪫 خاموش به‌خاطر موجودی» | The wallet ran out | Top up at least the amount shown; it comes back by itself |
 | «⏳ موقتا خاموش؛ خودکار دوباره روشن می‌شود» | Just topped up; or, in an agent's shop, the shop's own traffic ran out | Nothing. If it lasts, write to support |
+| «⏸ متوقف‌شده» | Its server's services are stopped for now; nothing is charged | Nothing; it comes back by itself. If the wallet ran out as well, top up: its screen says so, with «➕ افزایش موجودی» |
 | «⛔️ غیرفعال» | Support switched it off | Write to support; a top-up does not switch it on |
 
 Its screen also shows the price per GB, «مصرف تا الان», «هزینه تا الان» and the wallet's balance, with «➕ افزایش موجودی».

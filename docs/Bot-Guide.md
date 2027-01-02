@@ -39,7 +39,7 @@ keyboards](Bot-Texts-And-Keyboards.md)).
 | «🔐 خرید اشتراک» | [Buying](#buying) |
 | «📱 اپلیکیشن فروشگاه» | While the shop's mini app is on: the app, where the customer does all of this and more in their own account ([Mini app](Mini-App.md)) — with inline buttons at once; from the keyboard under the text field, a screen with «📱 باز کردن اپلیکیشن», which opens it. The button beside the message box opens it too, while the shop keeps it for the app |
 | «🧪 اکانت تست» | While the shop gives tests: the servers giving one now, each with its traffic and term; a tap makes one ([a free test](#a-free-test)) |
-| «🛍️ سرویس‌های من» | The running services (and those waiting for their first connection), newest first, five a page, each under the name the customer gave it beside its client's, «گوشی من (amir_1)», when they gave it one in the mini app or on the website; each opens [its screen](#a-services-screen). While the shop takes services by their link, «➕ افزودن سرویس» under them ([adding a service by its link](#adding-a-service-by-its-link)) |
+| «🛍️ سرویس‌های من» | The services running or stopped with their server (and those waiting for their first connection), newest first, five a page, each under the name the customer gave it beside its client's, «گوشی من (amir_1)», when they gave it one in the mini app or on the website; each opens [its screen](#a-services-screen). While the shop takes services by their link, «➕ افزودن سرویس» under them ([adding a service by its link](#adding-a-service-by-its-link)) |
 | «♻️ تمدید سرویس» | The services that may be renewed — running or ended, on a plan still there, or without a plan (added by their link, or built) to pick what to renew them on —, five a page; each opens its renewal ([renewing](#renewing)) |
 | «💰 کیف پول + شارژ» | The balance («… تومان بدهی» for a debt; an agent's credit), the loyalty tier while the shop has tiers, the latest five lines, «➕ افزایش موجودی» ([the wallet](#the-wallet)) and, while the shop offers it, «💸 انتقال موجودی» on its left ([sending money](#sending-money-to-another-customer)) |
 | «👥 زیرمجموعه‌گیری» | The invite link (a tap copies it), the terms (the start gift and the plan reward while they are on), what it brought, «📤 ارسال لینک برای دوستان» — while the program runs ([Referrals](Referrals.md)) |
@@ -502,6 +502,11 @@ date —, how many devices may connect at once (with any «کاربر اضافه
 panel that cannot be read shows the last numbers, said to be so. A service its panel no longer has shows as «❌ حذف
 شده», with only «⬅️ بازگشت به لیست سرویس‌ها» under it.
 
+While its server's services are stopped («توقف سرویس‌ها», [Servers](Servers.md#stopping-its-services)) it says «⏸
+متوقف‌شده», that no time or traffic is taken from it until it runs again, and the reason you gave. «♻️ تمدید سرویس» then
+answers in a popup; the extras and «⚙️ تغییر لینک» are not there until it runs. «🔁 تمدید خودکار» cannot be switched on
+meanwhile; one that is on can be switched off.
+
 While the shop removes ended services by itself ([Bot settings](Bot-Settings.md#ended-services)), the screen of one that
 ended — and its renewal's checkout, from «♻️ تمدید سرویس» too — says when it goes: «🗑️ اگر این سرویس تا … تمدید نشود،
 حذف می‌شود.». Renewed before then, it stays; removed, it is gone with its link, and a new purchase brings a new one. A
@@ -664,6 +669,9 @@ under it too.
   gone) orders nothing and says so. A renewal that would end the service after 17 January 2038 («۲۸ دی ۱۴۱۶») is refused
   in a popup, «تاریخ پایان سرویس نمی‌تواند بعد از ۲۸ دی ۱۴۱۶ باشد؛ مدت کوتاه‌تری انتخاب کنید.» — and «تمدید خودکار» is
   not offered for it: its customer is reminded of its end instead.
+- **Renewals closed on its server** ([Servers](Servers.md#closing-purchases-and-renewals)): «♻️ تمدید سرویس» answers «تمدید
+  سرویس‌های این سرور فعلا بسته است؛ …», or that the server's services are stopped for now, and orders nothing. A checkout
+  opened before is refused the same way; a renewal paid before is delivered.
 - **Many plans or categories to pick from** are paged past 90, as in [buying](#buying).
 - **On a server that sells packages** ([Servers](Servers.md#a-server-that-sells-packages)) the renewal buys the plan's
   package again: the checkout shows what the package gives — a service that ended starts it now, its traffic from zero;
@@ -709,16 +717,17 @@ Traffic brings a service whose traffic ran out back to life; days for one whose 
 connection, as a renewal's do (its screen says so). What is not offered:
 
 - neither, for a service switched off by support, nor for one that ended on both counts — that is a renewal's;
-- traffic, for an unlimited service; time, for one that never ends;
+- traffic, for an unlimited service; time, for one that never ends, or while its server's renewals are closed
+  ([Servers](Servers.md#closing-purchases-and-renewals));
+- none, while its server's services are stopped;
 - devices, for a service of unlimited devices, one whose time or traffic ran out, or one on a server whose panel has no
   device limit (PasarGuard, Marzban, Hiddify Manager, S-UI, F-UI, Guard, Marzneshin, WGDashboard, wg-easy, a «پنل
   سفارشی» whose recipe keeps none);
 - on a server that sells packages, traffic and devices, and time where its panel adds no days («این سرور پکیجی است؛ …»):
   days it does add come from the panel itself.
 
-A service whose traffic or time ran out is not in «🛍️ سرویس‌های من», which lists the running ones: the menu's
-«♻️ تمدید سرویس» list reaches it, and its renewal's checkout offers the extra it may take beside the renewal. In an
-agent's bot no more traffic is sold than the agent still has, and what is sold comes out of it; days and devices cost
+A service whose traffic or time ran out is not in «🛍️ سرویس‌های من»: the menu's «♻️ تمدید سرویس» list reaches it, and its
+renewal's checkout offers the extra it may take beside the renewal. In an agent's bot no more traffic is sold than the agent still has, and what is sold comes out of it; days and devices cost
 the agent nothing. A button kept from before, for a service that can no longer take it, is answered in a popup and
 orders nothing.
 
@@ -782,9 +791,9 @@ transfers an hour.
 «☎️ پشتیبانی», or `/paysupport`, shows your contact ([Bot settings](Bot-Settings.md#general)), «📨 تیکت جدید» and «🗂️
 تیکت‌های من»:
 
-- **A new ticket** — which running service it is about (the five newest, or «بدون سرویس مشخص»), then one message: words,
-  and a picture if there is one, the picture's words as its caption. Its first line is the subject. A picture alone is
-  kept until its words come. An album is one message: its first picture goes with the words (on that picture, or the
+- **A new ticket** — which service of theirs in «🛍️ سرویس‌های من» it is about (the five newest, or «بدون سرویس مشخص»), then
+  one message: words, and a picture if there is one, the picture's words as its caption. Its first line is the subject.
+  A picture alone is kept until its words come. An album is one message: its first picture goes with the words (on that picture, or the
   next text), and the album's other pictures pass unanswered.
 - **What follows joins the ticket** — whatever the customer sends next is added to it, until they go elsewhere, a quarter
   of an hour passes since their last message, or a notice of another of their tickets arrives.
@@ -806,9 +815,10 @@ transfers an hour.
 | A receipt rejected, an order cancelled, a payment refunded | A word, with your note, as a reply to their receipt |
 | A payment reminder from the panel | A nudge, with «📎 ارسال رسید» and «🔄 پرداخت دوباره» (the order's checkout again, with its discount code while it holds) |
 | A service switched off or on, deleted (while running, or with money back to the wallet), moved, given days or traffic | A word — a moved one with its new link, configs or username and password, a delete with the amount that went back |
+| Their service stopped with its server, and running again ([Servers](Servers.md#stopping-its-services)), when you asked for them to be told | A word with the reason, and that no time or traffic is taken from it; then that it runs, with its new end |
 | A service handed to them, by its previous customer or support — or handed on by support | A word — theirs now with «📊 مشاهده سرویس» |
 | Money another customer sent to their wallet («انتقال موجودی») | A word, with the balance now (the sender's own notice is kept on the website, in Telegram only when they sent it from there) |
-| A service near its end or its traffic's end (when the shop turned reminders on) | A reminder, «📊 مشاهده سرویس» |
+| A service near its end or its traffic's end (when the shop turned reminders on) | A reminder, «📊 مشاهده سرویس» — while renewals are closed on its server, one that says so |
 | An automatic renewal — done, short of money (once a window), failed | A word; short, «➕ افزایش موجودی» |
 | A «پرداخت به ازای مصرف» service — the wallet running low (once until the next top-up), switched off for the wallet, back on, deleted for having stayed off | A word; low or off, with the amount and «➕ افزایش موجودی» |
 | A newcomer their link brought, a commission earned — or taken back, the wallet top-up that earned it refunded | A word |

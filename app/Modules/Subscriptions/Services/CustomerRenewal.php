@@ -269,7 +269,12 @@ final class CustomerRenewal
         $behind = $renewals->filter(static fn(Order $order): bool => $order->ip_limit_queued)->values();
         $started = $subscription->starts_at;
 
-        return $behind->isNotEmpty() || $started === null ? $behind : $renewals->filter(static fn(Order $order): bool => $order->deliveredAt()?->lt($started) === true)->values();
+        return $behind->isNotEmpty() || $started === null ? $behind : $renewals->filter(static function (Order $order) use ($subscription, $started): bool {
+            // Its clock's start moved on by the time it stood frozen since.
+            $at = $order->deliveredAt();
+
+            return $at !== null && $at->copy()->addSeconds($subscription->frozenSeconds($at))->lt($started);
+        })->values();
     }
 
     /**
@@ -418,12 +423,12 @@ final class CustomerRenewal
 
     /**
      * Whether the service may be renewed now with a package its customer builds («سرویس دلخواه»): one without a plan
-     * (picksPlan()) while the builder is offered (CustomServices::offered()), on a server where one may be built
-     * (CustomServices::never()).
+     * (picksPlan()) while the builder renews (CustomServices::renews()), on a server that renews services now
+     * (Server::renews()) and where one may be built (CustomServices::never()).
      */
     public function buildable(Subscription $subscription): bool
     {
-        return self::picksPlan($subscription) && $this->custom->offered() && CustomServices::never($subscription->server, $this->providers) === null;
+        return self::picksPlan($subscription) && $subscription->server->renews() && $this->custom->renews() && CustomServices::never($subscription->server, $this->providers) === null;
     }
 
     /**
@@ -455,7 +460,7 @@ final class CustomerRenewal
     {
         $days = $this->settings->windowDays();
         $percent = $this->settings->windowPercent();
-        $runs = $subscription->isActive() && !$subscription->isExpiredByTime() && !$subscription->isExpiredByTraffic();
+        $runs = $subscription->isInForce() && !$subscription->isExpiredByTime() && !$subscription->isExpiredByTraffic();
         $limit = $subscription->traffic_limit_bytes;
         $byDays = $days > 0 && $subscription->hasTerm();
         $byTraffic = $percent > 0 && $limit > 0;
@@ -592,9 +597,10 @@ final class CustomerRenewal
             }
         }
         $servers = self::serversOf(array_values(array_unique($picking)));
-        // Where nothing is ever built (fixed packages, no traffic limit) its services pick a plan whatever the builder.
-        $builds = $picking !== [] && $this->custom->offered()
-            ? array_filter($servers, fn(Server $server): bool => CustomServices::never($server, $this->providers) === null)
+        // Where nothing is ever built (fixed packages, no traffic limit), or renewed now, its services pick a plan whatever
+        // the builder.
+        $builds = $picking !== [] && $this->custom->renews()
+            ? array_filter($servers, fn(Server $server): bool => $server->renews() && CustomServices::never($server, $this->providers) === null)
             : [];
         $onSale = $this->onSale(array_diff_key($servers, $builds));
         foreach ($picking as $id => $serverId) {
@@ -616,7 +622,7 @@ final class CustomerRenewal
     {
         return Subscription::query()
             ->where('user_id', $userId)
-            ->whereIn('status', array_map(static fn(SubscriptionStatus $status): string => $status->value, self::RENEWABLE))
+            ->whereIn('status', array_map(static fn(SubscriptionStatus $status): string => $status->value, [...self::RENEWABLE, SubscriptionStatus::Frozen]))
             ->where('is_test', false)
             ->where('metered', false)
             ->latest('id');
@@ -638,6 +644,23 @@ final class CustomerRenewal
     private static function renewable(Subscription $subscription): bool
     {
         return in_array($subscription->status, self::RENEWABLE, true) && !$subscription->is_test && !$subscription->isMetered();
+    }
+
+    /**
+     * What keeps a service that may be renewed (renewable()) from it now, whatever its plan: its server's services frozen —
+     * the service with them, or still to run again —, or the owner having closed its server's renewals. Null for nothing,
+     * and for one that is not renewed at all.
+     */
+    private static function heldBack(Subscription $subscription): ?RenewalRefusal
+    {
+        $frozen = $subscription->isFrozen() && !$subscription->is_test;
+
+        return match (true) {
+            !$frozen && !self::renewable($subscription) => null,
+            $frozen || $subscription->server->isFrozen() => RenewalRefusal::Frozen,
+            !$subscription->server->renews() => RenewalRefusal::Closed,
+            default => null,
+        };
     }
 
     /**
@@ -805,11 +828,11 @@ final class CustomerRenewal
      * What the renewal's checkout renews with (preview()) — the service's own plan, the plan named among its choices, or
      * the package named — or why there is none (refusal()), asked in RenewalRefusal's order after the method (its
      * callers' first question): whether its shop sells at all (an agent's whose selling is suspended renews nothing),
-     * whether the wallet pays it as it is used (never renewed), what is named against the service's own plan (another plan
-     * only while plans may change on renewal), whether it may be renewed now at all, its window, a renewal under way, then
-     * what is named among what it may pick — a service with a plan whose own does not renew it now picks among the others.
-     * Nothing is priced. The builder and the plans on sale are read once, and only when asked; the plans read come with it
-     * (picks()' list), none when unread.
+     * whether the wallet pays it as it is used (never renewed), whether its server renews any now (heldBack()), what is
+     * named against the service's own plan (another plan only while plans may change on renewal), whether it may be
+     * renewed now at all, its window, a renewal under way, then what is named among what it may pick — a service with a
+     * plan whose own does not renew it now picks among the others. Nothing is priced. The builder and the plans on sale
+     * are read once, and only when asked; the plans read come with it (picks()' list), none when unread.
      *
      * @return array{Plan|CustomPrice|RenewalRefusal, Collection<int, Plan>}
      */
@@ -820,6 +843,10 @@ final class CustomerRenewal
         }
         if ($subscription->isMetered()) {
             return [RenewalRefusal::NotRenewable, new Collection()];
+        }
+        $held = self::heldBack($subscription);
+        if ($held !== null) {
+            return [$held, new Collection()];
         }
         $own = $this->planFor($subscription);
         if ($own !== null && $with instanceof CustomPrice) {

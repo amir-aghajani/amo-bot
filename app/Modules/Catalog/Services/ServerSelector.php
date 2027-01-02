@@ -102,6 +102,10 @@ final class ServerSelector
     public const NO_QUOTA_BUILT = 'پنل این سرور حجم را محدود نمی‌کند؛ فقط سرویس با حجم نامحدود روی آن ساخته می‌شود.';
     public const NO_QUOTA_MOVE = 'پنل این سرور حجم را محدود نمی‌کند؛ سرویس حجم‌دار به آن منتقل نمی‌شود.';
 
+    /** A renewal on a server whose renewals the owner closed (Server::renews()), and on one whose services are frozen. */
+    public const RENEWALS_CLOSED = 'تمدید سرویس‌های این سرور بسته است.';
+    public const RENEWALS_FROZEN = 'سرویس‌های این سرور متوقف‌اند و تا دوباره راه نیفتند تمدید نمی‌شوند.';
+
     /** A move to a server deleted since it was chosen (serverGone()). */
     private const SERVER_GONE = 'این سرور دیگر نیست؛ سرور دیگری انتخاب کنید.';
 
@@ -124,6 +128,35 @@ final class ServerSelector
     public function choices(Plan $plan): array
     {
         return $this->choicesAmong($plan, self::entriesOf(new Collection([$plan]))[$plan->id], $plan->shop()->hiddenServerIds());
+    }
+
+    /**
+     * The servers a free service of the plan promised with an order already paid may be given on now: choices() — or,
+     * with none, those that would be but for their new purchases closed since: what was paid is delivered.
+     *
+     * @return list<array{server: Server, inbounds: Collection<int, ServerInbound>}>
+     */
+    public function promised(Plan $plan): array
+    {
+        $entries = self::entriesOf(new Collection([$plan]))[$plan->id];
+        $hidden = $plan->shop()->hiddenServerIds();
+
+        return $this->choicesAmong($plan, $entries, $hidden) ?: $this->choicesAmong($plan, $entries, $hidden, paid: true);
+    }
+
+    /**
+     * Whether a server of the plan whose services are frozen is one promised() will find once they run again: a free
+     * service promised with an order already paid waits for it.
+     */
+    public function awaited(Plan $plan): bool
+    {
+        $frozen = self::entriesOf(new Collection([$plan]))[$plan->id]->filter(static fn(PlanServer $entry): bool => $entry->server->isFrozen());
+        foreach ($frozen as $entry) {
+            // Judged as it will be: on the row read here, never saved.
+            $entry->server->frozen_at = null;
+        }
+
+        return $this->choicesAmong($plan, $frozen, $plan->shop()->hiddenServerIds(), paid: true) !== [];
     }
 
     /**
@@ -153,7 +186,7 @@ final class ServerSelector
         if (CurrentBot::get()->hidesServer($server->id)) {
             return self::HIDDEN_SERVER;
         }
-        $problem = $this->readiness->problem($server);
+        $problem = $this->readiness->saleProblem($server);
         if ($problem !== null || $entry === null) {
             return $problem;
         }
@@ -233,7 +266,7 @@ final class ServerSelector
     public function moveTarget(?Plan $plan, Server $server, bool $metered = false, bool $limited = false): Collection
     {
         // A package is bought on the panel, never carried over with what is left of a service.
-        $problem = $this->readiness->problem($server) ?? match (true) {
+        $problem = $this->moveProblem($server) ?? match (true) {
             $this->providers->sellsPackages($server) => self::NO_MOVE_TO_PACKAGES,
             $metered && !$this->providers->capabilities($server)->switches => self::USAGE_NO_SWITCH,
             $limited && !$this->providers->holdsQuota($server) => self::NO_QUOTA_MOVE,
@@ -248,6 +281,15 @@ final class ServerSelector
         return $offered;
     }
 
+    /**
+     * Why no service can be moved to the server now, in words (the API's `move_refusal`); null when one can — new
+     * purchases closed or not.
+     */
+    public function moveProblem(Server $server): ?string
+    {
+        return $this->readiness->problem($server);
+    }
+
     /** The refusal of a move to a server deleted since it was chosen. */
     public static function serverGone(Server $server): NoServerAvailableException
     {
@@ -256,27 +298,28 @@ final class ServerSelector
 
     /**
      * What a service sold on the server as a whole gets — a free test, one the customer built —: every inbound the server
-     * sells, or an empty list on a panel without inbounds, while it can take a client now; null while it cannot.
+     * sells, or an empty list on a panel without inbounds, while it is sold on now; null while it is not.
      *
      * @return Collection<int, ServerInbound>|null
      */
     public function wholeServer(Server $server): ?Collection
     {
-        $offered = $this->readiness->problem($server) === null ? $this->offered($server, null) : null;
+        $offered = $this->readiness->saleProblem($server) === null ? $this->offered($server, null) : null;
 
         return $offered instanceof Collection ? $offered : null;
     }
 
     /**
      * Where a service the customer built goes: the server they picked, whole (wholeServer()) — with a traffic limit
-     * (`$bytes`, 0 for none) only where the panel holds it to it.
+     * (`$bytes`, 0 for none) only where the panel holds it to it. For a paid order's delivery (`$paid`) a server whose new
+     * purchases were closed since is one too.
      *
      * @return array{server: Server, inbounds: Collection<int, ServerInbound>}
      * @throws NoServerAvailableException saying why it cannot take one now
      */
-    public function builtOn(Server $server, int $bytes): array
+    public function builtOn(Server $server, int $bytes, bool $paid = false): array
     {
-        $offered = $this->readiness->problem($server)
+        $offered = ($paid ? $this->readiness->problem($server) : $this->readiness->saleProblem($server))
             ?? ($bytes > 0 && !$this->providers->holdsQuota($server) ? self::NO_QUOTA_BUILT : $this->offered($server, null));
 
         return is_string($offered) ? throw new NoServerAvailableException(sprintf('«%s»: %s', $server->name, $offered)) : ['server' => $server, 'inbounds' => $offered];
@@ -297,13 +340,16 @@ final class ServerSelector
     }
 
     /**
-     * Why `$plan` cannot renew a service on `$server`; null when it can: on a server that sells packages by its package
-     * there (package()), on one whose panel holds no traffic limit when it has none, on any other always. What a
-     * renewal's checkout, its plans to pick and «تمدید خودکار» ask before anything is paid. `$entry`, the plan's on that
-     * server with its inbounds, when the caller read it already.
+     * Why `$plan` cannot renew a service on `$server`; null when it can — never while the owner has its renewals closed, or
+     * its services frozen —: on a server that sells packages by its package there (package()), on one whose panel holds no
+     * traffic limit when it has none, on any other always. What a renewal's checkout, its plans to pick and «تمدید خودکار»
+     * ask before anything is paid. `$entry`, the plan's on that server with its inbounds, when the caller read it already.
      */
     public function renewalProblem(Plan $plan, Server $server, ?PlanServer $entry = null): ?string
     {
+        if (!$server->renews()) {
+            return $server->isFrozen() ? self::RENEWALS_FROZEN : self::RENEWALS_CLOSED;
+        }
         if (!$this->providers->sellsPackages($server)) {
             return $plan->trafficBytes() > 0 && !$this->providers->holdsQuota($server) ? self::NO_QUOTA_RENEWAL : null;
         }
@@ -373,11 +419,12 @@ final class ServerSelector
 
     /**
      * The customer's choice of server: with no id, the plan's only choice (several require a pick). For a paid order's
-     * delivery (`$paid`) the server it names is one even when the owner has kept it from the shop since: what was paid is
-     * delivered. A sale at the plan's price (`$priced`) of a plan that does not sell now as far as its currency goes
-     * (SellingCurrencies::sells()) — or of a usage plan while its shop sells none (MeteringSettings) — is refused (in the
-     * words, on `server_id`) — not a paid order's delivery, nor a staff order that names its own price: these are refused
-     * in the owner's words where the plan's traffic limit is what the server cannot take (NO_QUOTA).
+     * delivery (`$paid`) the server it names is one even when the owner has kept it from the shop since, or closed its new
+     * purchases: what was paid is delivered. A sale at the plan's price (`$priced`) of a plan that does not sell now as
+     * far as its currency goes (SellingCurrencies::sells()) — or of a usage plan while its shop sells none
+     * (MeteringSettings) — is refused (in the words, on `server_id`) — not a paid order's delivery, nor a staff order
+     * that names its own price: no customer reads what these are refused with, so it names the server and says why it
+     * cannot take the plan, in the owner's words (offer()).
      *
      * @return array{server: Server, inbounds: Collection<int, ServerInbound>}
      * @throws NoServerAvailableException
@@ -391,15 +438,21 @@ final class ServerSelector
         if (!$paid && $priced && $this->usageStop($plan) !== null) {
             throw new NoServerAvailableException(sprintf(self::USAGE_PAUSED, $plan->name));
         }
-        $choices = $paid && $serverId !== null ? $this->choicesAmong($plan, self::entriesOf(new Collection([$plan]))[$plan->id], []) : $this->choices($plan);
-        // Asked only once the server is known to be none of them: a sale that goes through reads nothing more.
-        if ($serverId !== null && ($paid || !$priced) && !in_array($serverId, array_map(static fn(array $choice): int => $choice['server']->id, $choices), true)) {
-            $this->unlessUnheld($plan, $serverId);
+        $entries = self::entriesOf(new Collection([$plan]))[$plan->id];
+        $choices = $this->choicesAmong($plan, $entries, $paid && $serverId !== null ? [] : $plan->shop()->hiddenServerIds(), $paid);
+        foreach ($serverId === null ? [] : $choices as $choice) {
+            if ($choice['server']->id === $serverId) {
+                return $choice;
+            }
+        }
+        $named = $serverId !== null && ($paid || !$priced) ? $entries->firstWhere('server_id', $serverId) : null;
+        $problem = $named === null ? null : $this->offer($plan, $named, $paid);
+        if ($named !== null && is_string($problem)) {
+            throw new NoServerAvailableException(sprintf('«%s»: %s', $named->server->name, $problem));
         }
         if ($choices === []) {
             throw new NoServerAvailableException("هیچ‌کدام از سرورهای پلن «{$plan->name}» الان در دسترس نیست.");
         }
-
         if ($serverId === null) {
             if (count($choices) > 1) {
                 throw new NoServerAvailableException("پلن «{$plan->name}» روی چند سرور فروخته می‌شود؛ یکی را انتخاب کنید.");
@@ -408,27 +461,8 @@ final class ServerSelector
             return $choices[0];
         }
 
-        foreach ($choices as $choice) {
-            if ($choice['server']->id === $serverId) {
-                return $choice;
-            }
-        }
-
         // A left-to-right mark before the number: a failed delivery's report says it in Telegram, where «#12» reads «12#».
         throw new NoServerAvailableException("سرور \u{200E}#{$serverId} برای پلن «{$plan->name}» در دسترس نیست.");
-    }
-
-    /**
-     * Refuse the plan on the server in the owner's words when it is sold there but for its traffic limit (NO_QUOTA).
-     *
-     * @throws NoServerAvailableException
-     */
-    private function unlessUnheld(Plan $plan, int $serverId): void
-    {
-        $server = $plan->trafficBytes() > 0 ? $plan->servers()->where('server_id', $serverId)->with('server')->first()?->server : null;
-        if ($server !== null && !$this->providers->holdsQuota($server)) {
-            throw new NoServerAvailableException(sprintf('«%s»: %s', $server->name, self::NO_QUOTA));
-        }
     }
 
     /**
@@ -534,26 +568,39 @@ final class ServerSelector
 
     /**
      * The plan's entries a customer may pick, as choices() hands them out: none on a server of `$hidden` (those the owner
-     * keeps from the shop, Bot::hiddenServerIds()).
+     * keeps from the shop, Bot::hiddenServerIds()), nor — but for an order paid before, or its gift (`$paid`) — on one
+     * whose new purchases are closed.
      *
      * @param Collection<int, PlanServer> $entries
      * @param list<int> $hidden
      * @return list<array{server: Server, inbounds: Collection<int, ServerInbound>}>
      */
-    private function choicesAmong(Plan $plan, Collection $entries, array $hidden): array
+    private function choicesAmong(Plan $plan, Collection $entries, array $hidden, bool $paid = false): array
     {
         $choices = [];
         foreach ($entries as $entry) {
             if (in_array((int) $entry->server_id, $hidden, true)) {
                 continue;
             }
-            $offered = $this->readiness->problem($entry->server) === null ? $this->sold($entry->server, $entry, $plan) : null;
+            $offered = $this->offer($plan, $entry, $paid);
             if ($offered instanceof Collection) {
                 $choices[] = ['server' => $entry->server, 'inbounds' => $offered];
             }
         }
 
         return $choices;
+    }
+
+    /**
+     * What a sale of the plan by its entry gets now (sold()), or why there is none, in the owner's words: what keeps its
+     * server from being sold on or — for an order paid before, or its gift (`$paid`) — from taking a client at all.
+     *
+     * @return Collection<int, ServerInbound>|string
+     */
+    private function offer(Plan $plan, PlanServer $entry, bool $paid): Collection|string
+    {
+        return ($paid ? $this->readiness->problem($entry->server) : $this->readiness->saleProblem($entry->server))
+            ?? $this->sold($entry->server, $entry, $plan);
     }
 
     /**

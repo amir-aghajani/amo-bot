@@ -1359,12 +1359,18 @@ export interface ManualOrderResponse {
   subscription: SubscriptionRow | null
 }
 
-export type SubscriptionStatus = 'active' | 'expired' | 'disabled' | 'deleted'
+/** `active` — running, or waiting for its first connection; `frozen` («متوقف‌شده») — held with every service of its server by the owner («توقف سرویس‌ها»): off on its panel, its time and traffic standing still until it runs again by itself; `expired` — its time or traffic ran out; `disabled` — switched off by support; `deleted` — gone from its panel. */
+export type SubscriptionStatus = 'active' | 'frozen' | 'expired' | 'disabled' | 'deleted'
 
 /** A service, as a row of the subscriptions screen: a client on a panel, as last read from it. */
 export interface SubscriptionRow {
   id: number
   status: SubscriptionStatus
+  /** While `status` is `frozen`: since when, and whether its panel has switched it off yet (what it uses until then still counts). `starts_at`, `expires_at` and `next_period` are read as they would be if it ran again now: they move on with the clock. Null otherwise. */
+  frozen: {
+    at: string | null
+    off: boolean
+  } | null
   /** The client's name on the panel ("amir_2", "USER_7"). */
   name: string
   /** The client's subscription link, as the shop keeps it — a deleted service's too, which works no more. Null when its panel gave none (a server that delivers configs alone may serve no links). */
@@ -1414,7 +1420,7 @@ export interface SubscriptionRow {
   disabled_at: string | null
   /** When it ended: the deadline it passed, or when the shop found its traffic used up or its client gone from the panel. Null while it runs, and past a deadline until the shop next reads its panel. */
   ended_at: string | null
-  /** When the shop removes it from its panel and the shop by itself, by its rules now: `expired_cleanup_hours` after it ended while `expired_cleanup` is on; a test, while `test_cleanup` is on, `test_cleanup_hours` after it ended — or, never connected, `test_unused_days` after it was made. Null when no rule removes it: it runs (a test never connected aside), it is switched off, or the rule is off. A service the wallet pays as it is used (`meter`) has it while its customer's wallet keeps it switched off (`meter.state` `off_for_balance`) and `payg_delete_after_days` is above 0: that many days after the wallet switched it off — time it was paused never counts. A moment already past: it goes at the next check (every 15 minutes by default, one the wallet switched off every 5: «زمان‌بندی کارها»), unless an order of it is still open. */
+  /** When the shop removes it from its panel and the shop by itself, by its rules now: `expired_cleanup_hours` after it ended while `expired_cleanup` is on; a test, while `test_cleanup` is on, `test_cleanup_hours` after it ended — or, never connected, `test_unused_days` after it was made, the time it stood frozen apart. Null when no rule removes it: it runs (a test never connected aside), it is frozen, it is switched off, its server renews nothing now (its renewals closed or its services frozen: its hours count from when that is over — but an ended test, which nobody renews, goes at its time all the same), or the rule is off. A service the wallet pays as it is used (`meter`) has it while its customer's wallet keeps it switched off (`meter.state` `off_for_balance`) and `payg_delete_after_days` is above 0: that many days after the wallet switched it off — time it was paused never counts. A moment already past: it goes at the next check (every 15 minutes by default, one the wallet switched off every 5: «زمان‌بندی کارها»), unless an order of it is still open. */
   removes_at: string | null
   created_at: string | null
   /** A service the wallet pays as it is used («پرداخت به ازای مصرف»): its meter. Null for any other service. Such a service has no quota (`traffic.limit` 0) and no end; it stays `active` while switched off for the wallet (`meter.off_at`), and `extend` and `transfer` are never allowed. */
@@ -1437,8 +1443,8 @@ export interface SubscriptionRow {
 
 /** The meter of a service the wallet pays as it is used («پرداخت به ازای مصرف»), in the words its customer reads it (`StoreServiceMeter`): what it used is read from its panel every minute by default («خواندن مصرف و برداشت از کیف پول» in «زمان‌بندی کارها») and charged to its customer's wallet at `gb_price` — the wallet may go below zero by what was used between two readings. While the wallet cannot pay (at or below the shop's `payg_stop_balance`; in an agent's shop, also while the agent's traffic is used up) it is switched off on its panel, never deleted, and on again once topped up. Its charges are listed by `GET /subscriptions/{id}/usage-charges`. */
 export interface SubscriptionMeter {
-  /** `running` — on, the wallet paying for it; `off_for_balance` («خاموش به‌خاطر موجودی») — switched off as the wallet pays for it no more: a top-up switches it on again within a minute or so (one that leaves the wallet a little above where it stops may not: it is switched on only above that by the least charge); `paused` — switched off while the wallet would pay for it: in an agent's shop out of the agent's traffic, or just topped up — switched on again by itself; `disabled` — switched off by support (`status` `disabled`), whatever the wallet: «فعال کردن دوباره» (`enable`) switches it on, never a top-up. `status` stays `active` while it is off for the wallet. */
-  state: 'running' | 'off_for_balance' | 'paused' | 'disabled'
+  /** `running` — on, the wallet paying for it; `off_for_balance` («خاموش به‌خاطر موجودی») — switched off as the wallet pays for it no more: a top-up switches it on again within a minute or so (one that leaves the wallet a little above where it stops may not: it is switched on only above that by the least charge); `paused` — switched off while the wallet would pay for it: in an agent's shop out of the agent's traffic, or just topped up — switched on again by itself; `disabled` — switched off by support (`status` `disabled`), whatever the wallet: «فعال کردن دوباره» (`enable`) switches it on, never a top-up; `frozen` — held with its server's services (`status` `frozen`): it comes on once they run again, unless it is off for the wallet or the agent's traffic too (`off_at` set). `status` stays `active` while it is off for the wallet. */
+  state: 'running' | 'off_for_balance' | 'paused' | 'disabled' | 'frozen'
   /** While `paused`: the agent's traffic of its shop is used up (at or below zero) — what keeps it off, whatever its customer's wallet; it is switched on once the agent buys traffic. False otherwise, and always in the main shop. */
   pool_out: boolean
   /** «مصرف تا الان»: what it used since it was made, in bytes — charged, and not yet (`unbilled_bytes`). Its panel's own count (`traffic.used`) may differ: it may start afresh, and what it read before the service was made is not this service's. */
@@ -1449,7 +1455,7 @@ export interface SubscriptionMeter {
   spent: string
   /** «قیمت هر گیگابایت»: what each GB it uses is charged now, in Toman — its plan's `gb_price` as last worked out (while its currency's rate is not usable, the last one stands), else the price it was last charged at; null when neither is known (nothing is charged then). */
   gb_price: string | null
-  /** Since when it is switched off for the wallet (`off_for_balance` or `paused`); null while it is not. */
+  /** Since when it is switched off for the wallet (`off_for_balance` or `paused`, and kept while it is `disabled` or `frozen`); null while it is not. */
   off_at: string | null
   /** Whether its client is switched off on its panel, as the panel last took it: true with `off_at` null for a moment after a top-up (switched on at the meter's next run), false with `off_at` set while its panel has not taken the switch yet (tried again every run). */
   panel_off: boolean
@@ -1571,7 +1577,7 @@ export interface SubscriptionTransferRecipientResponse {
 /** The services list's `kind` filter: the free test accounts (`test`), the services customers added by their link (`claimed`, «افزودن سرویس با لینک»: `SubscriptionRow.claimed_at` set), or every other service — sold, renewed or given (`regular`: neither a test nor a claimed one). */
 export type SubscriptionKind = 'test' | 'regular' | 'claimed'
 
-/** The services list's sort keys: creation time (the default), end date (services that never end or have not started come after every deadline), or traffic used. */
+/** The services list's sort keys: creation time (the default), end date (ascending, services frozen with their server, whose end stands still, come after those whose end comes nearer, and services that never end or have not started come last; descending is the exact reverse), or traffic used. */
 export type SubscriptionSort = 'created' | 'expires' | 'used'
 
 export interface SubscriptionsResponse {
@@ -1755,6 +1761,12 @@ export interface ServerRow {
   /** The server's stored form values, with the fields its connector lists (ServerDriversResponse): how the shop signs in to the panel (`auth_mode`, and each secret as a SecretState that says whether one is stored, never the secret), the connection options, and the server's own fields. Null when this installation does not have its connector. */
   form: DriverValues | null
   is_active: boolean
+  /** Since when its new purchases are closed («بستن خرید», `PATCH …/closed`); null while they are open. */
+  sales_closed_at: string | null
+  /** Since when its renewals are closed («بستن تمدید», `PATCH …/closed`); null while they are open. While its services are frozen (`frozen_at`) none is renewed either. */
+  renewals_closed_at: string | null
+  /** Since when its services are frozen («توقف سرویس‌ها», `GET …/freeze` says how far that is); null while they run. */
+  frozen_at: string | null
   capacity: number | null
   sort: number
   notes: string | null
@@ -1778,10 +1790,12 @@ export interface ServerRow {
     no_quota?: true
     credentials?: true
   }
-  /** Why nothing can be sold on or moved to the server now (switched off, no subscription links for a server delivering them, configs or a username and password on a connector that gives none, its account on a package panel blocked for an unpaid invoice, full, connector missing…); null when it can. */
+  /** Why nothing new is sold on the server now (switched off, no subscription links for a server delivering them, configs or a username and password on a connector that gives none, its account on a package panel blocked for an unpaid invoice, full, connector missing, its services frozen, its new purchases closed…); null while it sells. Whether services can be moved to it is `move_refusal`. */
   unsellable_reason: string | null
-  /** What `unsellable_reason` says, to tell the reasons apart by: its connector is not in this installation; its connector's own word (a «پنل سفارشی» without a full test run); switched off; never checked; no subscription links, configs or username and password though it hands them over; the shop's account on its panel blocked; full. Null when it can take a client. Unknown values may be added. */
-  unsellable_code: 'no_connector' | 'connector' | 'switched_off' | 'unchecked' | 'no_links' | 'no_configs' | 'no_credentials' | 'blocked' | 'full' | null
+  /** What `unsellable_reason` says, to tell the reasons apart by: its connector is not in this installation; its connector's own word (a «پنل سفارشی» without a full test run); switched off; never checked; no subscription links, configs or username and password though it hands them over; the shop's account on its panel blocked; full; its services frozen; its new purchases closed by the owner. Null while it sells. Unknown values may be added. */
+  unsellable_code: 'no_connector' | 'connector' | 'switched_off' | 'unchecked' | 'no_links' | 'no_configs' | 'no_credentials' | 'blocked' | 'full' | 'frozen' | 'sales_closed' | null
+  /** Why no service can be moved to it now: what `unsellable_reason` says, but for new purchases the owner closed, which keep no move away. Null when one can (a server selling packages takes none all the same: `packages` among its `capabilities`). */
+  move_refusal: string | null
   /** A «پنل سفارشی» server a pass of a full test run sells: one kept with it (`recipe_pass`) for the recipe, address and delivery it holds now. False otherwise — on every other server too. */
   recipe_passed: boolean
   /** A «پنل سفارشی» server its owner chose to sell without a full test run («بدون آزمایش کامل بفروش», `sell_untried` on a save), while that is what lets it sell: kept for the recipe, address and delivery it was chosen with (a change of any drops it), and a pass of a full test run saved since takes its place. Null otherwise — on every other server too. */
@@ -5020,6 +5034,50 @@ export interface ServerGrantResponse {
   grant: ServerGrantRow
 }
 
+export interface ServerClosedRequest {
+  /** Whether its new purchases are closed («بستن خرید»). */
+  sales_closed?: boolean
+  /** Whether its renewals are closed («بستن تمدید»). */
+  renewals_closed?: boolean
+}
+
+export interface ServerFreezeRequest {
+  /** Why, for its customers to read: in the message, and on their service while it is frozen; at most 300 characters. */
+  reason?: string
+  /** «خبر به مشتری‌ها»: whether its customers are told that their service is frozen — once each, and those told are told again once it runs —; true when left out of a freeze. Switched on later, those not told yet are. */
+  notify?: boolean
+}
+
+/** A server's freeze («توقف سرویس‌ها»), or what is left of one: once let run again, its services still `frozen` are the ones its panel has not switched on yet. */
+export interface ServerFreeze {
+  /** Since when; null while its services run, or are let run again. */
+  frozen_at: string | null
+  /** As its customers read it; the latest one, kept once its services run again. */
+  reason: string | null
+  notify: boolean
+  /** Why its services cannot be frozen: its panel does not switch a client off and on with its traffic kept, sells fixed packages, or its connector is not in this installation. Null when they can. New purchases and renewals can be closed all the same. */
+  refusal: string | null
+  /** How many of its services are `frozen`, every shop's. */
+  services: number
+  /** How many of those its panel has switched off. */
+  off: number
+  /** Whether there is work to ask for now (`POST …/freeze/run`). False while nothing is left, its panel is out of reach, or the services it refused wait to be tried again (ten minutes): the scheduler carries on. */
+  working: boolean
+  /** Why its panel is not asked now: it does not answer, or its connector is missing. */
+  waiting_reason: string | null
+  /** The last service its panel refused to switch, and why, while any is left. */
+  last_failure: string | null
+}
+
+export interface ServerFreezeResponse {
+  freeze: ServerFreeze
+}
+
+export interface ServerFreezeStateResponse {
+  server: ServerRow
+  freeze: ServerFreeze
+}
+
 /** Days and traffic for the services on a server, to make up for an outage or as a gift. At least one amount must be above zero. It reaches the services running when it is issued, and those still waiting for their first connection only with `include_unstarted`. Customers are notified with the reason unless `notify` is false. */
 export interface ServerGrantRequest {
   /** Whole days, 0 to 365; blank for none. */
@@ -5818,8 +5876,10 @@ export interface PlanOptionServer {
   /** Sent only where it is so: the server's panel holds no client to a traffic limit (`no_quota` among its capabilities), so a plan with `traffic_gb` above 0 is not sold on it, and a save that puts one there is a 422 on `servers`. Left out otherwise, and for a connector this install lacks. */
   no_quota?: true
   inbounds: PlanInboundRef[]
-  /** Why nothing can be sold on the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full…); null when it can. */
+  /** Why nothing can be sold on the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full, its services frozen, its new purchases closed…); null when it can. */
   unsellable_reason: string | null
+  /** Why no service can be moved to the server now, as `unsellable_reason` but for new purchases the owner closed; null when one can. */
+  move_refusal: string | null
 }
 
 /** The servers, inbounds and categories the plan form can use. */
@@ -9037,8 +9097,8 @@ export interface WheelSpinsResponse {
   meta: PageMeta
 }
 
-/** Where a free test account stands: `making` (its panel is still being asked), `waiting` (its hours start at the first connection), `running`, `disabled` (switched off by support), `ended` (its time or traffic ran out, or its panel no longer has it), `removed` (deleted from its panel and the shop; it still counts in the customer's quota). */
-export type TestAccountState = 'making' | 'waiting' | 'running' | 'disabled' | 'ended' | 'removed'
+/** Where a free test account stands: `making` (its panel is still being asked), `waiting` (its hours start at the first connection), `running`, `frozen` (held with its server's services, its time and traffic standing still), `disabled` (switched off by support), `ended` (its time or traffic ran out, or its panel no longer has it), `removed` (deleted from its panel and the shop; it still counts in the customer's quota). */
+export type TestAccountState = 'making' | 'waiting' | 'running' | 'frozen' | 'disabled' | 'ended' | 'removed'
 
 /** A free test account («اکانت تست») the shop gave, with the terms it got (as its server's were then). */
 export interface TestAccountRow {
@@ -10918,6 +10978,8 @@ export interface ScheduleRequest {
   auto_renew_minutes: WholeNumberInput
   /** Minutes between two runs of `next_period`, 1 to 10080; 10 by default. */
   next_period_minutes: WholeNumberInput
+  /** Minutes between two runs of `server_freezes`, 1 to 10080; 1 by default. */
+  server_freezes_minutes: WholeNumberInput
   /** Minutes between two runs of `grants`, 1 to 10080; 1 by default. */
   grants_minutes: WholeNumberInput
   /** Minutes between two runs of `migrations`, 1 to 10080; 1 by default. */
@@ -10970,6 +11032,8 @@ export interface ScheduleRequest {
   auto_renew_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `next_period`'s runs are counted from (ScheduleStart); 00:00 by default. */
   next_period_start: string
+  /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `server_freezes`'s runs are counted from (ScheduleStart); 00:00 by default. */
+  server_freezes_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `grants`'s runs are counted from (ScheduleStart); 00:00 by default. */
   grants_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `migrations`'s runs are counted from (ScheduleStart); 00:00 by default. */
@@ -13062,7 +13126,7 @@ export interface StoreStatusResponse {
   servers: {
     id: number
     name: string
-    /** It takes new customers now: switched on, able to deliver what it hands customers (its subscription links, its configs, or a username and password), not blocked by its panel, and not full. */
+    /** It takes new customers now: switched on, able to deliver what it hands customers (its subscription links, its configs, or a username and password), not blocked by its panel, not full, its services not frozen («توقف سرویس‌ها») and its new purchases not closed («بستن خرید»). */
     available: boolean
     /** When the shop last reached it; null if never. */
     checked_at: string | null
@@ -13085,6 +13149,13 @@ export interface StoreSubscription {
   /** The customer's own name for it («نام دلخواه», `PATCH`), shown beside `name` in the bot too; null for none. */
   label: string | null
   status: SubscriptionStatus
+  /** While `status` is `frozen`: the shop's owner holds every service of its server («توقف سرویس‌ها», an outage for one). It does not work, and loses nothing: its time and traffic stand still (`term.expires_at` moves on with the clock), and it runs again by itself. Say so, with `reason`, in place of its renewal and its extras. Null otherwise. */
+  frozen: {
+    /** Since when. */
+    at: string | null
+    /** Why, in the owner's words; null for none given. */
+    reason: string | null
+  } | null
   /** A free test account («اکانت تست»), taken here (`POST /test-account`) or in the bot: it has no plan and can be neither renewed nor bought extras (`extras`); the shop may remove it some time after it ends, or some days after it was made while never connected (`removes_at`). */
   is_test: boolean
   /** When the customer added it to their account by its link (`POST /subscriptions/claim`, or in the bot): a service support made on the panel by hand, not sold by the shop. It has no plan until a renewal on a plan the customer picks (`GET …/renewal-plans`; a renewal with a package built leaves it without). Null for every other service. */
@@ -13109,20 +13180,22 @@ export interface StoreSubscription {
   term: StoreServiceTerm
   /** When it ended: its end date passed, its traffic ran out, or its panel no longer has it. Null while it runs, and after its end date until the shop next reads its panel (`term.expires_at` says when). */
   ended_at: string | null
-  /** When the shop will remove it by itself — from its panel and from the customer's services —, by the shop's rules now; null when it will not. Set only for a service that ended (or a test account never connected) in a shop that removes such services: renewing it or adding to it before then keeps it, and the moment can move when the shop changes its rules. A moment already past: it goes at the shop's next check (every 15 minutes by default). A service switched off by support, or with an order still open (a renewal waiting for its receipt), is not removed. A service the wallet pays as it is used (`metered`) never ends: it is set while its wallet keeps it switched off (`meter.state` `off_for_balance`) in a shop that deletes such services after some days («حذف سرویس خاموش‌شده»), that many days after the wallet switched it off (`meter.off_at`: a switch-off for the agent's traffic counts from when the wallet became the reason) — none while it is `paused` or switched off by support. A top-up that switches it on again keeps it; past, it goes at the shop's next check of those (every 5 minutes by default). */
+  /** When the shop will remove it by itself — from its panel and from the customer's services —, by the shop's rules now; null when it will not. Set only for a service that ended (or a test account never connected) in a shop that removes such services: renewing it or adding to it before then keeps it, and the moment can move when the shop changes its rules. A moment already past: it goes at the shop's next check (every 15 minutes by default). A service switched off by support, with an order still open (a renewal waiting for its receipt), or that cannot be renewed for now (`renewals_closed`), is not removed; an ended test account, which nobody renews, goes at its time all the same. A service the wallet pays as it is used (`metered`) never ends: it is set while its wallet keeps it switched off (`meter.state` `off_for_balance`) in a shop that deletes such services after some days («حذف سرویس خاموش‌شده»), that many days after the wallet switched it off (`meter.off_at`: a switch-off for the agent's traffic counts from when the wallet became the reason) — none while it is `paused` or switched off by support. A top-up that switches it on again keeps it; past, it goes at the shop's next check of those (every 5 minutes by default). */
   removes_at: string | null
   /** Auto-renewal («تمدید خودکار»): the service is renewed from the wallet before it ends, on its plan at the plan's price. */
   auto_renew: {
     /** The customer's switch. */
     on: boolean
-    /** The switch can be turned on (`PATCH`): the service is active, has an end date and still has its plan, and the wallet payment method is on and takes the customer's renewal price (within its least and most amount; a service whose renewal it does not take is renewed by hand). It gates turning it on only: a switch that is on can always be turned off, offered or not. */
+    /** The switch can be turned on (`PATCH`): the service is active, its server renews services now (`renewals_closed`: one that is on waits until it does again), it has an end date and still has its plan, and the wallet payment method is on and takes the customer's renewal price (within its least and most amount; a service whose renewal it does not take is renewed by hand). It gates turning it on only: a switch that is on can always be turned off, offered or not. */
     offered: boolean
     /** How many days before its end it is renewed when the switch is on — or, where the shop renews automatically by «ریست زمان» (which throws away the term left), how many days before its end a wallet short of the price is told, the renewal itself made shortly before the end. A shop-wide setting, 1 to 30. */
     days_before: number
   }
-  /** The customer can renew it now on its own plan: it is active or ended, its plan still exists and the renewal adds something (in an agent's shop, covered by the agent's traffic) — on a server that sells fixed packages, only while the plan's package there is still sold as the plan's (the renewal buys it again; a package changed or gone on the panel renews nothing). False for a service without a plan, which `picks_plan` covers (on a package server, a plan whose package renews it; never a package built). Whether the shop lets it be renewed yet is `renewal_window`. With `renewable` and `picks_plan` both false but `plan_change` true, its own plan renews it no more and the customer must pick another (`GET …/renewal-plans`). */
+  /** It is not renewed now, whatever its plan: the owner closed its server's renewals («بستن تمدید») or froze its services (`frozen`, until this one runs again). `renewable`, `picks_plan`, `plan_change` and `extras.time` are false meanwhile, and «تمدید خودکار» waits: say that renewals are closed for now rather than nothing. */
+  renewals_closed: boolean
+  /** The customer can renew it now on its own plan: its server renews services now (`renewals_closed`), it is active or ended, its plan still exists and the renewal adds something (in an agent's shop, covered by the agent's traffic) — on a server that sells fixed packages, only while the plan's package there is still sold as the plan's (the renewal buys it again; a package changed or gone on the panel renews nothing). False for a service without a plan, which `picks_plan` covers (on a package server, a plan whose package renews it; never a package built). Whether the shop lets it be renewed yet is `renewal_window`. With `renewable` and `picks_plan` both false but `plan_change` true, its own plan renews it no more and the customer must pick another (`GET …/renewal-plans`). */
   renewable: boolean
-  /** The customer can renew it now on what they pick: it has no plan and is no test account (added by its link, `claimed_at`, or built), it is active or ended, and a plan on sale is sold on its server or the shop's builder is offered. List the choices with `GET …/renewal-plans` and send the plan picked as `plan_id` to `…/renewal` — that renewal makes it the service's plan, after which `renewable` is what holds —, or a package built as `gb` and `days`, after which it still picks. */
+  /** The customer can renew it now on what they pick: its server renews services now (`renewals_closed`), it has no plan and is no test account (added by its link, `claimed_at`, or built), it is active or ended, and a plan on sale is sold on its server or the shop's builder renews it (`custom_services` of `GET …/renewal-plans`). List the choices with `GET …/renewal-plans` and send the plan picked as `plan_id` to `…/renewal` — that renewal makes it the service's plan, after which `renewable` is what holds —, or a package built as `gb` and `days`, after which it still picks. */
   picks_plan: boolean
   /** Whether a renewal may put it on another plan: the shop lets customers change plan when they renew («تغییر پلن در تمدید», on by default) and another plan is on sale on its server with the same inbounds as its own plan there (or a server without inbounds). List them with `GET …/renewal-plans` (its own plan first, `current`) and send the one picked as `plan_id` to `…/renewal`; it becomes the service's plan once the renewal is delivered. */
   plan_change: boolean
@@ -13154,13 +13227,13 @@ export interface StoreSubscription {
   } | null
   /** How many devices may use it at once (its IP limit, raised by extra devices); 0 for no limit. */
   devices: number
-  /** Whether extra traffic, extra time and extra devices («کاربر اضافه») can be bought for it now (`GET …/extras` gives the amounts and prices). All need the shop to sell them (at its prices or the plan's) and the service to be active or ended (not switched off by support, nor gone from its panel) and not a free test account. Traffic needs a quota and time not run out (a service whose traffic ran out runs again with it). Time needs a term and traffic not run out (a service whose time ran out starts again from its next connection). Devices need a device limit (an unlimited one takes none), neither time nor traffic run out (a renewal then would replace the period they are for at once), and a server whose panel enforces the limit. On a server that sells fixed packages traffic and devices are never sold, and time only where its panel adds days. In an agent's shop, traffic also needs the agent's bot to have traffic left to sell. */
+  /** Whether extra traffic, extra time and extra devices («کاربر اضافه») can be bought for it now (`GET …/extras` gives the amounts and prices). All need the shop to sell them (at its prices or the plan's) and the service to be active or ended (not switched off by support, frozen with its server, nor gone from its panel) and not a free test account. Traffic needs a quota and time not run out (a service whose traffic ran out runs again with it). Time needs a term and traffic not run out (a service whose time ran out starts again from its next connection), and is not sold while its server's renewals are closed (`renewals_closed`). Devices need a device limit (an unlimited one takes none), neither time nor traffic run out (a renewal then would replace the period they are for at once), and a server whose panel enforces the limit. On a server that sells fixed packages traffic and devices are never sold, and time only where its panel adds days. In an agent's shop, traffic also needs the agent's bot to have traffic left to sell. */
   extras: {
     traffic: boolean
     time: boolean
     devices: boolean
   }
-  /** Its link can be changed now (`POST …/rotate-link`): it is active and its server can rotate links (and, `metered`, it is not switched off for the wallet). */
+  /** Its link can be changed now (`POST …/rotate-link`): it is active, not frozen with its server, and its server can rotate links (and, `metered`, it is not switched off for the wallet). */
   link_rotation: boolean
   /** A renewal's traffic queued after the current period. Null while none waits for the period's end: nothing renewed ahead, or a renewal whose traffic counted at once (the shop carries unused traffic over, `reset_traffic`, or unlimited traffic) — its device limit may still wait (`next_devices`). */
   next_period: StoreNextPeriod | null
@@ -13195,8 +13268,8 @@ export interface StoreServiceTraffic {
 
 /** «پرداخت به ازای مصرف»: the meter of a service the wallet pays as it is used, as the shop last read its panel (`synced_at`; it reads them every minute by default). Each GB it uses is charged to the wallet at `gb_price` — a line of its own in the wallet's history («مصرف سرویس …») every so often, never refused: what is used between two reads may take the wallet below zero, a debt the next top-up pays. Amounts are Toman, shown as every price is (`price_display`). */
 export interface StoreServiceMeter {
-  /** `running` («روشن») — on, the wallet paying for it; `off_for_balance` («خاموش به‌خاطر موجودی») — switched off on its panel as the wallet pays for it no more: a top-up of at least `resume_amount` switches it on again within a minute or so; `paused` («موقتا خاموش») — switched off while the wallet would pay for it: in an agent's shop out of the agent's traffic, or just topped up — it is switched on again by itself, nothing for the customer to do (no top-up helps); `disabled` («غیرفعال») — switched off by support (`status` `disabled`), whatever the wallet. `status` says first whether the service is still on its panel at all. */
-  state: 'running' | 'off_for_balance' | 'paused' | 'disabled'
+  /** `running` («روشن») — on, the wallet paying for it; `off_for_balance` («خاموش به‌خاطر موجودی») — switched off on its panel as the wallet pays for it no more: a top-up of at least `resume_amount` switches it on again within a minute or so; `paused` («موقتا خاموش») — switched off while the wallet would pay for it: in an agent's shop out of the agent's traffic, or just topped up — it is switched on again by itself, nothing for the customer to do (no top-up helps); `disabled` («غیرفعال») — switched off by support (`status` `disabled`), whatever the wallet; `frozen` («متوقف‌شده») — held with its server's services (`status` `frozen`): it comes on by itself once they run again, nothing for the customer to do — unless the wallet keeps it off too (`resume_amount` set): then it stays off until a top-up, which is worth offering meanwhile. `status` says first whether the service is still on its panel at all. */
+  state: 'running' | 'off_for_balance' | 'paused' | 'disabled' | 'frozen'
   /** «مصرف تا الان»: what it used since it was made, in bytes — charged, and not yet (`unbilled_bytes`). Its panel's own count (`traffic.used_bytes`) may differ: it may start afresh, and what it read before the service was made is not this service's. */
   used_bytes: number
   /** Of `used_bytes`, what is not charged yet: it waits for the next charge (at least the shop's least charge, or a day after the last), and less than a Toman of it stays for the one after. */
@@ -13213,13 +13286,13 @@ export interface StoreServiceMeter {
     bytes: number
     at: string | null
   } | null
-  /** Since when it is switched off for the wallet (`off_for_balance` or `paused`); null while it is not. */
+  /** Since when it is switched off for the wallet (`off_for_balance` or `paused`, and kept while it is `disabled` or `frozen`); null while it is not. */
   off_at: string | null
   /** About how much more traffic the wallet pays for at `gb_price` before the service is switched off (what the customer's wallet can pay above where the shop stops it, less what all their metered services used and it has not paid yet, at `gb_price`), in bytes; 0 when it pays for none (or `gb_price` is null). The customer's other metered services draw on the same wallet. */
   covered_bytes: number
   /** The wallet pays for less of it than the shop warns at («یادآوری کم شدن موجودی»: so many GB at `gb_price`) — what the bot's low-balance reminder says: show a warning to top up before it goes off. False for one not `running`, and while the shop warns of none. */
   low: boolean
-  /** While it is `off_for_balance`: the least top-up, in whole Toman, that switches it on again by itself («با شارژ دست‌کم … خودکار روشن می‌شود») — what takes the wallet past where the shop stops it by its least charge; null in every other state. */
+  /** While it is `off_for_balance`: the least top-up, in whole Toman, that switches it on again by itself («با شارژ دست‌کم … خودکار روشن می‌شود») — what takes the wallet past where the shop stops it by its least charge. While it is `frozen`, set when the wallet keeps it off too: it comes on once both are put right. Null in every other state. */
   resume_amount: string | null
 }
 
@@ -13569,7 +13642,7 @@ export interface StoreCustomServicesResponse {
   custom_services: StoreCustomServices
 }
 
-/** «سرویس دلخواه» as a customer meets it: each quantity's tiers, bounds and buttons, the devices and the servers. While nothing is `offered`, each quantity's `tiers` and `options` are empty. */
+/** «سرویس دلخواه» as a customer meets it: each quantity's tiers, bounds and buttons, the devices and the servers. They are for a renewal with a package too (`custom_services` of `GET …/renewal-plans`), so `tiers` and `options` stay while only no server can take a new service now (`offered` false); both are empty while the builder is switched off, or its currency has no usable rate. */
 export interface StoreCustomServices {
   /** Whether a service may be built now (`shop.custom_services` of `GET /`). */
   offered: boolean
@@ -13587,11 +13660,11 @@ export interface StoreCustomServices {
 
 /** One quantity of a built service. Any whole amount from `min` to `max` may be chosen; it is priced whole at the `price` of the last tier whose `from` it reaches (50 with tiers from 1 at 3000 and from 50 at 2500 costs 50 × 2500). The tiers start at `min`: none prices an amount outside the bounds. */
 export interface StoreCustomQuantity {
-  /** The smallest `from` first; empty while it is not priced, or nothing is offered. */
+  /** The smallest `from` first; empty while it is not priced, or the builder is off. */
   tiers: PriceTier[]
   min: number
   max: number
-  /** The amounts offered as buttons, smallest first, each within the bounds; empty while nothing is offered. */
+  /** The amounts offered as buttons, smallest first, each within the bounds; empty while the builder is off. */
   options: number[]
 }
 
@@ -13657,7 +13730,7 @@ export interface StoreRenewalRequest {
   method?: RenewalMethod
   /** For a service without a plan (`picks_plan`): the plan to renew it on, one of `GET …/renewal-plans` (a 422 on `plan_id` when missing or not among them); it becomes the service's plan. For a service with its own plan it may be left out (its own plan); sent, it must be one of `GET …/renewal-plans` — its own, or, while `plan_change`, another plan on its server with the same inbounds, which becomes its plan once delivered — (a 422 on `plan_id` otherwise), so a page never pays for a plan it did not show. A request repeated with its `Idempotency-Key` naming another plan than the key's order is a 422 on `idempotency_key`; naming none, it returns that order. */
   plan_id?: number
-  /** For a service without a plan, instead of `plan_id` while the builder is offered for it (`custom_services` of `GET …/renewal-plans`): the GB of a package the customer builds, within the bounds of `GET /custom-services`, with `days`. The renewal is priced by the builder's tiers, gives the builder's devices, and leaves the service without a plan. A 422 on `status` while the builder is not offered; on `gb` or `days` as the builder refuses them, or for a service renewed on its own plan; on `plan_id` sent with them. */
+  /** For a service without a plan, instead of `plan_id` while the builder renews it (`custom_services` of `GET …/renewal-plans`): the GB of a package the customer builds, within the bounds of `GET /custom-services`, with `days`. The renewal is priced by the builder's tiers, gives the builder's devices, and leaves the service without a plan. A 422 on `status` while the builder renews nothing; on `gb` or `days` as the builder refuses them, or for a service renewed on its own plan; on `plan_id` sent with them. */
   gb?: WholeNumberInput
   /** With `gb`: the days of that package, within the bounds of `GET /custom-services`. */
   days?: WholeNumberInput
@@ -13994,7 +14067,7 @@ export interface StoreRenewalPlan {
 export interface StoreRenewalPlansResponse {
   /** The service's own plan first (`current`), then the rest in the catalogue's order: by category (`category_id`), as `GET /plans` groups them; empty while the service cannot be renewed now: not at all, not yet (its renewal window), or a renewal of it under way. */
   plans: StoreRenewalPlan[]
-  /** Whether the service may be renewed instead with a package the customer builds («🛠 تمدید با سرویس دلخواه»): it has no plan, is no test account, may be renewed now (as `plans`), and the shop's builder is offered (`shop.custom_services` of `GET /`). Then send `gb` and `days` — within the bounds and tiers of `GET /custom-services` — to `…/renewal` in place of `plan_id`. */
+  /** Whether the service may be renewed instead with a package the customer builds («🛠 تمدید با سرویس دلخواه»): it has no plan, is no test account, may be renewed now (as `plans`), and the shop's builder is on, priced and has its servers — whether or not one takes a new service now (`shop.custom_services` of `GET /`): a renewal makes none. Then send `gb` and `days` — within the bounds and tiers of `GET /custom-services` — to `…/renewal` in place of `plan_id`. */
   custom_services: boolean
 }
 
@@ -14127,7 +14200,7 @@ export interface StoreReferralResponse {
   rewards: number
 }
 
-/** The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one held for support, its order open or closed, while the customer was not asking (one their own check held says so in its answer, with no notice): its money reached the gateway and support checks it, or the shop could not confirm it by itself — no answer, a transfer that is no payment's, a merchant code or key changed since —, or the gateway gives the money back, the text saying which and naming the order. None for an order closed before, when no money came and the customer named no transaction, nor for a failed or cancelled payment held only because its code or key changed. Receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; «پرداخت به ازای مصرف»: the wallet covering little more of a metered service's usage, the service switched off for the wallet, on again once topped up, and deleted after the shop's days switched off; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order, the agency ending in a few days, a month nearing its end below the monthly minimum, the bot's selling suspended or resumed, a renewal request approved (with the new end) or rejected. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), wallet credit or a discount code an order came with, given after the order's own message («هدیه همراه خرید»), won the nightly draw («قرعه‌کشی شبانه»), wallet credit or a free service won on the wheel and given later (the shop stopped half-way through the spin), a prize of the wheel or the draw that was being checked is not on their service after all, or one of the wheel's cut short could not be given. Support: a message support wrote by hand («ارسال پیام»). */
+/** The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one held for support, its order open or closed, while the customer was not asking (one their own check held says so in its answer, with no notice): its money reached the gateway and support checks it, or the shop could not confirm it by itself — no answer, a transfer that is no payment's, a merchant code or key changed since —, or the gateway gives the money back, the text saying which and naming the order. None for an order closed before, when no money came and the customer named no transaction, nor for a failed or cancelled payment held only because its code or key changed. Receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, frozen with every service of its server («توقف سرویس‌ها», its time and traffic kept) and running again, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; «پرداخت به ازای مصرف»: the wallet covering little more of a metered service's usage, the service switched off for the wallet, on again once topped up, and deleted after the shop's days switched off; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order, the agency ending in a few days, a month nearing its end below the monthly minimum, the bot's selling suspended or resumed, a renewal request approved (with the new end) or rejected. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), wallet credit or a discount code an order came with, given after the order's own message («هدیه همراه خرید»), won the nightly draw («قرعه‌کشی شبانه»), wallet credit or a free service won on the wheel and given later (the shop stopped half-way through the spin), a prize of the wheel or the draw that was being checked is not on their service after all, or one of the wheel's cut short could not be given. Support: a message support wrote by hand («ارسال پیام»). */
 export type StoreNoticeType =
   | 'payment_settled'
   | 'payment_credited'
@@ -14141,6 +14214,8 @@ export type StoreNoticeType =
   | 'payment_reminder'
   | 'service_disabled'
   | 'service_enabled'
+  | 'service_frozen'
+  | 'service_unfrozen'
   | 'service_deleted'
   | 'service_moved'
   | 'service_transferred'
@@ -14440,6 +14515,16 @@ export type PanelWrite =
   | { method: 'PATCH'; path: `/servers/${number}/inbounds/${number}`; body: InboundSellableRequest; answer: InboundsResponse }
   /** Save a server's test terms. A test already given keeps the terms it got. */
   | { method: 'PUT'; path: `/servers/${number}/test-account`; body: ServerTestAccountRequest; answer: ServerTestAccountResponse }
+  /** Close or open a server's new purchases («بستن خرید») and its renewals («بستن تمدید»), in every shop. What is not sent stays. */
+  | { method: 'PATCH'; path: `/servers/${number}/closed`; body: ServerClosedRequest; answer: ServerResponse }
+  /** Freeze a server's services, every shop's: their time and traffic stand still until they run again. */
+  | { method: 'POST'; path: `/servers/${number}/freeze`; body: ServerFreezeRequest; answer: ServerFreezeStateResponse }
+  /** What the customers of a frozen server are told. What is not sent stays; a 422 on `status` once its services run again. */
+  | { method: 'PATCH'; path: `/servers/${number}/freeze`; body: ServerFreezeRequest; answer: ServerFreezeResponse }
+  /** Work on a freeze, or on the way back from one, for a few seconds: services switched off on the panel, or on again, then their customers told. Ask again while `working`. */
+  | { method: 'POST'; path: `/servers/${number}/freeze/run`; body: undefined; answer: ServerFreezeResponse }
+  /** Let a server's services run again, each with the time and traffic it had. One stays `frozen`, losing nothing, until its panel switches it on. */
+  | { method: 'POST'; path: `/servers/${number}/unfreeze`; body: undefined; answer: ServerFreezeStateResponse }
   /** Give days and traffic to the services on a server. Repeated with the same `Idempotency-Key`, it answers the grant that key made, as it is now. */
   | { method: 'POST'; path: `/servers/${number}/grants`; body: ServerGrantRequest; answer: ServerGrantResponse }
   /** Apply a grant to the next few services. */

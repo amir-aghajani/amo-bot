@@ -6,6 +6,7 @@ namespace App\Modules\Telegram\Admin\Sections\Owner\Servers;
 
 use App\Modules\Providers\Enums\CoreState;
 use App\Modules\Providers\Enums\Delivery;
+use App\Modules\Providers\Enums\Unsellable;
 use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -260,13 +261,47 @@ final class ServerWords
     }
 
     /**
-     * The chip's mark alone, for a button.
+     * Whether the server sells nothing now by the owner's own word alone: its new purchases closed, or its services
+     * frozen.
+     *
+     * @param array<string, mixed> $server
+     */
+    public static function heldByOwner(array $server): bool
+    {
+        return in_array($server['unsellable_code'] ?? null, [Unsellable::Frozen->value, Unsellable::SalesClosed->value], true);
+    }
+
+    /**
+     * What the owner holds on the server (ServerStatesScreen), in one line: «❄️ سرویس‌ها متوقف», or «⛔️ خرید و تمدید بسته»;
+     * null while nothing is.
+     *
+     * @param array<string, mixed> $server
+     */
+    public static function held(array $server): ?string
+    {
+        $closed = array_filter([
+            ($server['sales_closed_at'] ?? null) === null ? null : 'خرید',
+            ($server['renewals_closed_at'] ?? null) === null ? null : 'تمدید',
+        ]);
+
+        return match (true) {
+            ($server['frozen_at'] ?? null) !== null => '❄️ سرویس‌ها متوقف · از ' . Fmt::date(Json::text($server, 'frozen_at'), true),
+            $closed !== [] => '⛔️ ' . implode(' و ', $closed) . ' بسته',
+            default => null,
+        };
+    }
+
+    /**
+     * The mark alone, for a button: of what the owner holds on the server, else the chip's — a server that failed keeps
+     * the chip's whatever is held.
      *
      * @param array<string, mixed> $server
      */
     public static function dot(array $server): string
     {
-        return explode(' ', self::status($server))[0];
+        $held = self::state($server) === 'failed' ? null : self::held($server);
+
+        return explode(' ', $held ?? self::status($server))[0];
     }
 
     /**

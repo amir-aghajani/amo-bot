@@ -42,8 +42,8 @@ const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
     queryKeys.loyaltyTiers,
   ],
   // The servers and their inbounds — and whether a plan's entry, a move or the plan form can sell on one —, the mass
-  // gift's servers, the dashboard's failing ones, each server's test terms and whether it gives a test now, the servers a
-  // discount code is limited to.
+  // gift's servers, the dashboard's failing ones, each server's test terms and whether it gives a test now, its freeze,
+  // the servers a discount code is limited to.
   servers: [
     queryKeys.servers,
     queryKeys.serverChoices,
@@ -53,6 +53,7 @@ const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
     queryKeys.massGrants,
     queryKeys.dashboards,
     queryKeys.everyServerTestAccount,
+    queryKeys.everyServerFreeze,
     queryKeys.testServers,
     queryKeys.discountCodes,
   ],
@@ -114,7 +115,8 @@ const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
     queryKeys.depositSettings,
   ],
   // The services, the orders that sold them, the counts of a customer, an agent's bot, a plan and a server — a server's
-  // room, so whether it can sell or give a test —, whom a grant would reach, the dashboard, where each test stands.
+  // room, so whether it can sell or give a test —, whom a grant would reach, how far a freeze is, the dashboard, where
+  // each test stands.
   subscriptions: [
     queryKeys.subscriptions,
     queryKeys.everySubscription,
@@ -129,6 +131,7 @@ const AREA_QUERIES: Record<Area, readonly QueryKey[]> = {
     queryKeys.serverChoices,
     queryKeys.everyServer,
     queryKeys.everyServerGrants,
+    queryKeys.everyServerFreeze,
     queryKeys.massGrants,
     queryKeys.dashboards,
     queryKeys.tests,

@@ -655,15 +655,16 @@ final class RenewalHandler implements Handler, RedrawableCheckout
     }
 
     /**
-     * Why the service has no checkout (CustomerRenewal::refusal()), in the bot's words (refuse()): its window closed —
-     * from when —, a renewal of it under way (its receipt with support, or paid and being delivered), or nothing it
-     * may be renewed with now; an agent's shop whose selling is suspended says so in place of the screen
-     * (CheckoutScreen::paused()). A service that names nothing it may pick gets the plans (and the builder) to pick
-     * instead — `$category`'s, at `$page` (plans()); a plan named it may not be renewed on, the plans as they are now —
-     * or, a service with a plan that may not change plans now, the checkout on its own. Where the plan's currency is what
-     * stands in the way (`$paused`, paused()), its words say so: in place of RenewUnavailable, and over the plans to pick.
-     * A service the wallet pays as it is used («پرداخت به ازای مصرف») is never renewed: a button of it drawn before — the
-     * service's, the menu's list's, a payment reminder's — is told so in MeteredGates' words (UsageRenewRefused).
+     * Why the service has no checkout (CustomerRenewal::refusal()), in the bot's words (refuse()): its server's services
+     * frozen, or its renewals closed, its window closed — from when —, a renewal of it under way (its receipt with
+     * support, or paid and being delivered), or nothing it may be renewed with now; an agent's shop whose selling is
+     * suspended says so in place of the screen (CheckoutScreen::paused()). A service that names nothing it may pick gets
+     * the plans (and the builder) to pick instead — `$category`'s, at `$page` (plans()); a plan named it may not be
+     * renewed on, the plans as they are now — or, a service with a plan that may not change plans now, the checkout on
+     * its own. Where the plan's currency is what stands in the way (`$paused`, paused()), its words say so: in place of
+     * RenewUnavailable, and over the plans to pick. A service the wallet pays as it is used («پرداخت به ازای مصرف») is
+     * never renewed: a button of it drawn before — the service's, the menu's list's, a payment reminder's — is told so in
+     * MeteredGates' words (UsageRenewRefused).
      */
     private function refused(Context $ctx, Subscription $subscription, int $from, ?RenewalRefusal $why, int $page, ?int $category, ?string $paused = null): void
     {
@@ -672,6 +673,8 @@ final class RenewalHandler implements Handler, RedrawableCheckout
             $why === RenewalRefusal::NotYet => $this->refuse($ctx, $subscription, $from, $this->texts->render(BotText::RenewNotYet, ['opens' => $this->renewals->window($subscription)->when()])),
             $why === RenewalRefusal::UnderWay => $this->refuse($ctx, $subscription, $from, $this->texts->get(BotText::RenewUnderWay)),
             $why === RenewalRefusal::SellingSuspended => $this->screen->paused($ctx, $this->backFrom($subscription, $from)),
+            $why === RenewalRefusal::Frozen => $this->refuse($ctx, $subscription, $from, $this->texts->get(BotText::RenewFrozen)),
+            $why === RenewalRefusal::Closed => $this->refuse($ctx, $subscription, $from, $this->texts->get(BotText::RenewClosed)),
             $why?->picking() === true, $why === RenewalRefusal::BuilderOff => $this->plans($ctx, $subscription, $from, $page, $category, $paused),
             $why === RenewalRefusal::PlanNotOffered => CustomerRenewal::picksPlan($subscription) || $this->renewals->planChange($subscription)
                 ? $this->plans($ctx, $subscription, $from, $page, $category, $paused)

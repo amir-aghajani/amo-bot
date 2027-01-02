@@ -268,6 +268,15 @@ final class RefundQuotes
     }
 
     /**
+     * A moment kept of the service or its orders (unix time) as its term now has it: later by the time the service stood
+     * frozen since, which its dates moved on by. Moments kept are compared with one another as they are.
+     */
+    private static function onTerm(Subscription $subscription, int $moment): int
+    {
+        return $moment + $subscription->frozenSeconds(Carbon::createFromTimestamp($moment));
+    }
+
+    /**
      * Where the current period of `$flag` (`reset_term`, `reset_traffic`) begins among `$orders`: the last that started it
      * afresh, else the first.
      *
@@ -448,7 +457,7 @@ final class RefundQuotes
         };
         $back = self::revivedAt($subscription, $orders, $from);
         if ($back !== null && $deadline !== null) {
-            $term -= min($term, max(0, $back - ($deadline - $term)));
+            $term -= min($term, max(0, self::onTerm($subscription, $back) - ($deadline - $term)));
         }
 
         return ['left' => $left, 'whole' => $term, 'start' => $deadline !== null ? $deadline - $term : null];
@@ -474,14 +483,15 @@ final class RefundQuotes
         $deadline = $subscription->expires_at?->getTimestamp();
         $waits = $subscription->period_ends_at?->getTimestamp();
         $began = $subscription->ip_limit_reset_at?->getTimestamp();
+        $beginning = $began === null ? null : self::onTerm($subscription, $began);
         // The renewals whose queue starts where the row says: the last one that waits, and the last delivered before the
         // queue that began last.
         $kept = [];
         if ($start !== null && $deadline !== null && $queued !== []) {
-            $before = $began !== null && $began >= $start && $began <= Carbon::now()->getTimestamp()
+            $before = $beginning !== null && $beginning >= $start && $beginning <= Carbon::now()->getTimestamp()
                 ? array_filter($queued, static fn(int $i): bool => self::deliveredAt($orders[$i]) < $began) : [];
             if ($before !== []) {
-                $kept[max($before)] = $began;
+                $kept[max($before)] = $beginning;
             }
             if ($waits !== null) {
                 $kept[max($queued)] = $waits;
@@ -499,7 +509,7 @@ final class RefundQuotes
                 continue;
             }
             // The queue began before this order was delivered: its renewals ran from then.
-            if ($queue !== [] && self::deliveredAt($item) >= $starts) {
+            if ($queue !== [] && self::onTerm($subscription, self::deliveredAt($item)) >= $starts) {
                 $queues = $anchored !== null ? [...$queues, ['members' => $queue, 'begin' => $anchored]] : $queues;
                 [$order, $queue, $anchored] = [[...$order, ...$queue], [], null];
             }
@@ -719,7 +729,7 @@ final class RefundQuotes
      */
     private static function devicesLeft(Subscription $subscription, Order $order): array
     {
-        $bought = self::deliveredAt($order);
+        $bought = self::onTerm($subscription, self::deliveredAt($order));
         $queued = $subscription->period_ends_at;
         $end = ($queued !== null && $bought < $queued->getTimestamp() ? $queued : $subscription->expires_at)?->getTimestamp();
         if ($end === null) {

@@ -357,9 +357,9 @@ final class Meter
     }
 
     /**
-     * Where a metered service stands, as every screen says it: switched off by support, on, off while its customer's wallet
-     * does not pay for it, else off though the wallet would pay (Paused: the agent's traffic — poolOut() tells —, or a
-     * top-up the next run follows).
+     * Where a metered service stands, as every screen says it: switched off by support, frozen with its server, on, off
+     * while its customer's wallet does not pay for it, else off though the wallet would pay (Paused: the agent's traffic
+     * — poolOut() tells —, or a top-up the next run follows).
      *
      * @param numeric-string $left What is left of its customer's wallet (walletsLeft())
      * @param numeric-string $stop MeteringSettings::stopBalance()
@@ -369,6 +369,7 @@ final class Meter
     {
         return match (true) {
             $subscription->status === SubscriptionStatus::Disabled => MeterState::Disabled,
+            $subscription->isFrozen() => MeterState::Frozen,
             $subscription->meter_off_at === null => MeterState::Running,
             self::offFor(self::reasonOf($subscription), $left, null, $stop, $least) === self::WALLET => MeterState::OffForBalance,
             default => MeterState::Paused,
@@ -438,22 +439,23 @@ final class Meter
 
     /**
      * The least top-up, in whole Toman, that switches the metered service on again: what brings its customer's wallet, less
-     * all that their services owe, to the stop line and the least charge (offFor()). '0' while it runs, or is off for
-     * another reason: no top-up of theirs helps. `$left`: their wallet as a list worked it out (walletsLeft()).
+     * all that their services owe, to the stop line and the least charge (offFor()) — one frozen with its server, once
+     * that runs again. '0' while it is not off for the wallet: no top-up of theirs helps. `$left`: their wallet as a list
+     * worked it out (walletsLeft()).
      *
      * @param numeric-string|null $left
      * @return numeric-string
      */
     public function resumeNeed(Subscription $subscription, ?string $left = null): string
     {
-        if (!$subscription->isMetered() || $subscription->meter_off_at === null || $subscription->status === SubscriptionStatus::Disabled) {
+        if (!$subscription->isMetered() || $subscription->meter_off_at === null || !$subscription->isInForce()) {
             return '0';
         }
 
         return CurrentBot::run((int) $subscription->bot_id, function () use ($subscription, $left): string {
             $left ??= self::customerLeft($subscription);
             [$stop, $least] = [$this->settings->stopBalance(), $this->settings->leastCharge()];
-            if ($left === null || self::stateOf($subscription, $left, $stop, $least) !== MeterState::OffForBalance) {
+            if ($left === null || self::offFor(self::reasonOf($subscription), $left, null, $stop, $least) !== self::WALLET) {
                 return '0';
             }
             $gap = Money::subtract(Money::add($stop, $least), $left);
@@ -525,8 +527,9 @@ final class Meter
      * was earlier, or nothing.
      *
      * Its customer is told as its panel takes the switch — off and why, or on again —, and of a new reason while it stays
-     * off; never of one support switched off, nor of a panel's own switch put right, which no decision here made. True
-     * when the charge at the switch moved its customer's wallet, or its agent's traffic (their other services may follow).
+     * off; never of one support switched off, or frozen with its server (Subscriptions\Services\ServerFreezes tells of
+     * that), nor of a panel's own switch put right, which no decision here made. True when the charge at the switch moved
+     * its customer's wallet, or its agent's traffic (their other services may follow).
      *
      * @throws ProviderException when its panel fails the switch: to be tried again, the decision stands
      */
@@ -537,7 +540,7 @@ final class Meter
             // Off now on its panel: by this switch, or already so (by hand there) as the shop decided it.
             $off = $switched === true || ($turned === self::TURNED_OFF && $subscription->meter_panel_off);
             $charged = $off && $this->lastCharge($subscription);
-            if ($subscription->status !== SubscriptionStatus::Disabled && $subscription->status !== SubscriptionStatus::Deleted) {
+            if ($subscription->status === SubscriptionStatus::Active) {
                 // On again and on already on its panel, which may never have taken the switch-off: news only to one told of it.
                 $on = $turned === self::TURNED_ON && $switched === null && !$subscription->meter_panel_off;
                 $this->tell($subscription, match (true) {

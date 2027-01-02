@@ -46,6 +46,12 @@ enum NoticeType: string
     /** Support switched a service back on. */
     case ServiceEnabled = 'service_enabled';
 
+    /** A service was frozen with its server: off for a while, its time and traffic kept. */
+    case ServiceFrozen = 'service_frozen';
+
+    /** A service frozen with its server runs again. */
+    case ServiceUnfrozen = 'service_unfrozen';
+
     /** Support deleted a service that was running. */
     case ServiceDeleted = 'service_deleted';
 
@@ -204,6 +210,8 @@ enum NoticeType: string
             self::PaymentReminder => 'پرداخت سفارش شما هنوز کامل نشده است',
             self::ServiceDisabled => 'سرویس شما غیرفعال شد',
             self::ServiceEnabled => 'سرویس شما دوباره فعال شد',
+            self::ServiceFrozen => 'سرویس شما فعلا متوقف شد',
+            self::ServiceUnfrozen => 'سرویس شما دوباره راه افتاد',
             self::ServiceDeleted => 'سرویس شما حذف شد',
             self::ServiceMoved => 'سرویس شما به سرور دیگری منتقل شد',
             self::ServiceTransferred => 'سرویس شما به حساب دیگری منتقل شد',

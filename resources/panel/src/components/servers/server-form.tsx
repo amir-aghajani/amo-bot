@@ -8,6 +8,7 @@ import { ChangedElsewhere, FormActions } from '@/components/form-footer'
 import { useHoldOpen } from '@/components/modal'
 import type { RecipeHost, TrialChoice, TryAction } from '@/components/servers/custom-recipe/host'
 import { ProbeResult } from '@/components/servers/probe-result'
+import { heldByOwner } from '@/components/servers/server-status'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
 import type { CustomPanelTrialRequest, CustomPanelTryRequest, DriverDescription, Probe, ServerCustomRequest, ServerRequest, ServerRow } from '@/lib/api-types'
@@ -226,8 +227,8 @@ export function ServerForm({ driver, server, onSaved, onCancel }: ServerFormProp
       // The box follows the server as saved from now on (a pass that sells it unticks it).
       setUntriedChoice(null)
       // A custom panel's server sells once a run passed for what is saved, or by the box: what still keeps it from
-      // selling is said — or that it sells without a full test run.
-      const unsellable = recipeField ? data.server.unsellable_reason : null
+      // selling is said, unless it is the owner's own doing — or that it sells without a full test run.
+      const unsellable = recipeField && !heldByOwner(data.server) ? data.server.unsellable_reason : null
       if (unsellable) toast.warning(server ? 'تنظیمات سرور ذخیره شد، ولی هنوز قابل فروش نیست' : 'سرور اضافه شد، ولی هنوز قابل فروش نیست', { description: unsellable })
       else toast.success(server ? 'تنظیمات سرور ذخیره شد' : 'سرور اضافه شد', recipeField && data.server.sold_untried ? { description: 'بدون آزمایش کامل فروخته می‌شود.' } : undefined)
       onSaved(data.server, data.probe)

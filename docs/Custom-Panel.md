@@ -670,6 +670,7 @@ its packages** ([package panels](#package-panels)). The rest follows the recipe:
 | The credit shown, and no sales while the account is blocked | The «اعتبار پنل» request |
 | Switching on and off | Always: through «ویرایش کاربر» without the enable and disable requests, which a package panel's recipe has |
 | «پرداخت به ازای مصرف» plans | A terms panel's whose switch really reaches it: both «روشن کردن کاربر» and «خاموش کردن کاربر», or a «ویرایش کاربر» that sends `{{status}}` or `{{enabled}}` ([below](#plans-paid-as-they-are-used)) |
+| «توقف سرویس‌ها», [stopping its services](Servers.md#stopping-its-services) | The same switch, on a terms panel |
 | The sync reading every user at once | The «لیست کاربرها» request |
 | Who is online | «آنلاین بودن» read |
 
@@ -710,6 +711,10 @@ Without either, the plan's form refuses the server («پنل این سرور س�
 refused, in the panel and in the bot: put the requests back, or delete or move those services first. A package panel's
 server never carries one: it sells its packages. The full test run tries the switch both ways, so run it before selling
 such a plan.
+
+«توقف سرویس‌ها» ([stopping a server's services](Servers.md#stopping-its-services)) needs the same switch: without it the
+server's page says that they cannot be stopped. And while they are stopped, or some are still to be switched on again, a
+save whose recipe could no longer switch them is refused: put the requests back, or wait until every service runs again.
 
 ## When it can sell
 

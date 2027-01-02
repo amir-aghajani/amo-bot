@@ -410,6 +410,9 @@ final class SubscriptionScreen extends BaseScreen
             $traffic = Json::part($service, 'traffic');
             $depleted = (int) ($traffic['limit'] ?? 0) > 0 && (int) ($traffic['used'] ?? 0) >= (int) ($traffic['limit'] ?? 0);
             $lines[] = 'پایان: <b>' . Fmt::e(Messages::expiry($end, $hours, $depleted)) . '</b>' . (Json::on($service, 'expiring_soon') ? ' ⏳' : '');
+            if (($service['status'] ?? '') === 'frozen') {
+                $lines[] = '<i>زمانش ایستاده است؛ تا راه افتادن دوباره، تاریخ پایان هم جلو می‌رود.</i>';
+            }
             if ($end !== null && $start !== null && $end > $start) {
                 $lines[] = Fmt::bar(now()->getTimestamp() - $start->getTimestamp(), $end->getTimestamp() - $start->getTimestamp()) . ' · مدت ' . Fmt::hours($hours);
             } elseif ($hours > 0) {
@@ -549,7 +552,7 @@ final class SubscriptionScreen extends BaseScreen
         $metered = ServiceMeter::of($service) !== null;
 
         $view = View::make(Icons::SERVICES . ' ' . (string) ($service['name'] ?? ''), ...Sales::under(Sales::SERVICES))->card([
-            'وضعیت' => $metered ? null : Fmt::e(Sales::word(Sales::subscriptionStatuses(), $status)) . ($status === 'disabled' && Json::text($service, 'disabled_at') !== null ? ' · از ' . Fmt::date(Json::text($service, 'disabled_at'), true) : ''),
+            'وضعیت' => $metered ? null : Sales::standing($service),
             ...Sales::customerFacts(Json::part($service, 'user')),
             'پلن' => ($test ? 'اکانت تست رایگان' : ($plan !== null ? Fmt::e(Fmt::name($plan)) : ($claimed ? 'بدون پلن' : 'سرویس دلخواه'))) . ($metered ? ' · پرداخت به ازای مصرف' : ''),
             'سرور' => Fmt::e(Fmt::name((string) ($server['name'] ?? ''))),

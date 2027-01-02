@@ -43,6 +43,9 @@ export const queryKeys = {
   everyServer: ['server'] as const,
   serverGrants: (id: number) => ['server-grants', id] as const,
   everyServerGrants: ['server-grants'] as const,
+  /** Whether a server's services are frozen, and how far its panel is with it (its page's «فروش و توقف سرویس‌ها» card, the owner's). */
+  serverFreeze: (id: number) => ['server-freeze', id] as const,
+  everyServerFreeze: ['server-freeze'] as const,
   /** The moves of a server's services (its page's «انتقال سرویس‌ها» card, the owner's), and one with its failures. */
   serverMigrations: (id: number) => ['server-migrations', id] as const,
   everyServerMigrations: ['server-migrations'] as const,

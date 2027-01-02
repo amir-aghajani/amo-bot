@@ -25,8 +25,11 @@ const DONE: Record<MigrationAction, string> = {
   rescue: 'انتقال در حالت نجات ادامه پیدا می‌کند',
 }
 
-/** What a move changes elsewhere, read again once it is over or the owner acts on it: the services, the servers' counts, the dashboard. */
-const CHANGES = [queryKeys.subscriptions, queryKeys.everyServer, queryKeys.servers, queryKeys.serverChoices, queryKeys.dashboards]
+/**
+ * What a move changes elsewhere, read again once it is over or the owner acts on it: the services, the servers' counts —
+ * of their frozen services too (StatesCard) —, the dashboard.
+ */
+const CHANGES = [queryKeys.subscriptions, queryKeys.everyServer, queryKeys.everyServerFreeze, queryKeys.servers, queryKeys.serverChoices, queryKeys.dashboards]
 
 /** A run of a move ended under the card: done, or left unfinished because the target could take no more. */
 function ended(job: ServerMigrationRow) {

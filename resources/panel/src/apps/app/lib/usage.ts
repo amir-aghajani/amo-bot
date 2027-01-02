@@ -113,6 +113,7 @@ export const METER_STATE: Readonly<Record<MeterState, { label: string; tone: Ton
   off_for_balance: { label: PANEL_METER_STATE.off_for_balance.label, tone: 'danger' },
   paused: { label: PANEL_METER_STATE.paused.label, tone: 'warning' },
   disabled: { label: PANEL_METER_STATE.disabled.label, tone: 'danger' },
+  frozen: { label: PANEL_METER_STATE.frozen.label, tone: 'accent' },
 }
 
 /** A figure in place of a ring: its number, its unit under it and its label — «۲٫۵» «گیگابایت» «مصرف تا الان». */
@@ -147,7 +148,7 @@ export const PAUSED_WORDS = 'این سرویس موقتا خاموش است و �
  * What a metered service's page warns of, by its meter: switched off for the wallet — and the least top-up that switches
  * it on (`resume_amount`, in the shop's style) —, off for a while by itself (said calmly: nothing for them to do), or —
  * running — a wallet that pays for less than the shop warns at (`low`: its «یادآوری کم شدن موجودی»); null otherwise. A
- * service support switched off says so in its own words.
+ * service support switched off, or frozen with its server (frozenWords()), says so in its own words.
  */
 export function meterNotice(meter: StoreServiceMeter, style: PriceStyleData): { tone: 'danger' | 'warning' | 'info'; text: string } | null {
   switch (meter.state) {
@@ -171,8 +172,30 @@ export function meterNotice(meter: StoreServiceMeter, style: PriceStyleData): { 
             : 'موجودی کیف پول تقریبا تمام شده است؛ برای خاموش نشدن سرویس، کیف پول را شارژ کنید.',
       }
     case 'disabled':
+    case 'frozen':
       return null
   }
+}
+
+/** Whether a metered service frozen with its server waits for a top-up too: its server running again is not enough for it. */
+function frozenUnpaid(meter: StoreServiceMeter): meter is StoreServiceMeter & { resume_amount: string } {
+  return meter.state === 'frozen' && meter.resume_amount !== null
+}
+
+/**
+ * Whether a top-up is what keeps a metered service on, or switches it on: not once support switched it off, nor while it
+ * is off for a while by itself (an agent's traffic out, or a top-up the meter is about to see) or frozen with its server
+ * — unless the wallet is empty for it too.
+ */
+export function topUpHelps(meter: StoreServiceMeter): boolean {
+  return meter.state === 'running' || meter.state === 'off_for_balance' || frozenUnpaid(meter)
+}
+
+/** What a service frozen with its server tells its customer to do: nothing — or, off for the wallet too, a top-up of at least its `resume_amount`. */
+export function frozenWords(meter: StoreServiceMeter | null, style: PriceStyleData): string {
+  return meter !== null && frozenUnpaid(meter)
+    ? `موجودی کیف پول هم برای هزینه مصرف تمام شده است؛ برای اینکه بعد از راه افتادن دوباره روشن شود، کیف پول را دست‌کم ${formatPrice(meter.resume_amount, style)} شارژ کنید.`
+    : 'زمان و حجم آن دست‌نخورده می‌ماند و خودکار دوباره راه می‌افتد؛ لازم نیست کاری بکنید.'
 }
 
 /** About how much more the wallet pays for at the service's price: «حدود ۳٫۲ گیگابایت دیگر»; null while it has no price. */

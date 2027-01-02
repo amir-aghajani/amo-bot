@@ -145,6 +145,13 @@ final class SubscriptionActions
     /** Days for a service that never ends. */
     private const NO_END = 'این سرویس تاریخ پایان ندارد؛ نمی‌شود به آن روز اضافه کرد.';
 
+    /** One with neither an end nor a traffic limit: nothing to extend. */
+    private const NO_LIMITS = 'این سرویس نه تاریخ پایان دارد نه سقف حجم؛ نمی‌شود چیزی به آن اضافه کرد.';
+
+    /** A switch asked of a service frozen with its server, and «فعال‌کردن» of one switched off on a server frozen now. */
+    public const FROZEN = 'این سرویس همراه سرورش متوقف شده است و با راه افتادن دوباره سرویس‌های سرور، خودش فعال می‌شود.';
+    public const SERVER_FROZEN = 'سرویس‌های این سرور متوقف‌اند؛ بعد از راه افتادن دوباره آن‌ها می‌شود این سرویس را فعال کرد.';
+
     /**
      * Services a customer deletes themselves (deleteOwn()) per CUSTOMER_DELETE_WINDOW seconds: each asks its panel, and a
      * new one may be bought for nothing but its creation fee.
@@ -231,8 +238,9 @@ final class SubscriptionActions
             // that gets no answer has given nothing (mayHaveGiven()).
             $client = ProviderException::readBefore(fn(): ?ClientInfo => $this->provisioning->inspect($subscription));
             $this->allow($subscription, SubscriptionAction::Extend);
-            // grant() sends the client switched on: one switched off on the panel itself is left alone.
-            if ($client?->enabled !== true) {
+            // grant() sends the client switched on: one switched off on the panel itself is left alone. One frozen with its
+            // server is off there by the freeze, and stays so.
+            if ($client === null || !($client->enabled || $subscription->isFrozen())) {
                 throw ValidationException::on('status', 'این سرویس روی پنل غیرفعال شده است؛ زمان و حجم فقط به سرویس فعال اضافه می‌شود.');
             }
             $this->fits($subscription, $gift);
@@ -429,7 +437,7 @@ final class SubscriptionActions
             $this->mayLeave($subscription, $actor, 'status');
         }
         $this->panelWork($subscription, $actor);
-        $running = $subscription->isActive();
+        $running = $subscription->isInForce();
         // A client the panel had lost already is left nowhere.
         $leftOnPanel = $leavePanel && $subscription->status !== SubscriptionStatus::Deleted;
         [$quote, $refused, $given] = [null, null, null];
@@ -622,9 +630,10 @@ final class SubscriptionActions
      * - extend: an active one (running, or waiting for its first connection) that can take days (it ends some day) or
      *   traffic (it has a quota) — on a server selling fixed packages, days alone, where its panel adds them —, and that
      *   the wallet does not pay as it is used;
-     * - disable: an active one;
-     * - move: an active one, on a server selling no fixed packages;
-     * - enable: one switched off here — an ended one needs a renewal, not a switch;
+     * - disable: an active one — one frozen with its server is off already;
+     * - move: an active or a frozen one, on a server selling no fixed packages;
+     * - enable: one switched off here, while its server's services are not frozen — an ended one needs a renewal, not a
+     *   switch;
      * - transfer: one that may change hands (ServiceTransfers::transferable(): no free test, its client still on its panel);
      * - delete: anything, including one whose client is gone from the panel — while no order of it is open (delete(),
      *   openOrderOf()).
@@ -647,12 +656,12 @@ final class SubscriptionActions
     {
         return match ($action) {
             SubscriptionAction::Sync => $subscription->status !== SubscriptionStatus::Deleted,
-            SubscriptionAction::Extend => $subscription->isActive() && !$subscription->isMetered() && ($panel->packages
+            SubscriptionAction::Extend => $subscription->isInForce() && !$subscription->isMetered() && ($panel->packages
                 ? $panel->addDays && $subscription->hasTerm()
                 : $subscription->hasTerm() || $subscription->traffic_limit_bytes > 0),
             SubscriptionAction::Disable => $subscription->isActive(),
-            SubscriptionAction::Move => $subscription->isActive() && !$panel->packages,
-            SubscriptionAction::Enable => $subscription->status === SubscriptionStatus::Disabled,
+            SubscriptionAction::Move => $subscription->isInForce() && !$panel->packages,
+            SubscriptionAction::Enable => $subscription->status === SubscriptionStatus::Disabled && !$subscription->server->isFrozen(),
             SubscriptionAction::Transfer => ServiceTransfers::transferable($subscription),
             SubscriptionAction::Delete => self::openOrderOf($subscription) === null,
         };
@@ -737,13 +746,16 @@ final class SubscriptionActions
             $subscription->status === SubscriptionStatus::Deleted => 'کلاینت این سرویس دیگر روی پنل نیست؛ فقط می‌شود حذفش کرد.',
             $subscription->status === SubscriptionStatus::Expired => 'این سرویس منقضی شده است و تمدید لازم دارد.',
             $action === SubscriptionAction::Extend && $subscription->isMetered() => MeteredGates::EXTEND,
+            $subscription->isFrozen() && $action === SubscriptionAction::Extend => self::NO_LIMITS,
+            $subscription->isFrozen() => self::FROZEN,
+            $action === SubscriptionAction::Enable && $subscription->status === SubscriptionStatus::Disabled => self::SERVER_FROZEN,
             $subscription->isActive() && $panel->packages && $action === SubscriptionAction::Move => self::PACKAGE_MOVE_FROM,
             $subscription->isActive() && $panel->packages && $action === SubscriptionAction::Extend => $panel->addDays
                 ? self::NO_END
                 : self::PACKAGE_EXTEND,
             $subscription->isActive() => $action === SubscriptionAction::Enable
                 ? 'این سرویس فعال است.'
-                : 'این سرویس نه تاریخ پایان دارد نه سقف حجم؛ نمی‌شود چیزی به آن اضافه کرد.',
+                : self::NO_LIMITS,
             default => 'این سرویس غیرفعال شده است' . match ($action) {
                 SubscriptionAction::Move => '؛ فقط سرویس فعال به سرور دیگری منتقل می‌شود.',
                 SubscriptionAction::Extend => '؛ زمان و حجم فقط به سرویس فعال اضافه می‌شود.',

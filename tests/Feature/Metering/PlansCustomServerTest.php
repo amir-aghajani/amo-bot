@@ -83,4 +83,24 @@ final class PlansCustomServerTest extends DatabaseTestCase
     {
         return Recipe::tryParse($raw)?->toArray() ?? self::fail('the recipe reads');
     }
+
+    public function testARecipeThatWouldStopSwitchingIsRefusedWhileServicesAreFrozenOnTheServer(): void
+    {
+        $server = Server::query()->create(['name' => 'CP', 'driver' => CustomDriver::KEY, 'base_url' => 'https://panel.example', 'meta' => ['recipe' => self::recipe(RecipeTest::marzban())]]);
+        $silent = RecipeTest::marzban();
+        $silent['requests']['update']['body']['json'] = '{"expire": "{{expire_unix}}", "data_limit": "{{traffic_bytes}}"}';
+        $service = $this->subscription($this->customer(), $this->plan([], $server), $server, 'ali_1');
+
+        $server->forceFill(['frozen_at' => now()])->save();
+        self::assertSame([CustomDriver::SWITCH_FROZEN], $this->saved($server, $silent));
+        self::assertNull($this->saved($server, RecipeTest::marzban()), 'a recipe that still switches');
+
+        // Let run again, its services not all switched on yet.
+        $server->forceFill(['frozen_at' => null])->save();
+        $service->forceFill(['status' => SubscriptionStatus::Frozen, 'frozen_at' => now()])->save();
+        self::assertSame([CustomDriver::SWITCH_FROZEN], $this->saved($server, $silent));
+
+        $service->forceFill(['status' => SubscriptionStatus::Active, 'frozen_at' => null])->save();
+        self::assertNull($this->saved($server, $silent));
+    }
 }

@@ -29,6 +29,7 @@ describe("a metered service's state", () => {
     expect(meterState(row('active', meter()))).toBe('running')
     expect(meterState(row('active', meter({ state: 'off_for_balance', off_at: '2026-12-12T12:00:00+00:00' })))).toBe('off_for_balance')
     expect(meterState(row('disabled', meter({ state: 'disabled' })))).toBe('disabled')
+    expect(meterState(row('frozen', meter({ state: 'frozen' })))).toBe('frozen')
   })
 
   it("tells a pause for the agent's traffic apart from one a top-up's next run ends", () => {

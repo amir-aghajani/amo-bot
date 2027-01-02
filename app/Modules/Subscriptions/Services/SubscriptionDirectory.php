@@ -37,6 +37,12 @@ final class SubscriptionDirectory
     public const EXPIRING_DAYS = 3;
 
     /**
+     * Not a status either: the services their customers have now, running or frozen with their server
+     * (Subscription::inForce()).
+     */
+    public const CURRENT = 'current';
+
+    /**
      * Whether each agent's traffic is used up (Meter::poolOut()), by their bot, read once for a page (search()); null
      * outside a page: a single row reads its own.
      *
@@ -51,9 +57,12 @@ final class SubscriptionDirectory
     ) {}
 
     /**
-     * The page asked for, filtered by `status` (a SubscriptionStatus, or EXPIRING), `kind` (applyKind()), `server`, `user` and
-     * the search box (applySearch()); newest first, or sorted by its end (no deadline after every deadline) or the traffic
-     * used. With the expiring tab's count and window.
+     * The page asked for, filtered by `status` (a SubscriptionStatus, EXPIRING or CURRENT), `kind` (applyKind()), `server`,
+     * `user` and the search box (applySearch()); newest first, or sorted by its end or the traffic used. With the expiring
+     * tab's count and window.
+     *
+     * By its end: every service that has one first, those frozen with their server after those whose end comes nearer —
+     * theirs stands still, and the column has it as it was when they stopped —, and those without any last.
      */
     public function search(PageRequest $list): Page
     {
@@ -61,6 +70,8 @@ final class SubscriptionDirectory
         $status = $list->enum('status', SubscriptionStatus::class);
         if ($status !== null) {
             $query->where('status', $status->value);
+        } elseif ($list->text('status') === self::CURRENT) {
+            Subscription::inForce($query);
         }
         self::applyKind($query, $list->text('kind'));
         $server = $list->id('server');
@@ -76,7 +87,7 @@ final class SubscriptionDirectory
 
         $sort = $list->sort([
             'created' => 'id',
-            'expires' => [new Expression('expires_at IS NULL'), 'expires_at'],
+            'expires' => [new Expression('expires_at IS NULL'), new Expression('frozen_at IS NOT NULL'), 'expires_at'],
             'used' => new Expression('upload_bytes + download_bytes'),
         ], 'created');
 
@@ -152,6 +163,8 @@ final class SubscriptionDirectory
             'expiring_soon' => $subscription->isExpiringWithin(self::EXPIRING_DAYS),
             'last_synced_at' => $subscription->last_synced_at?->toIso8601String(),
             'disabled_at' => $subscription->disabled_at?->toIso8601String(),
+            // Frozen with its server: since when, and whether its panel has switched it off yet.
+            'frozen' => $subscription->isFrozen() ? ['at' => $subscription->frozenSince()?->toIso8601String(), 'off' => $subscription->frozen_off] : null,
             'ended_at' => $subscription->ended_at?->toIso8601String(),
             'removes_at' => ServiceCleanup::sooner($this->cleanup->removesAt($subscription), $this->meteredRemoval($subscription, $left))?->toIso8601String(),
             'created_at' => $subscription->created_at?->toIso8601String(),

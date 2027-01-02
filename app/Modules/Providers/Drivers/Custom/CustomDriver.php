@@ -60,6 +60,12 @@ final class CustomDriver implements ShapedPerServer, KeepsBesideItsForm, SoldOnc
      */
     public const SWITCH_KEPT = 'روی این سرور سرویس «پرداخت به ازای مصرف» هست و با این دستورها پنل نمی‌تواند سرویسی را خاموش و روشن کند؛ درخواست خاموش و روشن کردن کاربر، یا وضعیت او در درخواست ویرایش، را نگه دارید.';
 
+    /**
+     * …nor while services are frozen there, or still to be switched on after a freeze
+     * (Subscriptions\Services\ServerFreezes).
+     */
+    public const SWITCH_FROZEN = 'سرویس‌های این سرور متوقف شده‌اند یا هنوز همه دوباره روشن نشده‌اند، و با این دستورها پنل نمی‌تواند سرویسی را خاموش و روشن کند؛ درخواست خاموش و روشن کردن کاربر، یا وضعیت او در درخواست ویرایش، را نگه دارید.';
+
     /** The requests that set a user's terms. */
     private const TERMS = ['create', 'update', 'create_on_hold', 'update_on_hold'];
 
@@ -183,6 +189,12 @@ final class CustomDriver implements ShapedPerServer, KeepsBesideItsForm, SoldOnc
     private static function hasMetered(Server $server): bool
     {
         return Subscription::acrossShops()->where('server_id', $server->id)->where('metered', true)->where('status', '!=', SubscriptionStatus::Deleted->value)->exists();
+    }
+
+    /** Whether the server's services are frozen, or one of them still is since a freeze that is over. */
+    private static function hasFrozen(Server $server): bool
+    {
+        return $server->isFrozen() || Subscription::acrossShops()->where('server_id', $server->id)->where('status', SubscriptionStatus::Frozen->value)->exists();
     }
 
     /**
@@ -325,14 +337,18 @@ final class CustomDriver implements ShapedPerServer, KeepsBesideItsForm, SoldOnc
      * one (`sell_untried`) — the one or the other, of what the save keeps (the recipe, the address, the delivery). A pass
      * of anything else is refused; without one, the pass the server had stays (no longer matching once any of the three
      * changed). A pass of what is saved sells the server: no choice is kept beside it. A recipe that would stop
-     * switching a user off and on is refused while the server has «پرداخت به ازای مصرف» services (SWITCH_KEPT).
+     * switching a user off and on is refused while the server has «پرداخت به ازای مصرف» services (SWITCH_KEPT) or frozen
+     * ones (SWITCH_FROZEN).
      */
     public function besideForm(array $input, array $columns, ?Server $saved, ?\Closure $reach = null, ?string $by = null): array
     {
         $meta = is_array($columns['meta'] ?? null) ? $columns['meta'] : [];
         $recipe = Recipe::tryParse($meta['recipe'] ?? null);
-        if ($saved !== null && !($recipe !== null && self::switches($recipe)) && self::switchedBy($saved) && self::hasMetered($saved)) {
-            throw ValidationException::on('recipe', self::SWITCH_KEPT);
+        if ($saved !== null && !($recipe !== null && self::switches($recipe)) && self::switchedBy($saved)) {
+            $needed = self::hasMetered($saved) ? self::SWITCH_KEPT : (self::hasFrozen($saved) ? self::SWITCH_FROZEN : null);
+            if ($needed !== null) {
+                throw ValidationException::on('recipe', $needed);
+            }
         }
         $fingerprint = $recipe === null ? null : CustomPass::fingerprint($recipe, (string) ($columns['base_url'] ?? ''), Delivery::of($meta['delivery'] ?? null));
         $token = Input::text($input, 'recipe_pass');

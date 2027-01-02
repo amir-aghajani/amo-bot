@@ -163,33 +163,37 @@ final class Rewards
         return $e instanceof DomainRuleException || $e instanceof ProviderException ? LogLevel::WARNING : LogLevel::ERROR;
     }
 
-    /** The customer's newest running service that takes `$reward` (takes()); null for none, or a reward of no service. */
+    /**
+     * The customer's newest service that takes `$reward` (takes()), a running one before one frozen with its server; null
+     * for none, or a reward of no service.
+     */
     public function serviceFor(User $user, Reward $reward): ?Subscription
     {
         if (!$reward->kind->onService()) {
             return null;
         }
 
-        return Subscription::active()
+        return Subscription::inForce(Subscription::query())
             ->with(['server', 'user', 'plan'])
             ->where('user_id', $user->id)
             ->latest('id')
             ->get()
+            ->sortBy(static fn(Subscription $subscription): bool => $subscription->isFrozen())
             ->first(fn(Subscription $subscription): bool => $this->takes($subscription, $reward));
     }
 
     /**
-     * Whether the service can take it: active, no free test (removed once it ends) nor one the wallet pays as it is used
-     * (no term nor quota of its own: a cap or an end set on its panel by hand is no door to days or traffic), and for days
-     * one that ends some day with time and traffic left — a deadline passed though no sync has said so yet is over: days
-     * would bring it back —, no later, with them, than the last day the shop keeps (ServiceTerms::daysLeft()); for traffic
-     * one with a quota and time left. On a server that sells fixed packages (Capabilities::$packages) no traffic, and days
-     * only where its panel adds them (Capabilities::$addDays); on one whose panel holds no traffic limit
-     * (Capabilities::$quota) no traffic.
+     * Whether the service can take it: its customer's now (Subscription::isInForce()), no free test (removed once it
+     * ends) nor one the wallet pays as it is used (no term nor quota of its own: a cap or an end set on its panel by hand
+     * is no door to days or traffic), and for days one that ends some day with time and traffic left — a deadline passed
+     * though no sync has said so yet is over: days would bring it back —, no later, with them, than the last day the shop
+     * keeps (ServiceTerms::daysLeft()); for traffic one with a quota and time left. On a server that sells fixed packages
+     * (Capabilities::$packages) no traffic, and days only where its panel adds them (Capabilities::$addDays); on one
+     * whose panel holds no traffic limit (Capabilities::$quota) no traffic.
      */
     private function takes(Subscription $subscription, Reward $reward): bool
     {
-        if (!$subscription->isActive() || $subscription->is_test || $subscription->isMetered()) {
+        if (!$subscription->isInForce() || $subscription->is_test || $subscription->isMetered()) {
             return false;
         }
         $panel = $this->providers->capabilities($subscription->server);
@@ -335,24 +339,39 @@ final class Rewards
     }
 
     /**
-     * The server a free service of the plan is given on now: the plan's first that can deliver it.
+     * The server a free service of the plan is given on now: the plan's first that can deliver it — for a gift promised
+     * with an order that is paid (`$promised`) one whose new purchases were closed since, too (ServerSelector::promised()).
      *
      * @throws RewardUnavailableException a plan the owner keeps from an agent's sale, one no server delivers now, one
      *                                    whose term would end the service past the last day the shop keeps, or one the
      *                                    wallet pays as used (never a prize's: MeteredGates::PRIZE_PLAN refuses it where
      *                                    one is chosen)
      */
-    public function serverFor(Plan $plan): Server
+    public function serverFor(Plan $plan, bool $promised = false): Server
     {
         if (!ServiceTerms::startsInTime($plan->duration_hours)) {
             throw new RewardUnavailableException(TermTooLongException::message());
         }
-        $choice = self::givesPlan($plan) ? $this->selector->choices($plan)[0] ?? null : null;
+        $choices = match (true) {
+            !self::givesPlan($plan) => [],
+            $promised => $this->selector->promised($plan),
+            default => $this->selector->choices($plan),
+        };
+        $choice = $choices[0] ?? null;
         if ($choice === null) {
             throw new RewardUnavailableException(RewardUnavailableException::NO_SERVER);
         }
 
         return $choice['server'];
+    }
+
+    /**
+     * Whether a free service of the plan promised with an order that is paid, which serverFor() finds no server for now,
+     * is given once a server of it whose services are frozen runs them again (ServerSelector::awaited()).
+     */
+    public function awaited(Plan $plan): bool
+    {
+        return self::givesPlan($plan) && $this->selector->awaited($plan);
     }
 
     /**

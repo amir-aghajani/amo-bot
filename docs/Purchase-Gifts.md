@@ -66,7 +66,8 @@ What cannot be given with an order is not shown on it, so a customer is never pr
   are 50%, 40% and 10%.
 
 The last two need two gifts or more. When only one of them can be given with some order, that order simply gets it; and a
-box draws among what can be given then, by the same weights.
+box draws among what can be given then, by the same weights — a free service whose server is
+[stopped](Servers.md#stopping-its-services) among it: it is given once the server runs again.
 
 ### When it is given
 
@@ -135,8 +136,10 @@ ordered and nothing is paid: they read «هدیه این سفارش تغییر �
 reads «به‌زودی داده می‌شود», and the shop tries again by itself, a little later each time (the task «دادن هدیه‌های
 جامانده» of [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)); when it is given the customer is told.
 After three days it stops, the gift reads «داده نشد», and the report group is told so that you can
-[give it yourself](#giving-a-gift-again). A free service its panel refuses while making it is an order that failed, as any
-other: it waits under «نیازمند رسیدگی» of «سفارش‌ها» for your «تلاش دوباره برای تحویل».
+[give it yourself](#giving-a-gift-again). A free service whose server's services are
+[stopped](Servers.md#stopping-its-services) is not given up on meanwhile: it waits for as long as that lasts, and is given
+once the server runs again. A free service its panel refuses while making it is an order that failed, as any other: it waits
+under «نیازمند رسیدگی» of «سفارش‌ها» for your «تلاش دوباره برای تحویل».
 
 **A gift never stops an order.** Whatever becomes of the gift, the service that was paid for is delivered.
 

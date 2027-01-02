@@ -190,7 +190,7 @@ final class UserManagement implements GroupHandler
             '👛 موجودی: ' . Messages::balance($user->balance()),
             sprintf(
                 '🛍 سرویس‌ها: %s فعال از %s · سفارش پرداخت‌شده: %s',
-                Persian::number(Subscription::active()->where('user_id', $user->id)->count()),
+                Persian::number(Subscription::inForce(Subscription::query())->where('user_id', $user->id)->count()),
                 Persian::number(Subscription::query()->where('user_id', $user->id)->count()),
                 Persian::number($paid),
             ),

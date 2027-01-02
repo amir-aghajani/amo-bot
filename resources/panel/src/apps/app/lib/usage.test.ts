@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { NO_PRICE } from '@/apps/app/lib/prices'
 import {
   coveredWords,
+  frozenWords,
   gbPriceWords,
   IN_DEBT,
   isUsagePlan,
@@ -16,6 +17,7 @@ import {
   shownGbPrice,
   termKey,
   termKeys,
+  topUpHelps,
   USAGE_LINES,
   usageBuying,
 } from '@/apps/app/lib/usage'
@@ -137,6 +139,7 @@ describe("a metered service's meter", () => {
     expect(METER_STATE.off_for_balance).toEqual({ label: 'خاموش به‌خاطر موجودی', tone: 'danger' })
     expect(METER_STATE.paused).toEqual({ label: 'موقتا خاموش', tone: 'warning' })
     expect(METER_STATE.disabled).toEqual({ label: 'غیرفعال', tone: 'danger' })
+    expect(METER_STATE.frozen).toEqual({ label: 'متوقف‌شده', tone: 'accent' })
   })
 
   it('shows what it used and cost as two figures, the cost in the shop style', () => {
@@ -164,6 +167,29 @@ describe("a metered service's meter", () => {
     expect(PAUSED_WORDS).toContain('لازم نیست کیف پول را شارژ کنید')
     expect(PAUSED_WORDS).not.toContain('به‌زودی')
     expect(meterNotice(meter({ state: 'disabled', covered_bytes: 0 }), CANONICAL_PRICE_STYLE)).toBeNull()
+    expect(meterNotice(meter({ state: 'frozen', covered_bytes: 0 }), CANONICAL_PRICE_STYLE)).toBeNull()
+  })
+
+  it('offers a top-up while that keeps it on or switches it on — frozen with its server, only when it is off for the wallet too', () => {
+    const off = '2027-01-01T09:00:00+00:00'
+    expect(topUpHelps(meter())).toBe(true)
+    expect(topUpHelps(meter({ state: 'off_for_balance', off_at: off, covered_bytes: 0 }))).toBe(true)
+    expect(topUpHelps(meter({ state: 'paused', off_at: off }))).toBe(false)
+    expect(topUpHelps(meter({ state: 'disabled', off_at: off, covered_bytes: 0 }))).toBe(false)
+    expect(topUpHelps(meter({ state: 'frozen' }))).toBe(false)
+    // Off for an agent's traffic: the wallet pays for it, and no top-up of theirs helps.
+    expect(topUpHelps(meter({ state: 'frozen', off_at: off }))).toBe(false)
+    expect(topUpHelps(meter({ state: 'frozen', off_at: off, resume_amount: '3500' }))).toBe(true)
+  })
+
+  it('says there is nothing to do while it is frozen with its server, unless the wallet is empty for it too', () => {
+    const unpaid = meter({ state: 'frozen', off_at: '2027-01-01T09:00:00+00:00', resume_amount: '3500' })
+    for (const service of [null, meter({ state: 'frozen' }), { ...unpaid, resume_amount: null }]) {
+      expect(frozenWords(service, THOUSANDS)).toContain('لازم نیست کاری بکنید')
+      expect(frozenWords(service, THOUSANDS)).not.toContain('شارژ')
+    }
+    expect(frozenWords({ ...unpaid, resume_amount: '35000' }, THOUSANDS)).toContain('کیف پول را دست‌کم ۳۵ ت')
+    expect(frozenWords(unpaid, THOUSANDS)).not.toContain('لازم نیست')
   })
 
   it("warns a running one only while it is low by the shop's own reminder, saying about how much is left", () => {

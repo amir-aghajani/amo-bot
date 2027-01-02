@@ -128,6 +128,8 @@ final class NoticesTest extends HttpTestCase
             NoticeType::WalletReceived => [null, fn() => $this->sent($friend, $this->ali)],
             NoticeType::ServiceDisabled => [$service, fn() => $notifier->serviceDisabled($service, null)],
             NoticeType::ServiceEnabled => [$service, fn() => $notifier->serviceEnabled($service)],
+            NoticeType::ServiceFrozen => [$service, fn() => $notifier->serviceFrozen($service, null)],
+            NoticeType::ServiceUnfrozen => [$service, fn() => $notifier->serviceUnfrozen($service)],
             NoticeType::ServiceDeleted => [null, fn() => $notifier->serviceDeleted($service, null)],
             NoticeType::ServiceMoved => [$service, fn() => $notifier->serviceMoved($service)],
             NoticeType::ServiceTransferred => [null, fn() => $notifier->serviceTransferred($this->subscription($friend, $this->plan, $this->server, 'reza_1'), $this->ali, [], 'ali_1')],

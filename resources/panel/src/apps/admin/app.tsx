@@ -109,7 +109,7 @@ const ownerServers: ServerChoices = () =>
     data.servers.map((server) => ({
       id: server.id,
       name: server.name,
-      unsellable_reason: server.unsellable_reason,
+      moveRefusal: server.move_refusal,
       active: server.counts.active_subscriptions,
       packages: server.capabilities.packages === true,
       noQuota: noQuota(server.capabilities),

@@ -517,7 +517,8 @@ function PackagePicker({ onPick, onTyping }: PackagePickerProps) {
       </FirstRead>
     )
   }
-  if (!builder.data.custom_services.offered) return <Notice tone="warning">ساخت سرویس دلخواه الان در دسترس نیست.</Notice>
+  // Not `offered`: that is a new service's, which its servers may not take now; a renewal needs its prices alone.
+  if (builder.data.custom_services.traffic.tiers.length === 0) return <Notice tone="warning">ساخت سرویس دلخواه الان در دسترس نیست.</Notice>
 
   return (
     <Section title="سرویس دلخواه">

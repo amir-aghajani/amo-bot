@@ -24,11 +24,12 @@ import { SUBSCRIPTION_STATUS } from '@/lib/statuses'
  * service by its link while the shop takes them; with none yet, the way to buy one.
  */
 
-type Filter = 'all' | 'active' | 'expired'
+/** The ones the customer has now (running, or frozen with their server), or those that ended. */
+type Filter = 'all' | 'current' | 'expired'
 
 const FILTERS: readonly { value: Filter; label: string }[] = [
   { value: 'all', label: 'همه' },
-  { value: 'active', label: SUBSCRIPTION_STATUS.active.label },
+  { value: 'current', label: SUBSCRIPTION_STATUS.active.label },
   { value: 'expired', label: SUBSCRIPTION_STATUS.expired.label },
 ]
 
@@ -72,7 +73,7 @@ export default function ServicesScreen() {
           </div>
         </FirstRead>
       ) : none && filter !== 'all' ? (
-        <Empty icon={Wifi} title={filter === 'active' ? 'سرویس فعالی ندارید' : 'سرویس منقضی‌شده‌ای ندارید'} />
+        <Empty icon={Wifi} title={filter === 'current' ? 'سرویس فعالی ندارید' : 'سرویس منقضی‌شده‌ای ندارید'} />
       ) : none ? (
         <Empty
           icon={Wifi}

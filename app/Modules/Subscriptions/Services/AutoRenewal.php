@@ -61,6 +61,10 @@ final class AutoRenewal
     /** Minutes a run may come late, beside the task's interval: the scheduler's minute, the shops before this one. */
     public const LATE_RUN_MINUTES = 5;
 
+    /** Why it cannot be switched on for now, for its customer to read: the owner's choices on its server. */
+    public const FROZEN = 'سرویس‌های این سرور فعلا متوقف‌اند؛ وقتی دوباره راه افتادند می‌توانید تمدید خودکار را روشن کنید.';
+    public const CLOSED = 'تمدید سرویس‌های این سرور فعلا بسته است؛ وقتی دوباره باز شد می‌توانید تمدید خودکار را روشن کنید.';
+
     /** `orders.notes` of a renewal the wallet could not pay after all (its balance dropped between check and charge). */
     private const NOTE_UNPAID = 'تمدید خودکار: موجودی کیف پول کافی نبود';
 
@@ -166,8 +170,8 @@ final class AutoRenewal
     /**
      * Set the customer's switch (the bot's button, the website's) while the service is still theirs: one handed to
      * another customer since it was read is the new owner's wallet to commit. It is switched on only while it is offered
-     * (offeredFor()) — refused in its plan's currency's words when that is what stops it
-     * (SellingCurrencies::planRefusal()) —; off always — a switch left on is never held there by what stopped offering it.
+     * (offeredFor()), refused with what stops it where the customer has words for it (whyNot()); off always — a switch
+     * left on is never held there by what stopped offering it.
      *
      * @throws AutoRenewUnavailableException 422 on `auto_renew`
      */
@@ -177,13 +181,28 @@ final class AutoRenewal
             throw new AutoRenewUnavailableException(MeteredGates::AUTO_RENEW);
         }
         if ($on && !$this->offeredFor($subscription)) {
-            $plan = $subscription->plan;
-            throw new AutoRenewUnavailableException($plan !== null && $plan->for_renewal ? $this->currencies->planRefusal($plan)?->getMessage() : null);
+            throw new AutoRenewUnavailableException($this->whyNot($subscription));
         }
         if ($subscription->newModelQuery()->whereKey($subscription->id)->where('user_id', $subscription->user_id)->update(['auto_renew' => $on]) !== 1) {
             throw new AutoRenewUnavailableException();
         }
         $subscription->forceFill(['auto_renew' => $on])->syncOriginalAttribute('auto_renew');
+    }
+
+    /**
+     * What stops the switch for now, worded for the customer: its server's services frozen, or its renewals closed, by the
+     * owner; else its plan's currency (SellingCurrencies::planRefusal()). Null for anything else.
+     */
+    private function whyNot(Subscription $subscription): ?string
+    {
+        $plan = $subscription->plan;
+
+        return match (true) {
+            $subscription->isFrozen() || $subscription->server->isFrozen() => self::FROZEN,
+            !$subscription->server->renews() => self::CLOSED,
+            $plan !== null && $plan->for_renewal => $this->currencies->planRefusal($plan)?->getMessage(),
+            default => null,
+        };
     }
 
     /**
@@ -279,7 +298,7 @@ final class AutoRenewal
         if (!$pays) {
             // Told only while the run would still renew it, as claim() asks: not one switched off, handed on or its switch
             // turned off since the run read it, nor in a shop whose selling was suspended since — nothing to top up for.
-            if ($this->stillDue($subscription) && CurrentBot::get()->sellsNow()) {
+            if ($this->stillDue($subscription, $plan) && CurrentBot::get()->sellsNow()) {
                 $this->short($subscription, $deadline, $price);
             }
 
@@ -372,10 +391,12 @@ final class AutoRenewal
         return $plan;
     }
 
-    /** Whether the service's row as it is now is still the run's to renew (deadlineOf()). */
-    private function stillDue(Subscription $subscription): bool
+    /** Whether the service's row as it is now is still the run's to renew (deadlineOf()), on a server that renews it now. */
+    private function stillDue(Subscription $subscription, Plan $plan): bool
     {
-        return $this->deadlineOf($subscription->newModelQuery()->whereKey($subscription->id)->first(), $subscription) !== null;
+        $row = $subscription->newModelQuery()->whereKey($subscription->id)->first();
+
+        return $row !== null && $this->deadlineOf($row, $subscription) !== null && $this->selector->renewalProblem($plan, $row->server) === null;
     }
 
     /**
@@ -418,15 +439,16 @@ final class AutoRenewal
      * Make the renewal order by `$method` under a lock on the service's row, only while the switch is still on, the row
      * still due by it now (another renewal may have moved its deadline since it was read), and no renewal of it by its
      * owner either is open — pending, paid, processing, or failed (a failed one waits for support's retry, never a
-     * second charge) — or was delivered since this deadline's renewal could be made (opensAt(); refunded since or not,
-     * this task's or the customer's own): one that left the deadline where it was (a panel that kept its own) is not
-     * followed by another. So a deadline is renewed once, and two runs never both charge. Nor while the service holds a
-     * renewal ahead (CustomerRenewal::ahead(): delivered, its period not begun) — a renewal now would replace a paid one.
-     * One a previous owner left is never delivered onto it, so it holds nothing — and a service handed to another customer
-     * since the run read it is not ordered for the one it read, whose wallet would pay for someone else's service. The plan
-     * is read behind that lock, which holds off its deletion (the service's `plan_id` would be emptied with it): one gone,
-     * or taken out of renewals since, orders nothing, and the order is at its price now. A shop whose selling was suspended
-     * since the run began (createRenewal() asks afresh) orders nothing: the service waits, as due() leaves it.
+     * second charge) — or was delivered since this deadline's renewal could be made (opensAt(), the freezes since out of
+     * it: Subscription::momentOf(); refunded since or not, this task's or the customer's own): one that left the deadline
+     * where it was (a panel that kept its own) is not followed by another. So a deadline is renewed once, and two runs
+     * never both charge. Nor while the service holds a renewal ahead (CustomerRenewal::ahead(): delivered, its period not
+     * begun) — a renewal now would replace a paid one. One a previous owner left is never delivered onto it, so it holds
+     * nothing — and a service handed to another customer since the run read it is not ordered for the one it read, whose
+     * wallet would pay for someone else's service. The plan is read behind that lock, which holds off its deletion (the
+     * service's `plan_id` would be emptied with it): one gone, or taken out of renewals since, orders nothing, and the
+     * order is at its price now. A shop whose selling was suspended since the run began (createRenewal() asks afresh)
+     * orders nothing: the service waits, as due() leaves it.
      */
     private function claim(Subscription $subscription, RenewalMethod $method): ?Order
     {
@@ -444,13 +466,14 @@ final class AutoRenewal
                 ->where('user_id', $row->user_id)
                 ->where('type', OrderType::Renewal->value);
             $held = (clone $renewals)->whereIn('status', Order::OPEN)->exists()
-                || $renewals->where('fulfilled_at', '>=', $this->opensAt($deadline, $method))->exists()
+                || $renewals->where('fulfilled_at', '>=', $row->momentOf($this->opensAt($deadline, $method)))->exists()
                 || CustomerRenewal::ahead($row)->isNotEmpty();
             if ($held) {
                 return null;
             }
             $plan = $this->planNow($subscription, $row->plan_id);
-            if ($plan === null || !$this->settings->autoRenews($plan)) {
+            // Its server as it is now: its renewals closed, or its services frozen, since the run read it charge nothing.
+            if ($plan === null || !$this->settings->autoRenews($plan) || $this->selector->renewalProblem($plan, $row->server) !== null) {
                 return null;
             }
 
@@ -465,13 +488,13 @@ final class AutoRenewal
     }
 
     /**
-     * The wallet cannot pay: tell the customer once per renewal window (the window moves with the deadline, so the next
-     * one tells them again). The mark is claimed first, so two runs tell once; then what their usage owes is charged, so
-     * the balance they read, and what is missing, are true.
+     * The wallet cannot pay: tell the customer once per renewal window (it moves with the deadline, so the next one tells
+     * them again; a freeze moves both on, and is no new window: Subscription::momentOf()). The mark is claimed first, so
+     * two runs tell once; then what their usage owes is charged, so the balance they read, and what is missing, are true.
      */
     private function short(Subscription $subscription, Carbon $deadline, string $price): void
     {
-        if (Transitions::claim($subscription, 'renewal_notified_at', before: $deadline->copy()->subDays($this->settings->autoRenewDays()))) {
+        if (Transitions::claim($subscription, 'renewal_notified_at', before: $subscription->momentOf($deadline->copy()->subDays($this->settings->autoRenewDays())))) {
             $this->usage->charge($subscription->user);
             $this->notifier->autoRenewShort($subscription, $price);
         }

@@ -77,6 +77,15 @@ final class ServiceTerms
         public readonly bool $limitResetBack = false,
     ) {}
 
+    /**
+     * What the service's row has for its panel — its quota, what is left of its time, its device limit —: what a frozen one
+     * is sent once it runs again (ProvisioningService::thaw()), its end later by the time it was frozen for.
+     */
+    public static function standing(Subscription $subscription): self
+    {
+        return new self($subscription->traffic_limit_bytes, self::expiryOf($subscription), $subscription->duration_hours, $subscription->ip_limit);
+    }
+
     /** A term of `$hours` the panel counts from the first connection; never ends without one. */
     public static function termOf(int $hours): Expiry
     {
@@ -375,7 +384,8 @@ final class ServiceTerms
     {
         $deadline = $this->expiry->deadline();
 
-        return (clone $subscription)->forceFill([
+        // A frozen service's dates are of the moment it is frozen from: now, once it has these.
+        return $subscription->asOfNow()->forceFill([
             'traffic_limit_bytes' => $this->totalBytes,
             'expires_at' => $deadline !== null ? Carbon::instance($deadline) : null,
         ] + $this->columns() + ($this->resetCounters ? ['upload_bytes' => 0, 'download_bytes' => 0] : []));
@@ -603,7 +613,8 @@ final class ServiceTerms
 
     /**
      * The row once the period a renewal was queued behind has ended: nothing queued any more, and the device limit queued
-     * in force from the moment the period ended (`ip_limit_reset_at`: the devices bought for it went with it).
+     * in force from the moment the period ended (`ip_limit_reset_at`, no freeze since in it: the devices bought for it went
+     * with it).
      *
      * @return array<string, mixed>
      */
@@ -612,7 +623,7 @@ final class ServiceTerms
         $ipLimit = $subscription->next_period_ip_limit;
 
         return ['period_ends_at' => null, 'next_period_bytes' => null, 'next_period_ip_limit' => null]
-            + ($ipLimit !== null ? ['ip_limit' => $ipLimit, 'ip_limit_reset_at' => $subscription->period_ends_at] : []);
+            + ($ipLimit !== null ? ['ip_limit' => $ipLimit, 'ip_limit_reset_at' => $subscription->momentOf($subscription->period_ends_at)] : []);
     }
 
     /**

@@ -43,10 +43,10 @@ use Psr\Log\LoggerInterface;
  * else BUSY), in one transaction, under the service's row lock, the new owner's columns and the report group's line
  * (ShopReports::serviceTransferred(), «خریدها»: who holds which service). After the commit the previous owner's unpaid
  * orders of it are cancelled (cancelLeftOrders()); the new owner is told it is theirs — and, where its panel can change
- * the link, that «تغییر لینک» cuts off the previous owner, who keeps it (CustomerNotifier::serviceReceived()) — and,
- * when support did it, the previous one that it left them, with the orders cancelled (serviceTransferred()): a customer
- * who gave it away is answered where they did it, as for every change of their own. Then its client on the panel takes
- * the new owner's Telegram id and comment (relabel()).
+ * the link, that «تغییر لینک» cuts off the previous owner, who keeps it, or that it is frozen with its server while it is
+ * (CustomerNotifier::serviceReceived()) — and, when support did it, the previous one that it left them, with the orders
+ * cancelled (serviceTransferred()): a customer who gave it away is answered where they did it, as for every change of
+ * their own. Then its client on the panel takes the new owner's Telegram id and comment (relabel()).
  */
 final class ServiceTransfers
 {

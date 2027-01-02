@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { ArrowLeftRight, BatteryCharging, Gift, KeyRound, LifeBuoy, Pencil, RefreshCw, Repeat, Trash2, WifiOff } from 'lucide-react'
+import { ArrowLeftRight, BatteryCharging, Gift, KeyRound, LifeBuoy, Pencil, RefreshCw, Repeat, Snowflake, Trash2, WifiOff } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router'
 import { backTo } from '@/apps/app/lib/back'
 import { earlyGifts } from '@/apps/app/lib/gifts'
@@ -10,8 +10,8 @@ import { keys, queryClient } from '@/apps/app/lib/query'
 import { withRecentSignIn } from '@/apps/app/lib/recent'
 import { useAccount, useShop, useShownPriceStyle } from '@/apps/app/lib/session'
 import { fieldProblem, pictureUrl, problemOf, store } from '@/apps/app/lib/store'
-import { coveredWords, DELETE_WORDS, gbPriceWords, meterNotice, USAGE, USAGE_SHORT } from '@/apps/app/lib/usage'
-import { serviceTitle, statusOf, useService } from '@/apps/app/parts/service'
+import { coveredWords, DELETE_WORDS, frozenWords, gbPriceWords, meterNotice, topUpHelps, USAGE, USAGE_SHORT } from '@/apps/app/lib/usage'
+import { serviceTitle, statusOf, toneOf, useService } from '@/apps/app/parts/service'
 import { ConfigsSection, readConfigsAgain } from '@/apps/app/screens/services/parts/configs'
 import { QuickConnect } from '@/apps/app/screens/services/parts/connect'
 import { CredentialsSection } from '@/apps/app/screens/services/parts/credentials'
@@ -27,12 +27,13 @@ import { Fact, Row, Section, SwitchRow } from '@/apps/app/ui/section'
 import { Sheet } from '@/apps/app/ui/sheet'
 import { Empty, FirstRead, LoadingBlocks, Notice, Refusal, Skeleton } from '@/apps/app/ui/states'
 import { told } from '@/apps/app/ui/toaster'
-import { Badge, Bar, toneLeft } from '@/apps/app/ui/visuals'
+import { Badge, Bar } from '@/apps/app/ui/visuals'
 import { ApiError } from '@/lib/api'
-import type { StoreServiceMeter, StoreSubscription, StoreSubscriptionResponse, StoreWalletResponse } from '@/lib/api-types'
+import type { StoreServiceMeter, StoreSubscription, StoreSubscriptionResponse, StoreWalletResponse, SubscriptionStatus } from '@/lib/api-types'
 import type { Delivery } from '@/lib/config-links'
 import { isolate } from '@/lib/direction'
 import { formatBytes, formatDate, formatDeadline, formatDuration, formatNumber, timeAgo, UNLIMITED } from '@/lib/format'
+import type { PriceStyleData } from '@/lib/prices'
 import { cn } from '@/lib/utils'
 
 /*
@@ -202,9 +203,8 @@ function ServicePage({ service }: { service: StoreSubscription }) {
   // A metered service is never handed on (its customer's wallet pays it).
   const transferable = (shop?.shop.service_transfers ?? false) && !service.is_test && !deleted && !service.metered
   const notice = meter === null || deleted ? null : meterNotice(meter, style)
-  // A metered service's main button tops the wallet up — while that is what switches it on: not once support switched it
-  // off, nor while it is off for a while by itself (an agent's traffic out, or a top-up the meter is about to see).
-  const topUp = meter !== null && !deleted && meter.state !== 'disabled' && meter.state !== 'paused'
+  // A metered service's main button tops the wallet up, while that is of use to it.
+  const topUp = meter !== null && !deleted && topUpHelps(meter)
   const rotated = ROTATED[service.delivery]
   // Why the configs inside its link wait to be opened, said on their button.
   const configsHeld = rotate.isPending ? 'در حال تغییر لینک…' : opening.isPending || refresh.isPending ? 'در حال خواندن سرویس…' : resting ? 'کمی بعد دوباره امتحان کنید' : null
@@ -239,6 +239,11 @@ function ServicePage({ service }: { service: StoreSubscription }) {
 
       {removal !== null && <Notice tone="danger">{removal}</Notice>}
       {notice !== null && <Notice tone={notice.tone}>{notice.text}</Notice>}
+      {service.frozen !== null ? (
+        <FrozenNotice frozen={service.frozen} meter={meter} style={style} />
+      ) : (
+        service.renewals_closed && RENEWED.includes(service.status) && !service.metered && !service.is_test && <Notice>{RENEWALS_CLOSED}</Notice>
+      )}
       {service.status === 'disabled' && <Notice tone="danger">این سرویس را پشتیبانی غیرفعال کرده است؛ برای اطلاعات بیشتر به پشتیبانی پیام بدهید.</Notice>}
       {deleted && <Notice tone="warning">{`این سرویس دیگر روی سرور نیست و ${rotated.none} ندارد.`}</Notice>}
       {unread !== null && <Notice tone="warning">{`${unread} اطلاعات زیر مربوط به ${timeAgo(service.synced_at)} است.`}</Notice>}
@@ -297,7 +302,11 @@ function ServicePage({ service }: { service: StoreSubscription }) {
             tint="#34c759"
             title="تمدید خودکار"
             subtitle={
-              service.auto_renew.offered ? `${formatNumber(service.auto_renew.days_before)} روز پیش از پایان، از کیف پول تمدید می‌شود` : 'الان برای این سرویس روشن نمی‌شود؛ می‌توانید آن را خاموش کنید'
+              service.auto_renew.offered
+                ? `${formatNumber(service.auto_renew.days_before)} روز پیش از پایان، از کیف پول تمدید می‌شود`
+                : service.renewals_closed
+                  ? 'تا باز شدن دوباره تمدید، انجام نمی‌شود'
+                  : 'الان برای این سرویس روشن نمی‌شود؛ می‌توانید آن را خاموش کنید'
             }
             on={service.auto_renew.on}
             busy={autoRenew.isPending}
@@ -329,6 +338,27 @@ function ServicePage({ service }: { service: StoreSubscription }) {
 
       <MainAction text={renewable ? 'تمدید سرویس' : topUp ? 'شارژ کیف پول' : null} onClick={() => navigate(renewable ? `/services/${id}/renew` : '/wallet/top-up')} />
     </>
+  )
+}
+
+/** In place of its renewal, on a server whose renewals its shop closed for now. */
+const RENEWALS_CLOSED = 'تمدید سرویس‌های این سرور فعلا بسته است.'
+
+/** The states a service is renewed in. */
+const RENEWED: readonly SubscriptionStatus[] = ['active', 'expired']
+
+/** A service frozen with its server: that it does not work for now, what is to do about it (frozenWords()), and why, when the shop said. */
+function FrozenNotice({ frozen, meter, style }: { frozen: NonNullable<StoreSubscription['frozen']>; meter: StoreServiceMeter | null; style: PriceStyleData }) {
+  return (
+    <Notice icon={Snowflake}>
+      <p className="font-semibold">این سرویس فعلا متوقف است</p>
+      <p className="mt-1">{frozenWords(meter, style)}</p>
+      {frozen.reason !== null && (
+        <p dir="auto" className="mt-1">
+          دلیل: {frozen.reason}
+        </p>
+      )}
+    </Notice>
   )
 }
 
@@ -389,7 +419,7 @@ function Usage({ service }: { service: StoreSubscription }) {
     <Section title="مصرف و مشخصات">
       {limit > 0 && (
         <div className="px-4 pt-4 pb-2">
-          <Bar label="حجم مصرف‌شده" value={used / limit} tone={service.status === 'active' ? toneLeft(used / limit) : 'hint'} />
+          <Bar label="حجم مصرف‌شده" value={used / limit} tone={toneOf(service, used / limit)} />
         </div>
       )}
       <Fact label="حجم کل">{limit > 0 ? formatBytes(limit) : UNLIMITED}</Fact>
@@ -407,8 +437,8 @@ function Usage({ service }: { service: StoreSubscription }) {
 /**
  * «پرداخت به ازای مصرف»: a metered service's meter — its price per GB, what it used and cost, its last charge, since
  * when it is off — beside the wallet that pays it (`GET /wallet`, read again each minute with the meter): its balance,
- * and — while the wallet decides whether it runs (`covers`: not once support switched it off) — about how much more it
- * pays for. The page's main button tops it up.
+ * and — while the wallet decides whether it runs (`covers`: topUpHelps()) — about how much more it pays for. The page's
+ * main button tops it up.
  */
 function MeterSection({ meter, covers }: { meter: StoreServiceMeter; covers: boolean }) {
   const style = useShownPriceStyle()

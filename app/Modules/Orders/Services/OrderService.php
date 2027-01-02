@@ -197,7 +197,8 @@ final class OrderService
 
     /**
      * The newest of `$user`'s «پرداخت به ازای مصرف» services switched off for their wallet (MeterState::OffForBalance: not
-     * one switched off by support, nor one paused for an agent's traffic); null for none.
+     * one switched off by support or frozen with its server, which no top-up switches on, nor one paused for an agent's
+     * traffic); null for none.
      */
     private function usageOffForWallet(User $user): ?Subscription
     {

@@ -73,6 +73,7 @@ address](Store-API.md#the-base-address); every one here takes the customer's bea
 | `wallet_sent`, `wallet_received` | money they sent another customer from their wallet, or money another customer sent them («انتقال موجودی», [sending money](Store-API-After-Buying.md#sending-money-to-another-customer)) | `null` |
 | `payment_reminder` | a reminder of a card payment never finished | order |
 | `service_disabled`, `service_enabled` | a service switched off by support, or back on | subscription |
+| `service_frozen`, `service_unfrozen` | a service stopped with its server for a while, its time and traffic kept — with the shop's reason, when it gave one —, and running again, with its new end ([a service stopped with its server](Store-API-After-Buying.md#a-service-stopped-with-its-server)). Sent only when the shop asked for its customers to be told | subscription |
 | `service_deleted` | a service deleted by support — a running one, or any whose delete gave money back to the wallet, the amount in its words | `null` |
 | `service_moved` | a service moved to another server — its new link | subscription |
 | `service_transferred` | a service of theirs support handed to another customer ([handing a service on](Store-API-After-Buying.md#handing-a-service-to-another-customer)) | `null` |

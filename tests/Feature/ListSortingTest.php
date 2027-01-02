@@ -8,6 +8,8 @@ use App\Core\Database\Page;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Referrals\Models\ReferralCommission;
+use App\Modules\Subscriptions\Enums\SubscriptionStatus;
+use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Users\Models\User;
 use App\Support\Traffic;
 use Illuminate\Database\Eloquent\Model;
@@ -89,6 +91,10 @@ final class ListSortingTest extends HttpTestCase
         // No deadline yet, or none ever: after every service that has one, read soonest first.
         $this->assertOrders('/api/admin/subscriptions', 'subscriptions', 'expires', [$never, $waiting, $later, $soon]);
         $this->assertOrders('/api/admin/subscriptions', 'subscriptions', 'used', [$later, $never, $soon, $waiting]);
+
+        // Stopped with its server, its end comes no nearer: after those whose does, before those that have none.
+        Subscription::query()->whereKey($soon)->toBase()->update(['status' => SubscriptionStatus::Frozen->value, 'frozen_at' => now()]);
+        $this->assertOrders('/api/admin/subscriptions', 'subscriptions', 'expires', [$never, $waiting, $soon, $later]);
     }
 
     public function testTheReferralListsSortByTheirColumns(): void

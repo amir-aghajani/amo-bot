@@ -428,6 +428,7 @@ final class PlanService
                 'switches' => $this->providers->capabilities($server)->switches,
                 'inbounds' => $server->inbounds->map(self::presentInbound(...))->values()->all(),
                 'unsellable_reason' => $this->selector->problem($server),
+                'move_refusal' => $this->selector->moveProblem($server),
             ] + ($this->providers->holdsQuota($server) ? [] : ['no_quota' => true]))->values()->all(),
         ];
     }
@@ -1494,7 +1495,7 @@ final class PlanService
     }
 
     /**
-     * Each plan's figures in one grouped query per table: its services (all, running) and orders (all, sold). The shop
+     * Each plan's figures in one grouped query per table: its services (all, in force) and orders (all, sold). The shop
      * scope is left off — the plans are the shop's already — so each count is read off the (plan_id, status) index alone.
      *
      * @param array<int> $planIds
@@ -1502,7 +1503,7 @@ final class PlanService
      */
     private static function counts(array $planIds): array
     {
-        $services = self::tally(Subscription::acrossShops(), $planIds, [SubscriptionStatus::Active->value]);
+        $services = self::tally(Subscription::acrossShops(), $planIds, SubscriptionStatus::IN_FORCE);
         $orders = self::tally(Order::query()->withoutGlobalScope(CurrentBot::SCOPE), $planIds, Order::SOLD);
 
         $counts = [];

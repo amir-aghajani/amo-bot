@@ -18,6 +18,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Snowflake,
   Trash2,
   UserPlus,
   Wifi,
@@ -65,6 +66,9 @@ const LOOKS: Record<string, NoticeLook> = {
   usage_on: { icon: Wifi, tint: GOOD },
   usage_deleted: { icon: Trash2, tint: BAD },
   auto_renewed: { icon: RefreshCw, tint: GOOD },
+  // Frozen with its server, nothing of it lost; then running again.
+  service_frozen: { icon: Snowflake, tint: CALM },
+  service_unfrozen: { icon: Wifi, tint: GOOD },
   service_disabled: { icon: Ban, tint: BAD },
   service_deleted: { icon: Trash2, tint: BAD },
   service_enabled: { icon: Wifi, tint: GOOD },

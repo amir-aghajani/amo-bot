@@ -26,11 +26,14 @@ export function useService(id: number, enabled = true, every?: number) {
   })
 }
 
-/** The customer's running services, newest first — the first page of them —, read while `enabled` (home's carousel, a usage plan's checkout). */
+/**
+ * The services the customer has now — running, or frozen with their server —, newest first, the first page of them: read
+ * while `enabled` (home's carousel, a usage plan's checkout).
+ */
 export function useActiveServices(enabled = true) {
   return useQuery({
     queryKey: [...keys.subscriptions, 'home', 'active'],
-    queryFn: () => store.get<StoreSubscriptionsResponse>('/subscriptions', new URLSearchParams({ status: 'active' })),
+    queryFn: () => store.get<StoreSubscriptionsResponse>('/subscriptions', new URLSearchParams({ status: 'current' })),
     enabled,
   })
 }
@@ -40,15 +43,15 @@ export function serviceTitle(service: Pick<StoreSubscription, 'name' | 'label'>)
   return service.label || service.name
 }
 
-const STATUS_TONE: Record<SubscriptionStatus, Tone> = { active: 'success', expired: 'warning', disabled: 'danger', deleted: 'hint' }
+const STATUS_TONE: Record<SubscriptionStatus, Tone> = { active: 'success', frozen: 'accent', expired: 'warning', disabled: 'danger', deleted: 'hint' }
 
 /**
- * Where the service stands, as its badge says it — in the bot's order (its service card's status): deleted or disabled
- * first; then one whose traffic is used up says that, ended or not marked so yet (Subscription::isExpiredByTraffic()) —
- * the days its term still has stay on its ring, for extra traffic runs it again —; then one whose deadline passed is
- * expired, before the shop next reads its panel too (isExpiredByTime()); a new one that waits for its first connection
- * is said so. One the wallet pays as it is used (`meter`) says its meter's state: on, off for the wallet, off for a
- * while, or switched off by support — gone from its panel first.
+ * Where the service stands, as its badge says it — in the bot's order (its service card's status): deleted, disabled or
+ * frozen with its server first; then one whose traffic is used up says that, ended or not marked so yet
+ * (Subscription::isExpiredByTraffic()) — the days its term still has stay on its ring, for extra traffic runs it again
+ * —; then one whose deadline passed is expired, before the shop next reads its panel too (isExpiredByTime()); a new one
+ * that waits for its first connection is said so. One the wallet pays as it is used (`meter`) says its meter's state:
+ * on, off for the wallet, off for a while, switched off by support, or frozen — gone from its panel first.
  */
 export function statusOf(service: StoreSubscription, now: number = Date.now()): { label: string; tone: Tone } {
   const { status } = service
@@ -78,9 +81,9 @@ export interface Left {
   tone: Tone
 }
 
-/** A running service's tone by what it has used; any other's is faint. */
-function toneOf(service: StoreSubscription, used: number): Tone {
-  return service.status === 'active' ? toneLeft(used) : 'hint'
+/** A running service's tone by what it has used; one frozen with its server keeps what it has, in the shop's colour; any other's is faint. */
+export function toneOf(service: Pick<StoreSubscription, 'status'>, used: number): Tone {
+  return service.status === 'active' ? toneLeft(used) : service.status === 'frozen' ? 'accent' : 'hint'
 }
 
 /** The traffic left of its quota (`0`: unlimited). */

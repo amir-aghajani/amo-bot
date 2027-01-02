@@ -180,6 +180,11 @@ start it again. Each bot's webhook secret stays as it is now, so a restore never
 deleted since comes back with none, and gets a new one when you register the webhooks again («ثبت Webhook» in «دریافت
 پیام‌ها»). Every restore, a shop's too, keeps the webhook addresses it brings back without their secret.
 
+Each server's «بستن خرید» and «بستن تمدید» come back as the backup has them: look them over afterwards. A backup made
+before 0.15.1 holds neither, and leaves both as they are now. Renewals that the restore opens count as opened then, so the
+[automatic removal](Bot-Settings.md#ended-services) of ended services counts its hours from that moment. A server whose
+services are stopped is [another matter](#what-a-backup-leaves-out).
+
 **No restore signs anyone out of the panels**, yours or an agent's: the panels' sign-ins are not in the database.
 
 ### A shop's restore
@@ -241,6 +246,12 @@ A backup is the database alone. It does not hold, and a restore does not change:
   The sync reads every running service from its panel again — what it used, when it ends —, and one whose client is gone
   reads as ended. Only the clients of the «پرداخت به ازای مصرف» services sold after a shop's backup are removed, as they
   would run for good, paid by nobody: see [Services paid by usage](#services-paid-by-usage).
+  **A server whose services are stopped** («توقف سرویس‌ها», [Servers](Servers.md#stopping-its-services)) stays so after
+  any restore, and one that runs stays running, whatever the backup says: its panel is as it was. Its services go with it.
+  One stopped now stays stopped and loses none of its time, nor what was added to it since the backup; one that was
+  stopped in the backup and runs now runs on, until the end its panel has. Customers told of the stop are not told again,
+  and are told when it runs. Only a server the shop does not have now — deleted since, or on a new host — comes back as
+  the backup has it, stopped or not.
 - **Uploaded files** — `storage/uploads/`: the mini apps' logos, the receipts and tickets' pictures uploaded on a website
   or in a panel, the QR backgrounds, and the tutorials' pictures, videos and files (`storage/uploads/tutorials`). Keep a
   copy of the folder (the host's File Manager compresses it). A tutorial's item restored without its file shows

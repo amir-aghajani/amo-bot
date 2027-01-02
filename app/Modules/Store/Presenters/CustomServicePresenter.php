@@ -11,8 +11,8 @@ use App\Modules\Providers\Models\Server;
 /**
  * «سرویس دلخواه» as a website shows it before a customer builds one: whether it is offered now, each quantity's tiers,
  * bounds and buttons, the devices a built service gets, and the servers it is built on (by name, never their address).
- * While it is not offered — switched off, in an agent's shop, no server able to take it, or its tiers' currency without
- * a usable rate (why, then: `paused`) — no prices or buttons show.
+ * While it is not offered — switched off, in an agent's shop, or its tiers' currency without a usable rate (why, then:
+ * `paused`) — no prices or buttons show; they do while only no server can take it now: a service is renewed by them.
  */
 final class CustomServicePresenter
 {
@@ -26,11 +26,12 @@ final class CustomServicePresenter
     {
         $servers = $custom->servers();
         $offered = $servers !== [];
+        $priced = $offered || $custom->renews();
 
         return [
             'offered' => $offered,
-            'traffic' => self::quantity($custom, CustomQuantity::Traffic, $offered),
-            'days' => self::quantity($custom, CustomQuantity::Days, $offered),
+            'traffic' => self::quantity($custom, CustomQuantity::Traffic, $priced),
+            'days' => self::quantity($custom, CustomQuantity::Days, $priced),
             'devices' => $custom->devices(),
             'servers' => array_map(static fn(Server $server): array => ['id' => $server->id, 'name' => $server->name], $servers),
             'paused' => $offered ? null : $paused,
@@ -38,14 +39,14 @@ final class CustomServicePresenter
     }
 
     /**
-     * A quantity's tiers, bounds and buttons; no tiers or buttons while nothing is `$offered`.
+     * A quantity's tiers, bounds and buttons; no tiers or buttons unless it is `$priced` for anyone now.
      *
      * @return array{tiers: list<array{from: int, price: string}>, min: int, max: int, options: list<int>}
      */
-    private static function quantity(CustomServices $custom, CustomQuantity $quantity, bool $offered): array
+    private static function quantity(CustomServices $custom, CustomQuantity $quantity, bool $priced): array
     {
         [$least, $most] = $custom->bounds($quantity);
 
-        return ['tiers' => $offered ? $custom->tiers($quantity)->tiers : [], 'min' => $least, 'max' => $most, 'options' => $offered ? $custom->options($quantity) : []];
+        return ['tiers' => $priced ? $custom->tiers($quantity)->tiers : [], 'min' => $least, 'max' => $most, 'options' => $priced ? $custom->options($quantity) : []];
     }
 }

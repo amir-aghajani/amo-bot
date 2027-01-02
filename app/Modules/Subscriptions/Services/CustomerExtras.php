@@ -33,13 +33,15 @@ use Illuminate\Support\Carbon;
 /**
  * «حجم، زمان و کاربر اضافه»: extra traffic, time or devices a customer buys for one of their services, in the bot or on
  * the website, at the service plan's own prices or else the shop's (ExtrasSettings), while the shop sells them. Paid
- * through the checkout (OrderService::openExtra()) and delivered by ProvisioningService::addExtra(), which asks the
- * same rule (refusal()) again of the panel's numbers.
+ * through the checkout (OrderService::openExtra()) and delivered by ProvisioningService::addExtra(), which asks what the
+ * service itself may take (undeliverable()) again of the panel's numbers.
  *
- * A running or ended service takes them. Traffic needs a quota and time left, time a term and traffic left, devices a
- * limit the panel holds a client to and both left; one ended on both counts needs a renewal. A server that sells fixed
- * packages sells time alone, where its panel adds days. In an agent's shop traffic is held to the agent's pool, and
- * nothing is sold while its selling is suspended (Bot::sells()), though one paid before is still delivered.
+ * A running or ended service takes them — none while its server's services are frozen, and no time while that server's
+ * renewals are closed (Server::renews()); one paid before is delivered all the same (undeliverable()). Traffic needs a
+ * quota and time left, time a term and traffic left, devices a limit the panel holds a client to and both left; one ended
+ * on both counts needs a renewal. A server that sells fixed packages sells time alone, where its panel adds days. In an
+ * agent's shop traffic is held to the agent's pool, and nothing is sold while its selling is suspended (Bot::sells()),
+ * though one paid before is still delivered.
  *
  * A list in a currency whose rate is not usable (SellingCurrencies), or with a price past Package::PRICE_MAX Toman at the
  * rate now (TOO_MUCH), sells nothing meanwhile.
@@ -47,6 +49,9 @@ use Illuminate\Support\Carbon;
 final class CustomerExtras
 {
     public const NOT_RUNNING = 'این سرویس فعال نیست؛ به پشتیبانی پیام بدهید.';
+    /** Its server's services are frozen (Server::isFrozen()), or its renewals closed: no time is sold there. */
+    public const FROZEN = 'سرویس‌های این سرور فعلا متوقف‌اند؛ وقتی دوباره راه افتادند امتحان کنید.';
+    public const TIME_CLOSED = 'تمدید و خرید زمان برای سرویس‌های این سرور فعلا بسته است.';
     public const UNLIMITED = 'حجم این سرویس نامحدود است.';
     public const NO_TERM = 'زمان این سرویس نامحدود است.';
     public const TIME_OVER = 'زمان این سرویس تمام شده است؛ اول زمانش را بخرید یا سرویس را تمدید کنید.';
@@ -70,8 +75,8 @@ final class CustomerExtras
     /** The shop sells none of the kind for the service now: its prices offer none, or an agent's pool covers none. */
     public const NOT_SOLD = 'این فروشگاه برای این سرویس %s نمی‌فروشد.';
 
-    /** The states a service may take an extra in. */
-    private const STATES = [SubscriptionStatus::Active, SubscriptionStatus::Expired];
+    /** The states a service may take an extra in: one frozen since it was paid for too. */
+    private const STATES = [SubscriptionStatus::Active, SubscriptionStatus::Expired, SubscriptionStatus::Frozen];
 
     public function __construct(
         private readonly ExtrasSettings $settings,
@@ -103,7 +108,8 @@ final class CustomerExtras
         $offers = [];
         foreach ($subscriptions as $subscription) {
             $offers[$subscription->id] = ['traffic' => null, 'time' => null, 'devices' => null];
-            // An agent's shop whose selling is suspended sells no extra (its delivery of one paid before asks refusal()).
+            // An agent's shop whose selling is suspended sells no extra (its delivery of one paid before asks
+            // undeliverable()).
             if (!$enabled || !$subscription->shop()->sells()) {
                 continue;
             }
@@ -121,11 +127,25 @@ final class CustomerExtras
         return $offers;
     }
 
-    /**
-     * Why the service cannot take `$kind` now, worded for the customer; null when it can. The same rule serves the
-     * checkout and the delivery (ProvisioningService::addExtra(), by the panel's numbers then).
-     */
+    /** Why the customer cannot buy `$kind` for the service now, worded for them; null when they can. */
     public function refusal(Subscription $subscription, ExtraKind $kind): ?string
+    {
+        $server = $subscription->server;
+
+        return $this->undeliverable($subscription, $kind) ?? match (true) {
+            // Until the service itself runs: its panel may take a while to, once the server is let run.
+            $server->isFrozen() || $subscription->isFrozen() => self::FROZEN,
+            $kind === ExtraKind::Time && !$server->renews() => self::TIME_CLOSED,
+            default => null,
+        };
+    }
+
+    /**
+     * Why the service cannot take `$kind` itself, worded for the customer; null when it can. The one rule of a delivery
+     * (ProvisioningService::addExtra(), by the panel's numbers then): what was paid for before its server's renewals were
+     * closed, or its services frozen, is given.
+     */
+    public function undeliverable(Subscription $subscription, ExtraKind $kind): ?string
     {
         if (!in_array($subscription->status, self::STATES, true)) {
             return self::NOT_RUNNING;

@@ -23,6 +23,7 @@ use App\Modules\Subscriptions\Tasks\GrantsTask;
 use App\Modules\Subscriptions\Tasks\MigrationsTask;
 use App\Modules\Subscriptions\Tasks\NextPeriodTask;
 use App\Modules\Subscriptions\Tasks\SendRemindersTask;
+use App\Modules\Subscriptions\Tasks\ServerFreezesTask;
 use App\Modules\Subscriptions\Tasks\SyncSubscriptionsTask;
 use App\Modules\Support\Tasks\PruneTicketsTask;
 use App\Modules\Telegram\Reports\DailyReport;
@@ -66,6 +67,9 @@ return static function (Scheduler $schedule): void {
     $schedule->everyMinutes(AutoRenewTask::INTERVAL_MINUTES, AutoRenewTask::class, eachBot: true);
     // A renewed period begins where the paid one ended: what that one left unused goes, unless carried.
     $schedule->everyMinutes(10, NextPeriodTask::class, eachBot: true);
+    // «توقف سرویس‌ها» no page is working on: the services of a frozen server switched off on its panel, and on again once it
+    // runs; before what else the servers are asked to do, so no work is begun on a service that is to stand still.
+    $schedule->everyMinutes(1, ServerFreezesTask::class);
     // «افزودن زمان و حجم» and «هدیه همگانی» no screen is working on: a batch per minute, and a panel that was out of reach tried again.
     $schedule->everyMinutes(1, GrantsTask::class);
     // «انتقال سرویس‌ها» no page is working on: a batch per minute, a panel that was out of reach tried again; then the

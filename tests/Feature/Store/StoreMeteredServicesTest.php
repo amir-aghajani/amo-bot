@@ -129,8 +129,14 @@ final class StoreMeteredServicesTest extends HttpTestCase
         self::assertSame([MeterState::OffForBalance->value, 0, '3500', false], [$row['meter']['state'], $row['meter']['covered_bytes'], $row['meter']['resume_amount'], $row['meter']['low']]);
         self::assertTrue($row['deletable'], 'deleted whatever the wallet');
 
-        // Support's switch wins over the wallet.
+        // Frozen with its server, it says what it waits for besides — nothing, once the wallet pays again.
+        Subscription::query()->whereKey($service->id)->update(['status' => SubscriptionStatus::Frozen->value, 'frozen_at' => now()]);
+        self::assertSame([MeterState::Frozen->value, '3500'], [$this->stateOf($service)[0], $this->one($service)['meter']['resume_amount']]);
         $this->wallet($this->ali, '50000');
+        self::assertSame([MeterState::Frozen->value, null], [$this->stateOf($service)[0], $this->one($service)['meter']['resume_amount']]);
+        Subscription::query()->whereKey($service->id)->update(['status' => SubscriptionStatus::Active->value, 'frozen_at' => null]);
+
+        // Support's switch wins over the wallet.
         Subscription::query()->whereKey($service->id)->update(['status' => SubscriptionStatus::Disabled->value, 'disabled_at' => now()]);
         self::assertSame(MeterState::Disabled->value, $this->stateOf($service)[0]);
         $this->wallet($this->ali, '0');

@@ -97,14 +97,14 @@ export function TestsList() {
   )
 }
 
-/** Where a test stands, how long a running one has left, and its service on the subscriptions screen while it has one. */
+/** Where a test stands, how long one that runs, or is stopped with its server, has left, and its service on the subscriptions screen while it has one. */
 function State({ test }: { test: TestAccountRow }) {
   const service = test.subscription
 
   return (
     <div className="grid justify-items-start gap-1">
       <StatusBadge status={TEST_STATE[test.state]} />
-      {test.state === 'running' && service?.expires_at && <span className="text-footnote text-muted-foreground">{timeLeft(service.expires_at)}</span>}
+      {(test.state === 'running' || test.state === 'frozen') && service?.expires_at && <span className="text-footnote text-muted-foreground">{timeLeft(service.expires_at)}</span>}
       {service && (
         <TextLink to={searchLink('/subscriptions', service.id)} className="text-footnote">
           <bdi dir="ltr">{service.name}</bdi>

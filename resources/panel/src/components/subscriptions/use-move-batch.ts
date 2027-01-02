@@ -69,8 +69,8 @@ export function useMoveBatch(subscriptions: SubscriptionRow[] | null, onMoved: (
     setQuestion(null)
   }
 
-  // The server says which may move (an active one, off a server that sells no packages), and one already on the target has
-  // nowhere to go (unless its last move was cut short: it is made anew there): the rest of a selection stays put.
+  // The server says which may move (active or frozen, off a server that sells no packages), and one already on the
+  // target has nowhere to go (unless its last move was cut short: it is made anew there): the rest of a selection stays put.
   const movable = (subscriptions ?? []).filter((s) => s.actions.move)
   const queue = movable.filter((s) => String(s.server.id) !== target || s.move_cut_short)
 

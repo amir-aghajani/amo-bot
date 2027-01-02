@@ -14,6 +14,7 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\DTO\Deliverable;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Users\Models\User;
+use App\Support\LocalTime;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
@@ -30,6 +31,10 @@ use Illuminate\Support\Carbon;
  * The term (`duration_hours`) starts at the customer's first connection: `expires_at` and `starts_at` stay null until
  * the panel starts the clock (awaitsFirstUse()). A change made on the panel holds the row with a lease (`lease_token`,
  * `leased_until` — Core\Database\Lease), so two changes never interleave.
+ *
+ * A service frozen with its server (`status` frozen, Services\ServerFreezes) loses no time: `starts_at`, `expires_at` and
+ * `period_ends_at` are kept as they were at `frozen_at` and read moved on by the time since (movedOn()), so what is left
+ * of it is the same whenever it is asked. A change that writes them sets `frozen_at` with them, to the moment they are of.
  *
  * @property int $id
  * @property int $user_id
@@ -95,6 +100,14 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $meter_warned_at when its customer was told the balance runs low; null while it does not
  * @property array<string, mixed>|null $moving a move to another server past undoing, not recorded yet (DTO\KeptMove, kept
  *                                             encrypted); null but while one is under way or was cut short
+ * @property Carbon|null $frozen_at since when it is frozen: the moment its dates in the database are of; null while it is not
+ * @property bool $frozen_off whether its panel has the client of the frozen service off, as last read
+ * @property string|null $freezes its freezes until `frozen_at`, as kept: "from-to" in unix time, by commas, with "+seconds"
+ *                                for what its panel rounded its end up by after one (freezesBy(), roundedUp(); read:
+ *                                frozenSeconds()); null for none
+ * @property Carbon|null $freeze_tried_at when its panel was last asked to switch it off, or on again: one it refused is asked
+ *                                        for again only some minutes later
+ * @property Carbon|null $freeze_told_at when its customer was told that it is frozen; null when they were not
  * @property string|null $lease_token
  * @property Carbon|null $leased_until
  * @property Carbon|null $created_at
@@ -122,6 +135,7 @@ class Subscription extends Model
         'meter_spent' => '0.00',
         'meter_panel_off' => false,
         'moving' => null,
+        'frozen_off' => false,
     ];
 
     /** Its customer's password is never in a row turned into an array (a log's context, a payload). */
@@ -206,6 +220,10 @@ class Subscription extends Model
         'meter_panel_off' => 'boolean',
         'meter_warned_at' => 'datetime',
         'moving' => EncryptedArray::class,
+        'frozen_at' => 'datetime',
+        'frozen_off' => 'boolean',
+        'freeze_tried_at' => 'datetime',
+        'freeze_told_at' => 'datetime',
     ];
 
     /**
@@ -249,6 +267,12 @@ class Subscription extends Model
         return $this->status === SubscriptionStatus::Active;
     }
 
+    /** Frozen with its server: switched off on its panel, what is left of it kept (Services\ServerFreezes). */
+    public function isFrozen(): bool
+    {
+        return $this->status === SubscriptionStatus::Frozen;
+    }
+
     /** «پرداخت به ازای مصرف»: the wallet pays the traffic it uses (Metering\Services\Meter). */
     public function isMetered(): bool
     {
@@ -262,12 +286,185 @@ class Subscription extends Model
     }
 
     /**
-     * Whether its client is to be switched on on its panel: support did not switch it off, nor did its balance
-     * (`meter_off_at`, a metered service's). What every change that sends a client's switch to its panel sends.
+     * Whether its client is to be switched on on its panel: support did not switch it off, it is not frozen, nor did its
+     * balance switch it off (`meter_off_at`, a metered service's). What every change that sends a client's switch to its
+     * panel sends.
      */
     public function runs(): bool
     {
+        return !$this->isFrozen() && $this->runsElsewhere();
+    }
+
+    /**
+     * Since when it is frozen, for its customer and the shop: its server's freeze, whatever was changed of the service
+     * meanwhile (`frozen_at` moves with that); null for one that is not.
+     */
+    public function frozenSince(): ?Carbon
+    {
+        return $this->isFrozen() ? $this->server->frozen_at ?? $this->frozen_at : null;
+    }
+
+    /** Whether its customer has it now, as inForce() asks the database: it is active, or frozen with its server. */
+    public function isInForce(): bool
+    {
+        return $this->isActive() || $this->isFrozen();
+    }
+
+    /** runs() once it is on another server: it is its own server's freeze that keeps it off, and no other's. */
+    public function runsElsewhere(): bool
+    {
         return $this->status !== SubscriptionStatus::Disabled && $this->meter_off_at === null;
+    }
+
+    /** `starts_at` as it stands now. */
+    protected function startsAt(): Attribute
+    {
+        return $this->movedOn();
+    }
+
+    /** `expires_at` as it stands now. */
+    protected function expiresAt(): Attribute
+    {
+        return $this->movedOn();
+    }
+
+    /** `period_ends_at` as it stands now. */
+    protected function periodEndsAt(): Attribute
+    {
+        return $this->movedOn();
+    }
+
+    /**
+     * A date of the service's term as it stands now (at()). Read afresh each time: a frozen service's moves on with the
+     * clock.
+     */
+    private function movedOn(): Attribute
+    {
+        return Attribute::get(fn(mixed $value): ?Carbon => $value === null ? null : $this->at($value, Carbon::now()))->withoutObjectCaching();
+    }
+
+    /**
+     * How long, in seconds, it has stood frozen since `$moment`: what its dates moved on by since then, which a moment kept
+     * beside them — of its orders, of its device limit — did not.
+     */
+    public function frozenSeconds(Carbon $moment): int
+    {
+        $since = $moment->getTimestamp();
+
+        return array_sum(array_map(static fn(array $freeze): int => $since < $freeze[1] ? $freeze[1] - max($freeze[0], $since) + $freeze[2] : 0, $this->freezesBy(Carbon::now())));
+    }
+
+    /**
+     * When a date of its term, as it stands now, came: the freezes since moved it on, and a moment kept beside the term was
+     * not (frozenSeconds(), the other way round). What such a moment is compared with, or kept as; null for no date. One
+     * that a panel's rounding brought back after a freeze (roundedUp()) came before it.
+     *
+     * @return ($date is null ? null : Carbon)
+     */
+    public function momentOf(?Carbon $date): ?Carbon
+    {
+        if ($date === null) {
+            return null;
+        }
+        $at = $date->getTimestamp();
+        foreach (array_reverse($this->freezesBy(Carbon::now())) as [$from, $to, $rounded]) {
+            if ($at > $to + $rounded) {
+                break;
+            }
+            $at -= $to - $from + $rounded;
+        }
+
+        return $date->copy()->setTimestamp($at);
+    }
+
+    /**
+     * Its freezes, in order, each from and to (unix time) and what its panel rounded its end up by after it (seconds), with
+     * the one it is in as it stands at `$moment`. One whose dates were written meanwhile (termAt()) is one freeze still.
+     *
+     * @return list<array{int, int, int}>
+     */
+    private function freezesBy(Carbon $moment): array
+    {
+        preg_match_all('/(\d+)-(\d+)((?:\+\d+)*)/', (string) $this->freezes, $kept, PREG_SET_ORDER);
+        $freezes = array_map(static fn(array $freeze): array => [(int) $freeze[1], (int) $freeze[2], array_sum(array_map(intval(...), explode('+', $freeze[3])))], $kept);
+        $still = $this->stillSince()?->getTimestamp();
+        $to = $moment->getTimestamp();
+        if ($still === null || $to <= $still) {
+            return $freezes;
+        }
+        $last = $freezes === [] ? null : array_pop($freezes);
+
+        return match (true) {
+            $last === null => [[$still, $to, 0]],
+            $last[1] === $still => [...$freezes, [$last[0], $to, $last[2]]],
+            default => [...$freezes, $last, [$still, $to, 0]],
+        };
+    }
+
+    /**
+     * Since when the clock of a frozen service stands still, as its dates in the database are: `frozen_at` — or when it
+     * started, for one whose customer first connected before its panel had it off. Null for one that is not frozen.
+     */
+    private function stillSince(): ?Carbon
+    {
+        if (!$this->isFrozen() || $this->frozen_at === null) {
+            return null;
+        }
+        $started = $this->attributes['starts_at'] ?? null;
+
+        return $started === null ? $this->frozen_at : $this->frozen_at->max($this->asDateTime($started));
+    }
+
+    /**
+     * A date of the term, as the database has it, as it stands at `$moment`: a frozen service's later by the time its clock
+     * has stood still by then, up to the last moment the shop can keep.
+     */
+    private function at(mixed $date, Carbon $moment): Carbon
+    {
+        $stands = Carbon::instance($this->asDateTime($date));
+        $still = $this->stillSince();
+
+        return $still === null ? $stands : $stands->addSeconds(max(0, $moment->getTimestamp() - $still->getTimestamp()))->min(LocalTime::last());
+    }
+
+    /**
+     * The dates of the service's term as they stand at `$moment`, and its freezes by then: what a change of a frozen
+     * service writes with `frozen_at` set to that moment, or with none once it runs again.
+     *
+     * @return array{starts_at: Carbon|null, expires_at: Carbon|null, period_ends_at: Carbon|null, freezes: string|null}
+     */
+    public function termAt(Carbon $moment): array
+    {
+        $at = fn(string $column): ?Carbon => ($this->attributes[$column] ?? null) === null ? null : $this->at($this->attributes[$column], $moment);
+
+        $freezes = implode(',', array_map(static fn(array $freeze): string => "{$freeze[0]}-{$freeze[1]}" . ($freeze[2] > 0 ? "+{$freeze[2]}" : ''), $this->freezesBy($moment)));
+
+        return ['starts_at' => $at('starts_at'), 'expires_at' => $at('expires_at'), 'period_ends_at' => $at('period_ends_at'), 'freezes' => $freezes === '' ? null : $freezes];
+    }
+
+    /**
+     * termAt() of a service that runs again, whose panel has `$ends` for its end: one that keeps an end as a day rounded it
+     * up, and the dates moved on by that much more than the service stood still.
+     *
+     * @param array{starts_at: Carbon|null, expires_at: Carbon|null, period_ends_at: Carbon|null, freezes: string|null} $term
+     * @return array{starts_at: Carbon|null, expires_at: Carbon|null, period_ends_at: Carbon|null, freezes: string|null}
+     */
+    public static function roundedUp(array $term, ?Carbon $ends): array
+    {
+        $by = $ends === null || $term['expires_at'] === null ? 0 : $ends->getTimestamp() - $term['expires_at']->getTimestamp();
+
+        return $by > 0 && $term['freezes'] !== null ? ['freezes' => "{$term['freezes']}+{$by}"] + $term : $term;
+    }
+
+    /**
+     * A copy of it, nothing saved, whose dates are written as they stand now: what is worked out of a frozen service goes
+     * on from it.
+     */
+    public function asOfNow(): self
+    {
+        $now = Carbon::now();
+
+        return (clone $this)->forceFill($this->isFrozen() ? ['frozen_at' => $now] + $this->termAt($now) : []);
     }
 
     /** The term has not started: the panel starts counting at the customer's first connection. */
@@ -380,6 +577,19 @@ class Subscription extends Model
     public static function active(?Builder $query = null): Builder
     {
         return ($query ?? static::query())->where('status', SubscriptionStatus::Active->value);
+    }
+
+    /**
+     * Subscriptions their customers have now: active, or frozen with their server — one that runs again by itself. What
+     * counts services and customers, and never what works on a service that runs (active()).
+     *
+     * @template T of Model
+     * @param Builder<T> $query Subscriptions, or a relation's query of them
+     * @return Builder<T>
+     */
+    public static function inForce(Builder $query): Builder
+    {
+        return $query->whereIn($query->qualifyColumn('status'), SubscriptionStatus::IN_FORCE);
     }
 
     /**

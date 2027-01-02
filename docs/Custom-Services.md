@@ -102,7 +102,7 @@ to renew it on, as for a service added by its link ([Services added by their lin
 plans offered in renewals on its server ([Plans](Plans.md#where-it-is-sold); their category asked first when they are in
 more than one), and under them, while the builder is on, **«🛠 تمدید با سرویس دلخواه»** — alone when no plan is sold
 there. That button leads through the same GB and days (buttons, or any amount typed within the bounds) — no server to
-pick: a renewal makes no new client — to the renewal's checkout: «🌿 نام سرویس» reads «سرویس دلخواه · ۵۰ گیگ · ۳۰ روز»,
+pick, and none of the builder's need have room or its purchases open: a renewal makes no new client — to the renewal's checkout: «🌿 نام سرویس» reads «سرویس دلخواه · ۵۰ گیگ · ۳۰ روز»,
 and the rest is any renewal's ([Bot guide](Bot-Guide.md#renewing)): the shop's renewal window, its methods, the discount
 code and the ways to pay.
 

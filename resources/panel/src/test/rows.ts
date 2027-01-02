@@ -16,6 +16,7 @@ export function subscriptionRow(overrides: Partial<SubscriptionRow> = {}): Subsc
   return {
     id: 1,
     status: 'active',
+    frozen: null,
     name: 'amir_1',
     link: 'https://sub.example.com/s/Zx81',
     configs: null,

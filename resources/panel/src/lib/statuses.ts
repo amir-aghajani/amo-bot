@@ -222,6 +222,7 @@ export const DEPOSIT_STATUS: Record<DepositStatus, Status> = {
 
 export const SUBSCRIPTION_STATUS: Record<SubscriptionStatus, Status> = {
   active: { label: 'فعال', tone: 'success' },
+  frozen: { label: 'متوقف‌شده', tone: 'info' },
   expired: { label: 'منقضی‌شده', tone: 'neutral' },
   disabled: { label: 'غیرفعال', tone: 'neutral' },
   deleted: { label: 'حذف‌شده', tone: 'neutral' },
@@ -232,6 +233,7 @@ export const TEST_STATE: Record<TestAccountState, Status> = {
   making: { label: 'در حال ساخت', tone: 'info' },
   waiting: { label: 'در انتظار اولین اتصال', tone: 'warning' },
   running: { label: 'فعال', tone: 'success' },
+  frozen: { label: 'متوقف‌شده', tone: 'info' },
   disabled: { label: 'غیرفعال', tone: 'neutral' },
   ended: { label: 'تمام‌شده', tone: 'neutral' },
   removed: { label: 'حذف‌شده', tone: 'neutral' },
